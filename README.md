@@ -41,6 +41,7 @@ pnpm build        # production build to dist/
 pnpm check        # all three
 pnpm par          # a greedy bot plays every house for its roof and records its line (sets par)
 pnpm compare      # par lines, a player who only follows the caddie, and seeded off-target players: roof sections per house
+pnpm fidelity     # what Inspect and the caddie predict before a first shot vs what falls (see docs/usability/phase1)
 pnpm preview && pnpm smoke   # headless iPhone runs
 ```
 

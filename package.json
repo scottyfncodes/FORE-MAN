@@ -18,7 +18,8 @@
     "check": "pnpm typecheck && pnpm test && pnpm build",
     "probe": "vitest run --config scripts/foreman/vitest.config.ts --disableConsoleIntercept scripts/foreman/probe",
     "par": "vitest run --config scripts/golf/vitest.config.ts --disableConsoleIntercept scripts/golf/par",
-    "compare": "vitest run --config scripts/golf/vitest.config.ts --disableConsoleIntercept scripts/golf/compare"
+    "compare": "vitest run --config scripts/golf/vitest.config.ts --disableConsoleIntercept scripts/golf/compare",
+    "fidelity": "vitest run --config scripts/golf/vitest.config.ts --disableConsoleIntercept scripts/golf/inspect-fidelity"
   },
   "devDependencies": {
     "@playwright/test": "^1.56.1",
