@@ -15,7 +15,7 @@ import { CAMPAIGN, POWERUPS, SANDBOX, getLevel, objectiveText, type LevelDef, ty
 import { MATERIALS } from '../sim/materials';
 import { PartState, type Part } from '../sim/parts';
 import { Session, type ShotReport } from '../sim/session';
-import { DT, World, type SimEvent } from '../sim/world';
+import { DT, World, type ShotMods, type SimEvent } from '../sim/world';
 import { GICON, ballSwatch } from './icons';
 
 /**
@@ -120,9 +120,9 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   let weak: number[] = [];
   /** How much the caddie gives away here: the house sets it (points, explains, or judges); elsewhere it points. */
   const caddieMode: CaddieMode = houseDef?.caddie ?? 'point';
-  /** The caddie's search of the house as it stands (caddieKey), done in the background once it is still, so an answer is ready when asked. */
-  let caddieFound: { key: string; spots: CaddieSpot[] } | null = null;
-  let caddieSearch: { key: string; job: Generator<void, CaddieSpot[], void> } | null = null;
+  /** The caddie's search of the house as it stands (see searchedFor), done in the background once it is still, so an answer is ready when asked. */
+  let caddieFound: { rev: number; mods: ShotMods; spots: CaddieSpot[] } | null = null;
+  let caddieSearch: { rev: number; mods: ShotMods; job: Generator<void, CaddieSpot[], void> } | null = null;
   /**
    * What Inspect and the caddie cost on this device: work done (ms), frames it was spread over, and
    * time from start to answer, plus recent frame times. Read by __golf.perf and, with ?perf in the
@@ -353,7 +353,9 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   };
 
   /** What the caddie's search depends on: the house as it stands and the power-ups armed for the shot (they change its reach and punch). */
-  const caddieKey = (): string => `${session.world.structureKey()}|${JSON.stringify(session.mods())}`;
+  const searchedFor = (k: { rev: number; mods: ShotMods } | null, rev: number, m: ShotMods): boolean =>
+    !!k && k.rev === rev && k.mods.damage === m.damage && k.mods.speed === m.speed && k.mods.bounceBonus === m.bounceBonus && k.mods.bounceHits === m.bounceHits && k.mods.golfers === m.golfers;
+  const caddieReady = (): boolean => searchedFor(caddieFound, session.world.structureRevision(), session.mods());
 
   /**
    * Asking the caddie. Where it points (the first houses) it lights one spot
@@ -373,7 +375,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     caddieAsked = { judge: judging ? inspectSteps(w, impactView(w, prediction, BALLS[ball], session.mods().damage)) : null, view: null };
     askedAt = performance.now();
     caddieBtn.classList.add('on');
-    if (caddieFound?.key !== caddieKey() || judging) say(caddieMode === 'judge' ? 'Let me see.' : 'Let me look at it.', 1800);
+    if (!caddieReady() || judging) say(caddieMode === 'judge' ? 'Let me see.' : 'Let me look at it.', 1800);
   };
 
   /** The caddie has what it needs: says it (and, where it points, lights the spot or a gas bottle). */
@@ -423,10 +425,11 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       }
     }
     if (caddieAsked && caddieMode === 'judge' && !caddieAsked.view) return caddieSays(caddieFound?.spots ?? [], null);
-    const key = caddieKey();
-    if (caddieFound?.key !== key) {
-      if (caddieSearch?.key !== key) {
-        caddieSearch = { key, job: reachableWeakPointsSteps(w, 1, session.mods()) };
+    const rev = w.structureRevision();
+    const mods = session.mods();
+    if (!searchedFor(caddieFound, rev, mods)) {
+      if (!caddieSearch || !searchedFor(caddieSearch, rev, mods)) {
+        caddieSearch = { rev, mods, job: reachableWeakPointsSteps(w, 1, mods) };
         searchRun = { start: performance.now(), work: 0, frames: 0 };
       }
       const t0 = performance.now();
@@ -440,13 +443,13 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
         if (r.done) {
           searchRun.work += performance.now() - t0;
           Object.assign(perf, { caddieWork: searchRun.work, caddieFrames: searchRun.frames, caddieWall: performance.now() - searchRun.start });
-          caddieFound = { key, spots: r.value };
+          caddieFound = { rev, mods, spots: r.value };
           caddieSearch = null;
           break;
         }
       }
     }
-    if (caddieAsked) caddieSays(caddieFound.spots, caddieAsked.view);
+    if (caddieAsked && caddieFound) caddieSays(caddieFound.spots, caddieAsked.view);
   };
 
   // ------------------------------------------------------------ the card
@@ -1380,7 +1383,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     inspect: (on: boolean) => toggleInspect(on),
     askCaddie,
     get caddie() {
-      return { weak, searching: !!caddieAsked, mode: caddieMode, ready: caddieFound?.key === caddieKey() };
+      return { weak, searching: !!caddieAsked, mode: caddieMode, ready: caddieReady() };
     },
     get inspection() {
       return inspection;

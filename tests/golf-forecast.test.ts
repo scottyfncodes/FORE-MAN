@@ -2,6 +2,7 @@ import PAR from './golf-par.json';
 import GOLDEN from './golf-forecast-golden.json';
 import { describe, expect, test } from 'vitest';
 import { goldenWorld, projectionHash } from './golf-forecast-golden';
+import { PartState } from '../src/golf/sim/parts';
 
 // The forecast Inspect and the caddie share must not move when its code is made faster: every
 // answer here was recorded from the implementation the fidelity numbers were measured on.
@@ -75,5 +76,64 @@ describe('forecast in steps, remembered, in two tiers', () => {
         expect(f.roofChained).toBeLessThanOrEqual(f.roof);
       }
     }
+  });
+
+  test('two houses with the same standing count and the same total hp never share a forecast', () => {
+    // The fingerprint used to be (standing parts, sum of their hp). Move the same damage from one
+    // block to another and both stay put, while what a blast can take, and so the forecast, does not.
+    const w = fresh('h3');
+    const ids = patchOf('h3');
+    const base = projectionHash(w.forecast(ids));
+    const weak = (q: { hp: number }, fn: () => void): string => {
+      const h = q.hp;
+      q.hp = 0.25;
+      fn();
+      const got = projectionHash(w.forecast(ids));
+      q.hp = h;
+      return got;
+    };
+    const f0 = w.forecast(ids);
+    const blocks = w.parts.filter((q) => Number.isFinite(q.hp) && !ids.includes(q.id) && !f0.parts.includes(q.id));
+    const x = blocks.find((q) => weak(q, () => {}) !== base)!;
+    const y = blocks.find((q) => q !== x && q.hp === x.hp && weak(q, () => {}) === base)!;
+    expect(x && y).toBeTruthy();
+    const old = (): string => {
+      let n = 0;
+      let hp = 0;
+      for (const p of w.parts) if (p.state === PartState.Intact) { n++; if (Number.isFinite(p.hp)) hp += p.hp; }
+      return `${n}/${hp}`;
+    };
+    const h = x.hp;
+    x.hp = 0.25;
+    const a = w.forecast(ids);
+    const oldA = old();
+    const revA = w.structureRevision();
+    x.hp = h;
+    y.hp = 0.25;
+    // The old fingerprint cannot tell the two apart; the forecasts differ.
+    expect(old()).toBe(oldA);
+    expect(w.structureRevision()).not.toBe(revA);
+    expect(w.cachedForecast(ids)).toBeUndefined();
+    const b = w.forecast(ids);
+    expect(projectionHash(b)).not.toBe(projectionHash(a));
+    const ref = fresh('h3');
+    ref.parts[y.id]!.hp = 0.25;
+    expect(projectionHash(b)).toBe(projectionHash(ref.forecast(ids)));
+  });
+
+  test('the fingerprint moves for a part that stops standing and for any hp change, and not otherwise', () => {
+    const w = fresh('h4');
+    const r0 = w.structureRevision();
+    expect(w.structureRevision()).toBe(r0);
+    const p = w.parts.find((q) => q.house && Number.isFinite(q.hp))!;
+    p.hp -= 1e-9;
+    const r1 = w.structureRevision();
+    expect(r1).not.toBe(r0);
+    p.state = PartState.Rubble;
+    const r2 = w.structureRevision();
+    expect(r2).not.toBe(r1);
+    // Gone and rubble read the same to a forecast: neither stands.
+    p.state = PartState.Gone;
+    expect(w.structureRevision()).toBe(r2);
   });
 });

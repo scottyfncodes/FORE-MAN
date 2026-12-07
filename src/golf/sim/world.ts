@@ -1409,9 +1409,9 @@ export class World {
 
   /** The forecast already worked out for these parts on the house as it stands, if any. */
   cachedForecast(ids: number[]): Projection | undefined {
-    const key = this.structureKey();
-    if (key !== this.forecastKey) {
-      this.forecastKey = key;
+    const rev = this.structureRevision();
+    if (rev !== this.forecastRev) {
+      this.forecastRev = rev;
       this.forecasts.clear();
     }
     return this.forecasts.get(ids.join());
@@ -1424,27 +1424,44 @@ export class World {
   }
 
   private forecasts = new Map<string, Projection>();
-  private forecastKey = '';
+  private forecastRev = -1;
 
   /**
-   * Changes whenever anything a forecast reads changes: a part stops standing
-   * (state) or takes damage (hp). Both only ever go one way, so the count of
-   * standing parts and the sum of what they have left say it exactly.
+   * A number that changes whenever anything a forecast reads changes, and only
+   * then. A forecast reads, per part, whether it stands and, if it does, the hp it
+   * has left (masonry landing on a bottle, a blast); everything else it reads
+   * (supports, span, capacity, weight, where a part is, the house's cascade) is
+   * fixed once the house is built. So each part's reading is kept (its hp, or
+   * -Infinity once it no longer stands) and compared exactly, part by part: two
+   * houses that differ anywhere never share a number, whatever their totals.
+   * No allocation after the first call.
    */
-  structureKey(): string {
-    let n = 0;
-    let hp = 0;
-    for (const p of this.parts) {
-      if (p.state !== PartState.Intact) continue;
-      n++;
-      if (Number.isFinite(p.hp)) hp += p.hp;
+  structureRevision(): number {
+    const P = this.parts;
+    const N = P.length;
+    if (this.structSnap.length !== N) {
+      this.structSnap = new Float64Array(N).fill(Number.NaN);
     }
-    return `${n}/${hp}`;
+    const snap = this.structSnap;
+    let changed = false;
+    for (let i = 0; i < N; i++) {
+      const p = P[i] as Part;
+      const v = p.state === PartState.Intact ? p.hp : Number.NEGATIVE_INFINITY;
+      if (!Object.is(v, snap[i])) {
+        snap[i] = v;
+        changed = true;
+      }
+    }
+    if (changed) this.structRev++;
+    return this.structRev;
   }
+
+  private structSnap = new Float64Array(0);
+  private structRev = 0;
 
   private *projectSteps(ids: number[], rounds: number, gas: boolean, resumable: boolean): Generator<void, Projection, void> {
     const P = this.parts;
-    const key = resumable ? this.structureKey() : '';
+    const key = resumable ? this.structureRevision() : -1;
     const touched: number[] = [];
     const taken = new Set<number>();
     const take = (i: number): void => {
@@ -1458,7 +1475,7 @@ export class World {
     const pause = function* (this: World): Generator<void, boolean, void> {
       for (const i of touched) (P[i] as Part).state = PartState.Intact;
       yield;
-      if (this.structureKey() !== key) return false;
+      if (this.structureRevision() !== key) return false;
       for (const i of touched) (P[i] as Part).state = PartState.Gone;
       return true;
     }.bind(this);
