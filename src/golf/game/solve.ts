@@ -161,6 +161,8 @@ export interface InspectView extends ImpactView {
   /** Roof sections among threatened, and how many of them only with the gas. */
   roof: number;
   roofChained: number;
+  /** Of roofChained, those that only come down if masonry falling on a bottle sets it off (the one guess in the chain, World.forecastWithoutMasonrySteps). */
+  roofMasonry: number;
 }
 
 /** Plain words for a part: lower case unless it is an initialism (TV stays TV). */
@@ -187,7 +189,7 @@ export function impactView(world: World, pr: Prediction | null, def: BallDef, da
 
 /** Inspect's reading of an impact, in steps (World.forecastSteps), so the play screen can spread it over frames. */
 export function* inspectSteps(world: World, impact: ImpactView): Generator<void, InspectView, void> {
-  const none = { ...impact, sure: [], chained: [], threatened: [], roof: 0, roofChained: 0 };
+  const none = { ...impact, sure: [], chained: [], threatened: [], roof: 0, roofChained: 0, roofMasonry: 0 };
   if (!impact.patch.length) return none;
   const f = yield* world.forecastSteps(impact.patch);
   const counts = (id: number): boolean => {
@@ -196,6 +198,7 @@ export function* inspectSteps(world: World, impact: ImpactView): Generator<void,
   };
   const chainedSet = new Set(f.chained);
   const threatened = f.parts.filter(counts);
+  const sureRoof = f.roofChained ? (yield* world.forecastWithoutMasonrySteps(impact.patch)).roof : f.roof;
   return {
     ...impact,
     sure: threatened.filter((id) => !chainedSet.has(id)),
@@ -203,6 +206,7 @@ export function* inspectSteps(world: World, impact: ImpactView): Generator<void,
     threatened,
     roof: threatened.filter((id) => isRoofSection(world.parts[id]!)).length,
     roofChained: f.roofChained,
+    roofMasonry: Math.min(f.roofChained, Math.max(0, f.roof - sureRoof)),
   };
 }
 
@@ -239,8 +243,9 @@ export function inspectNote(world: World, v: InspectView, reach = true): string 
     : out
       ? `This knocks out ${plural(out, 'piece')}. ${bottles ? 'The wall itself holds.' : 'Nothing looks likely to follow. The wall around it carries the load.'}`
       : '';
+  const gasGoes = v.roofMasonry === v.roofChained ? 'If falling bricks set off the gas' : 'If the gas goes';
   const gas = !bottles ? ''
-    : v.roofChained ? `If the gas goes, ${plural(v.roofChained, roofSure ? 'more roof section' : 'roof section', roofSure ? 'more roof sections' : 'roof sections')} could follow.`
+    : v.roofChained ? `${gasGoes}, ${plural(v.roofChained, roofSure ? 'more roof section' : 'roof section', roofSure ? 'more roof sections' : 'roof sections')} could follow.`
     : chained ? `If the gas goes, ${plural(chained, 'more piece', 'more pieces')} could follow.`
     : bottles === 1 ? 'A gas bottle could go off.' : `${bottles} gas bottles could go off.`;
   return `${first}${[base, gas].filter(Boolean).join(' ')}`.trim();

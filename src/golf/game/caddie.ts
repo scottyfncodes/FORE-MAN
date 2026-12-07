@@ -63,9 +63,10 @@ export function areaWords(a: CaddieArea): string {
 /** Point mode (the first houses): the shot itself, lit, and what it should do. */
 export function pointLine(spot: CaddieSpot): string {
   const sure = spot.roof - spot.roofChained;
-  if (sure && spot.roofChained) return `Hit the yellow. That brings down ${sections(sure)}, and ${spot.roofChained} more could follow if the gas goes.`;
+  const bricks = spot.roofChained > 0 && spot.roofSure <= sure;
+  if (sure && spot.roofChained) return `Hit the yellow. That brings down ${sections(sure)}, and ${spot.roofChained} more could follow if ${bricks ? 'falling bricks set off the gas' : 'the gas goes'}.`;
   if (sure) return `Hit the yellow. That brings down ${sections(sure)}.`;
-  if (spot.roofChained) return `Hit the yellow. If the gas goes, ${sections(spot.roofChained)} could follow.`;
+  if (spot.roofChained) return `Hit the yellow. ${bricks ? 'If falling bricks set off the gas' : 'If the gas goes'}, ${sections(spot.roofChained)} could follow.`;
   return 'Hit the yellow. That is what the roof stands on.';
 }
 
@@ -89,8 +90,11 @@ export function explainLine(world: World, spot: CaddieSpot): string {
     : spot.roofChained ? 'On its own, the wall there will not bring the roof down.'
     : spot.roofSupport ? 'It holds up what the roof stands on.'
     : 'It is the weakest part of the house from the tee.';
+  // The gas only goes if bricks falling on a bottle set it off: say so, it is the shakiest part of the claim.
+  const onlyBricks = spot.roofChained > 0 && spot.roofSure <= sure;
+  const goes = onlyBricks ? 'If falling bricks set a bottle off' : 'If a bottle goes';
   const gas = spot.roofChained
-    ? `There is gas beside it. If a bottle goes, ${sure ? `${spot.roofChained} more could follow` : `it could take ${sections(spot.roofChained)}`}.`
+    ? `There is gas beside it. ${goes}, ${sure ? `${spot.roofChained} more could follow` : `it could take ${sections(spot.roofChained)}`}.`
     : spot.gas ? 'Mind the gas bottle beside it.' : '';
   return [where, why, gas, 'Inspect will show you the shot.'].filter(Boolean).join(' ');
 }
@@ -130,10 +134,13 @@ export function judgeLine(input: InspectView | Judged | null, best: CaddieSpot |
   const v = j.at;
   const full = j.full && (j.full.roof > v.roof || (!v.patch.length && j.full.patch.length)) ? j.full : null;
   const aside = full ? ` Pulled all the way, ${does(full)}.` : '';
-  const rated = Math.max(v.roof, full?.roof ?? 0);
+  const r = full ?? v;
+  // Set against the best on the house the way the caddie ranks spots: roof, then how much of it
+  // comes down without bricks having to set off the gas.
   const compare = !best || !best.roof ? ''
-    : rated >= best.roof ? ' I would not change it.'
-    : rated ? ' There is more roof to be had on this house.'
+    : r.roof >= best.roof && r.roof - r.roofMasonry >= best.roofSure ? ' I would not change it.'
+    : r.roof >= best.roof ? ' There is a surer shot on this house.'
+    : r.roof ? ' There is more roof to be had on this house.'
     : ' Look for what the roof stands on.';
   if (v.hit === 'none') return `${j.reach ? 'That line does not hit anything.' : 'At this pull it drops short.'}${aside}${full ? compare : ''}`;
   if (!v.patch.length) {
@@ -143,9 +150,9 @@ export function judgeLine(input: InspectView | Judged | null, best: CaddieSpot |
   const sure = v.roof - v.roofChained;
   const hits = v.hit === 'object' ? `That hits the ${v.label} first. ` : v.hit === 'gas' ? 'Straight at the gas. ' : '';
   const verdict = sure
-    ? `That brings down ${sections(sure)} on its own.${v.roofChained ? ` If the gas goes, ${v.roofChained} more could follow.` : ''}`
+    ? `That brings down ${sections(sure)} on its own.${v.roofChained ? ` ${v.roofMasonry === v.roofChained ? 'If falling bricks set off the gas' : 'If the gas goes'}, ${v.roofChained} more could follow.` : ''}`
     : v.roofChained
-      ? `That is the gas talking. The wall itself holds. If it goes, ${sections(v.roofChained)} could follow.`
+      ? `That is the gas talking. The wall itself holds. ${v.roofMasonry === v.roofChained ? 'If falling bricks set it off' : 'If it goes'}, ${sections(v.roofChained)} could follow.`
       : v.sure.length
         ? 'That brings some of it down, but the roof will not notice.'
         : 'That knocks a hole in it. Nothing follows. The roof will not notice.';

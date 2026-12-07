@@ -1413,26 +1413,39 @@ export class World {
    * bottle the ball or the collapse takes, and every blast from those). Measured
    * against what falls, the blasts are right nearly every time and the falling
    * masonry about half the time, so between two spots the forecast rates the
-   * same, this is the one to trust (the caddie's tie-break). Not shown, not
-   * remembered.
+   * same, this is the one to trust (the caddie's tie-break), and what Inspect
+   * leans on to say when the gas only goes if falling bricks set it off.
+   * Remembered like forecast, until the house changes.
    */
   *forecastWithoutMasonrySteps(ids: number[]): Generator<void, Projection, void> {
-    return yield* this.projectSteps(ids, 12, true, true, false);
+    const key = `m${ids.join()}`;
+    const hit = this.remembered().get(key);
+    if (hit) return hit;
+    return this.keep(key, yield* this.projectSteps(ids, 12, true, true, false));
   }
 
   /** The forecast already worked out for these parts on the house as it stands, if any. */
   cachedForecast(ids: number[]): Projection | undefined {
+    return this.remembered().get(ids.join());
+  }
+
+  /** The forecasts worked out on the house as it stands: emptied whenever it changes. */
+  private remembered(): Map<string, Projection> {
     const rev = this.structureRevision();
     if (rev !== this.forecastRev) {
       this.forecastRev = rev;
       this.forecasts.clear();
     }
-    return this.forecasts.get(ids.join());
+    return this.forecasts;
   }
 
   private keepForecast(ids: number[], f: Projection): Projection {
+    return this.keep(ids.join(), f);
+  }
+
+  private keep(key: string, f: Projection): Projection {
     if (this.forecasts.size >= 512) this.forecasts.clear();
-    this.forecasts.set(ids.join(), f);
+    this.forecasts.set(key, f);
     return f;
   }
 

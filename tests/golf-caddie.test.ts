@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import PAR from './golf-par.json';
 import { JUDGE_NOTHING, areaWords, caddieArea, explainLine, judgeLine, pointLine, pointLit } from '../src/golf/game/caddie';
 import { HOUSES, houseLevel } from '../src/golf/game/houses';
-import { inspectShot, reachableWeakPoints, shotAt } from '../src/golf/game/solve';
+import { inspectNote, inspectShot, reachableWeakPoints, shotAt } from '../src/golf/game/solve';
 import { predict } from '../src/golf/sim/aim';
 import { BALLS } from '../src/golf/sim/balls';
 import { Session } from '../src/golf/sim/session';
@@ -124,5 +124,53 @@ describe('caddie progression', () => {
     expect(line).toMatch(/I would not change it\.$/);
     // At full pull there is no aside.
     expect(judgeLine({ at: full, reach: true, pull: 1, full: null }, spot)).not.toMatch(/Pulled all the way/);
+  });
+
+  it('a roof claim that hinges on bricks setting off the gas says so', () => {
+    // H4, the way a player who heeds the caddie plays it: the area it names, swept with Inspect,
+    // the best reading taken. After the first shot the best reading is 4 roof sections, all of it
+    // through a bottle that only goes if masonry falls on it; fired, it brings down none.
+    const h = HOUSES.find((q) => q.id === 'h4')!;
+    const s = new Session(houseLevel(h), 7, { fastResolve: true });
+    const best = (): { t: { x: number; y: number; z: number }; v: ReturnType<typeof inspectShot> } => {
+      const w = s.world;
+      const m = s.mods();
+      const a = caddieArea(w, reachableWeakPoints(w, 1, m)[0]!);
+      let out = null as null | { t: { x: number; y: number; z: number }; v: ReturnType<typeof inspectShot> };
+      let score = -1;
+      for (const fy of [0.2, 0.5, 0.8]) for (const fa of [0.2, 0.5, 0.8]) {
+        const y = a.y0 + fy * (a.y1 - a.y0);
+        const t = a.wall === 'left' || a.wall === 'right' ? { x: a.x0, y, z: a.z0 + fa * (a.z1 - a.z0) } : { x: a.x0 + fa * (a.x1 - a.x0), y, z: a.z0 };
+        const v = inspectShot(w, predict(w, shotAt(w, 'standard', t, 1, m).shot, m, 4), BALLS.standard, m.damage);
+        const sc = v.roof * 1000 + v.threatened.length;
+        if (sc > score) { score = sc; out = { t, v }; }
+      }
+      return out!;
+    };
+    fire(s, best().t);
+    const { t, v } = best();
+    expect(v.roof).toBe(4);
+    expect(v.roofMasonry).toBe(v.roofChained);
+    expect(inspectNote(s.world, v)).toMatch(/If falling bricks set off the gas, 4 roof sections could follow\./);
+    const before = s.world.roofSections().down;
+    fire(s, t);
+    expect(s.world.roofSections().down - before).toBe(0);
+  });
+
+  it('judging a shot that rests on bricks setting off the gas points out the surer one', () => {
+    // The same roof as the best spot, but all of it only if falling masonry sets a bottle off.
+    const h = HOUSES.find((q) => q.id === 'h9')!;
+    const s = new Session(houseLevel(h), 7);
+    const w = s.world;
+    const m = s.mods();
+    const spot = reachableWeakPoints(w, 1, m)[0]!;
+    const t = w.parts[spot.part]!;
+    const v = inspectShot(w, predict(w, shotAt(w, 'standard', t, 1, m).shot, m, 4), BALLS.standard, m.damage);
+    expect(spot.roofSure).toBeGreaterThan(0);
+    expect(judgeLine(v, spot)).toMatch(/I would not change it\.$/);
+    const shaky = { ...v, roofChained: v.roof, roofMasonry: v.roof };
+    const line = judgeLine(shaky, spot);
+    expect(line).toMatch(/If falling bricks set it off, /);
+    expect(line).toMatch(/There is a surer shot on this house\.$/);
   });
 });
