@@ -6,7 +6,7 @@ import { isCancel, pullFrom } from '../game/controls';
 import { getHouse, hiddenBalls, houseLevel, houseStars, roofJob, type HouseDef } from '../game/houses';
 import { TAG_LABEL, TAG_ORDER, type ShotTag, type Tier } from '../game/quality';
 import { SPECIALS, stash, type SpecialId } from '../game/rewards';
-import { pickTarget, reachableWeakPointsSteps, shotAt, type AimedShot, type CaddieSpot } from '../game/solve';
+import { inspectShot, pickTarget, reachableWeakPointsSteps, shotAt, type AimedShot, type CaddieSpot } from '../game/solve';
 import { GolfRenderer, type Inspection, type ViewState } from '../render/scene';
 import { predict, type Prediction } from '../sim/aim';
 import { BALLS, BALL_ORDER, type BallId } from '../sim/balls';
@@ -134,13 +134,13 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   const card = h('div', { class: 'dd-card' }, titleEl, h('div', { class: 'dd-obj' }, objText, objCount), kind === 'house' ? roofBar : objBar, hint);
   const top = h('header', { class: 'dd-top' }, pauseBtn, card, tools);
 
-  // The inspection key: what the colours mean, and what rests on the spot being aimed at.
+  // The inspection key: what the colours mean, and what could fall from the spot being aimed at.
   const legendNote = h('p', { class: 'dd-legend-note' });
   const legend = h(
     'div',
     { class: 'dd-legend hidden', role: 'status' },
     h('div', { class: 'dd-legend-row' }, h('span', { text: 'Load' }), h('i', { class: 'dd-legend-ramp', 'aria-hidden': 'true' }), h('span', { text: 'At its limit' })),
-    h('div', { class: 'dd-legend-row' }, h('i', { class: 'dd-legend-key patch', 'aria-hidden': 'true' }), h('span', { text: 'Knocked out' }), h('i', { class: 'dd-legend-key rests', 'aria-hidden': 'true' }), h('span', { text: 'Rests on it' })),
+    h('div', { class: 'dd-legend-row' }, h('i', { class: 'dd-legend-key patch', 'aria-hidden': 'true' }), h('span', { text: 'Knocked out' }), h('i', { class: 'dd-legend-key rests', 'aria-hidden': 'true' }), h('span', { text: 'Could fall' })),
     legendNote,
   );
 
@@ -272,26 +272,33 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
 
   /**
    * The spot being aimed at, as the inspection view sees it: the patch a ball
-   * would knock out where the flight first touches the house, and what rests on
-   * that patch. Worked out again only when that part or the house changes.
+   * would knock out where the flight first touches the house, and what the
+   * shared forecast says could fall with it (the caddie's own prediction).
+   * Worked out again only when that patch or the house changes.
    */
   const updateInspection = (): void => {
     const w = session.world;
     const c = prediction?.contact;
     const v = prediction?.velocity;
-    const patch = c && v && c.part.house ? w.impactPatch(c, v.x, v.y, v.z, BALLS[ball], session.mods().damage) : [];
-    const key = c && c.part.house ? patch.join() : '-';
+    const def = BALLS[ball];
+    const damage = session.mods().damage;
+    const key = c && v && c.part.house ? w.impactPatch(c, v.x, v.y, v.z, def, damage).join() : '-';
     if (key === inspectedKey && inspectedHouse === houseVersion) return;
     inspectedKey = key;
     inspectedHouse = houseVersion;
-    const rests = patch.length ? w.projectLoss(patch, 0).parts.filter((id) => w.parts[id]?.house) : [];
-    inspection = { version: inspection.version + 1, patch, rests };
-    const roof = rests.filter((id) => { const q = w.parts[id]; return !!q && q.kind === 'deck' && q.tags.includes('roof'); }).length;
+    const seen = inspectShot(w, prediction, def, damage);
+    inspection = { version: inspection.version + 1, patch: seen.patch, rests: seen.threatened };
+    // Bottles the ball knocks out go off too, so they count with the ones that could follow.
+    const bottles = [...seen.patch, ...seen.threatened].filter((id) => !!w.parts[id]?.volatile).length;
+    const pieces = seen.threatened.filter((id) => !w.parts[id]?.volatile).length;
+    const gas = bottles ? ` ${bottles === 1 ? 'A gas bottle' : `${bottles} gas bottles`} could go off.` : '';
+    const roof = seen.roof;
     legendNote.textContent =
-      key === '-' ? 'Aim at the house to see what your shot knocks out and what rests on it.'
-        : !patch.length ? 'That hit only glances off. Pull harder or find a straighter line.'
-        : !rests.length ? 'Nothing rests on what this shot knocks out. The wall around it carries the load.'
-        : `${rests.length} piece${rests.length === 1 ? '' : 's'} rest${rests.length === 1 ? 's' : ''} on what this shot knocks out${roof ? `, ${roof} of them roof section${roof === 1 ? '' : 's'}` : ''}.`;
+      key === '-' ? 'Aim at the house to see what your shot knocks out and what could fall with it.'
+        : !seen.patch.length ? 'That hit only glances off. Pull harder or find a straighter line.'
+        : !seen.threatened.length ? (gas ? `Nothing else looks likely to follow from this shot.${gas}` : 'Nothing looks likely to follow from this shot. The wall around it carries the load.')
+        : !pieces ? gas.trim()
+        : `This could bring down ${pieces} piece${pieces === 1 ? '' : 's'}${roof ? `, ${roof} of them roof section${roof === 1 ? '' : 's'}` : ''}.${gas}`;
   };
 
   /**
@@ -305,7 +312,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       say('Still that one. The yellow.', 2600);
       return;
     }
-    weakJob = reachableWeakPointsSteps(session.world, 1);
+    weakJob = reachableWeakPointsSteps(session.world, 1, session.mods());
     caddieBtn.classList.add('on');
     say('Let me look at it.', 1800);
   };
@@ -318,7 +325,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       // Light what a full shot there knocks out, not one brick. Roof pieces in it stay unlit,
       // so the pulse never says "aim at the roof".
       weak = best.patch.filter((id) => { const q = w.parts[id]; return !!q && q.house && !q.model && !['tile', 'deck', 'ridge'].includes(q.kind); });
-      say(best.roof > 1 ? `Hit the yellow. ${best.roof} roof sections are leaning on it.` : best.roof === 1 ? 'Hit the yellow. A roof section is leaning on it.' : 'Hit the yellow. That is what the roof stands on.', 4200);
+      say(best.roof > 1 ? `Hit the yellow. That could bring down ${best.roof} roof sections.` : best.roof === 1 ? 'Hit the yellow. That could bring down a roof section.' : 'Hit the yellow. That is what the roof stands on.', 4200);
       return;
     }
     const bottle = w.parts.find((p) => p.volatile && p.state === PartState.Intact);
@@ -1173,7 +1180,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     const aiming = session.phase === 'aim';
     if (weakJob && (!aiming || session.world.pending.size > 0)) {
       // The house moved under the search: look again once it is still.
-      weakJob = reachableWeakPointsSteps(session.world, 1);
+      weakJob = reachableWeakPointsSteps(session.world, 1, session.mods());
     }
     if (weakJob && aiming && session.world.pending.size === 0) {
       const until = performance.now() + 6;

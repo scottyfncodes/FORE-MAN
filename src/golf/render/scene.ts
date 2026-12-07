@@ -43,15 +43,15 @@ export interface ViewState {
 /**
  * The inspection view: the house coloured by the load each part carries
  * against what it can take (from the solver), the roof sections by how much
- * wall they have left under them, and the spot being aimed at with what rests
- * on it.
+ * wall they have left under them, and the spot being aimed at with what could
+ * fall with it.
  */
 export interface Inspection {
   /** Changes whenever the house or the spot changes, so the colours are worked out again. */
   version: number;
   /** What a ball knocks out at the aim spot. */
   patch: number[];
-  /** What would lose its support with that patch gone. */
+  /** What could fall with that patch gone (World.forecast, as the caddie judges it). */
   rests: number[];
 }
 
@@ -59,7 +59,8 @@ export interface Inspection {
  * Inspection colours. The house goes a plain concrete grey so the load reads as a drawing, not
  * as brick: pale where a part carries little, orange as it works, deep red at its limit. Parts
  * that carry nothing (glass, frames, the door) sit back in a darker grey. The spot being aimed at
- * is ink; what rests on it is teal, a colour nothing else in the view uses.
+ * is ink; what the shared forecast says could fall with it is teal, a colour nothing else in the
+ * view uses.
  */
 const LOAD_LOW = new THREE.Color(0xdcded8);
 const LOAD_MID = new THREE.Color(0xe5813b);

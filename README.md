@@ -13,8 +13,8 @@ Add it to your iPhone Home Screen (Share → Add to Home Screen) for full-screen
 - **Stars.** One for reaching the goal in budget, two for doing it at par, three for beating par. Par is what a careful bot manages with standard balls alone, so three stars takes something smarter: a gas chain, a special ball, a better read of the structure.
 - **A ball knocks a hole, not a chip.** In the campaign a standard ball takes out a patch of wall. Take the wrong patch and nothing follows. Take the bricks under a lintel, a corner, or a porch column and the load above has nowhere to go.
 - **Chain reactions.** Falling pieces hit hard and heavy ones send a shock into what they land on. Red gas bottles go off a beat after they are hit and set off any bottle in reach.
-- **Inspect** (X) turns the house into a load map from the live solver: pale parts carry little, orange to deep red parts are near their limit, and roof sections redden as their wall support runs out. Aim and it marks the patch your shot would knock out and, in teal, everything that rests on it.
-- **Ask the caddie** (C) for a hint and the caddie lights one spot a shot from the tee can reach that the roof depends on most, with how many roof sections lean on it. Nothing is lit unless you ask.
+- **Inspect** (X) turns the house into a load map from the live solver: pale parts carry little, orange to deep red parts are near their limit, and roof sections redden as their wall support runs out. Aim and it marks the patch your shot would knock out and, in teal, what could fall with it. The caddie reads the same forecast, and it is a likely outcome, not a promise.
+- **Ask the caddie** (C) for a hint and the caddie lights one spot a shot from the tee can reach that the roof depends on most, with how many roof sections it could bring down. Nothing is lit unless you ask.
 - **Special balls are hidden in the bricks.** Break the right brick and a Power, Superball, Multiball, Heavy or Charge ball pops into your bag.
 
 ## Modes

@@ -1273,9 +1273,28 @@ export class World {
    * under it; then, for up to `rounds` rounds, whatever the load that moves
    * onto the parts still standing pushes past what they can carry, and what
    * rests on those. Falling debris and gas bottles are not counted, so this is
-   * a floor on what a shot does, not a forecast.
+   * a floor on what a shot does, not a forecast (see forecast).
    */
   projectLoss(ids: number[], rounds = 3): Projection {
+    return this.project(ids, rounds, false);
+  }
+
+  /**
+   * The prediction Inspect and the caddie share: what knocking out these parts
+   * is likely to bring down. Read from the structure by rule, never by running
+   * the shot: parts left with nothing under them, parts the load moving onto
+   * them overloads (until nothing more gives), and gas bottles. A bottle goes
+   * off when it is knocked out, loses what it stands on, or has masonry from
+   * well above it falling onto it; its blast takes what it would break, and
+   * that can set off the next. Where loose debris bounces, what a ball does
+   * after its first hit and anything off the house's own frame are not
+   * counted, so it is a likely outcome, not a promise.
+   */
+  forecast(ids: number[]): Projection {
+    return this.project(ids, 12, true);
+  }
+
+  private project(ids: number[], rounds: number, gas: boolean): Projection {
     const P = this.parts;
     const touched: number[] = [];
     const take = (i: number): void => {
@@ -1287,21 +1306,69 @@ export class World {
     for (const id of ids) take(id);
     const removed = new Set(touched);
     const load = new Float64Array(P.length);
-    for (let r = 0; ; r++) {
-      const cost = this.standCost();
-      for (let i = 0; i < P.length; i++) if ((P[i] as Part).state === PartState.Intact && (cost[i] as number) >= STAND_INF) take(i);
-      if (r >= rounds) break;
-      // What just went had nothing under it, so it held nothing up: the costs still hold.
-      this.computeLoads(cost, load);
-      let over = false;
-      for (let i = 0; i < P.length; i++) {
-        const p = P[i] as Part;
-        if (p.state === PartState.Intact && (load[i] as number) > p.capacity) {
-          take(i);
-          over = true;
+    const blown = new Set<number>();
+    const bottles = gas ? P.filter((p) => p.volatile) : [];
+    for (let pass = 0; ; pass++) {
+      for (let r = 0; ; r++) {
+        const cost = this.standCost();
+        for (let i = 0; i < P.length; i++) if ((P[i] as Part).state === PartState.Intact && (cost[i] as number) >= STAND_INF) take(i);
+        if (r >= rounds) break;
+        // What just went had nothing under it, so it held nothing up: the costs still hold.
+        this.computeLoads(cost, load);
+        let over = false;
+        for (let i = 0; i < P.length; i++) {
+          const p = P[i] as Part;
+          if (p.state === PartState.Intact && (load[i] as number) > p.capacity) {
+            take(i);
+            over = true;
+          }
+        }
+        if (!over) break;
+      }
+      if (!gas || pass > 8) break;
+      const before = touched.length;
+      // Bottles hit by falling masonry: a piece from high enough above lands on it hard
+      // enough to break it (the debris damage rule, at the speed of the drop).
+      for (const b of bottles) {
+        if (b.state !== PartState.Intact) continue;
+        for (let k = 0; k < touched.length; k++) {
+          const a = P[touched[k] as number] as Part;
+          if (!a.house || !a.solid || removed.has(a.id)) continue;
+          const drop = a.y - a.hy - (b.y + b.hy);
+          if (drop < 0.5) continue;
+          // Outside walls topple outward as they go (see solve): find roughly where this lands.
+          const t = Math.sqrt((2 * drop) / GRAVITY);
+          const out = a.wall && (a.kind === 'brick' || a.kind === 'lintel') ? 0.35 * t + 0.07 * t * (a.y - this.info.bounds.minY) : 0;
+          const lx = a.x + (a.wall === 'left' ? -out : a.wall === 'right' ? out : 0);
+          const lz = a.z + (a.wall === 'front' ? out : a.wall === 'back' ? -out : 0);
+          if (Math.abs(lx - b.x) > a.hx + b.hx || Math.abs(lz - b.z) > a.hz + b.hz) continue;
+          const dmg = 0.5 * Math.max(0.2, a.weight) * 2 * GRAVITY * drop * DAMAGE_K * DEBRIS_DAMAGE * this.cascade;
+          if (dmg >= b.hp) {
+            take(b.id);
+            break;
+          }
         }
       }
-      if (!over) break;
+      // Bottles that went (knocked out, fallen or hit) go off; a blast can set off the next.
+      for (let more = true; more; ) {
+        more = false;
+        for (const b of bottles) {
+          if (b.state === PartState.Intact || blown.has(b.id) || !touched.includes(b.id)) continue;
+          blown.add(b.id);
+          more = true;
+          const R = b.volatile as number;
+          for (const q of this.query(b.x - R, b.y - R, b.z - R, b.x + R, b.y + R, b.z + R, [])) {
+            if (q.soft || q.state !== PartState.Intact || !Number.isFinite(q.hp)) continue;
+            const bx = partBox(q);
+            const dist = Math.hypot(Math.max(bx.minX - b.x, 0, b.x - bx.maxX), Math.max(bx.minY - b.y, 0, b.y - bx.maxY), Math.max(bx.minZ - b.z, 0, b.z - bx.maxZ));
+            if (dist > R) continue;
+            const f = 1 - dist / R;
+            if ((5.5 * f * f + 0.4 * f) * TANK_POWER >= q.hp) take(q.id);
+          }
+        }
+      }
+      // Only a blast changes the structure from here: without one, it has settled.
+      if (touched.length === before) break;
     }
     const out: Projection = { count: 0, weight: 0, roof: 0, roofSupport: 0, parts: [] };
     const roofSupport = this.roofSupportIds();
@@ -1370,7 +1437,7 @@ export class World {
   /**
    * Standing parts whose loss would do the most for the roof: supports, chimney
    * footings, the bricks at the edge of holes and (with punch) the walls the tee
-   * sees, each judged by projectLoss on the patch a ball knocks out there.
+   * sees, each judged by forecast on the patch a ball knocks out there.
    * Ranked by roof sections taken, then by how much of what the roof rests on
    * goes, then by weight.
    */
@@ -1425,7 +1492,7 @@ export class World {
     const around = (p: Part): number[] => this.punchPatch(p.id);
     const out: Array<WeakPoint & { weight: number; roofSupport: number }> = [];
     for (const p of cands) {
-      const f = this.projectLoss(around(p));
+      const f = this.forecast(around(p));
       // The roof is the job: anything that takes roof, or what the roof stands on, counts.
       // Otherwise many pieces, or a few heavy ones (a porch roof, a floor).
       if (f.roof > 0 || f.roofSupport > 0 || f.count >= minFall || f.weight >= minWeight) out.push({ part: p.id, count: f.count, roof: f.roof, weight: f.weight, roofSupport: f.roofSupport });

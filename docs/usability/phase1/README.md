@@ -103,3 +103,28 @@ pnpm compare      # par lines, caddie-only player, off-target players
 ```
 
 The device sweep, frame timing and colour scripts used for this audit were one-off and are not in the repo. The method is described in the table above.
+
+## Addendum, 7 December 2026: Phase 2 accuracy fix (problems 1 and 2)
+
+The findings above are left as written. Inspect and the caddie now read one shared forecast (`World.forecast`): the actual impact patch, then loss of support, then overload rounds, then gas bottles set off by the patch, by falling debris or by another blast. It is read from the structure by rule and never runs the shot. The UI now says "could fall" and "could bring down" instead of "rests on" and "leaning on".
+
+| Metric (`pnpm fidelity`, 160 first shots, 10 houses) | Before | After | Target |
+|---|---|---|---|
+| Roof-dropping shots where Inspect showed a roof section | 36% (15/42) | 93% (40/43) | at least 80% |
+| Roof-dropping shots where Inspect said nothing would follow | 33% | 0% (0/43) | at most 10% |
+| Caddie claim equals Inspect at the caddie's spot | 2/10 | 10/10 | 10/10 |
+| Caddie within one section of the outcome | 7/10 | 9/10 | at least 9/10 |
+| Inspect showed roof, none fell | 6% (1/16) | 20% (10/50) | none set |
+| Teal parts that fell | 87% | 71% | none set |
+| Teal share of what fell beyond the patch | 8% | 62% | none set |
+| Glance shots that dropped roof | 33% (6/18) | 33% (6/18) | none set |
+
+Still open:
+
+- The forecast is sensitive to aim. Aimed at the centre of the caddie's yellow and 0.3 m around it, Inspect matches the caddie's number on 32 of 50 aims (was 10) and is within one of the outcome on 32 (was 14).
+- The caddie overstates house 9 (says 4, 2 fall) and house 5 (says 4, 3 fall).
+- A player who only follows the caddie now clears 10 of 10 houses (was 9) and beats par on houses 2 to 4. This sharpens problem 8.
+- Gas bottles in the teal set are counted in the note but not tinted, because they are model meshes.
+- Inspect costs up to about 20 ms per aim change on houses 7 to 10 on a desktop, and the caddie up to about 1.4 s on house 10. The phone timing criterion above still needs a physical device.
+
+Moderator note: the observation sheet now uses the new wording for teal and for the "nothing follows" line. Nothing else in the procedure changed.

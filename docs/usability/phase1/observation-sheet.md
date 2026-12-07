@@ -40,7 +40,7 @@ One copy per participant. Times are mm:ss from the moment the phone is handed ov
 | What the view shows (load or stress on the structure) | | |
 | Pale vs orange or red (little load vs near its limit) | | |
 | Dark patch (what this shot knocks out) | | |
-| Teal (what rests on that and would fall) | | |
+| Teal (what could fall with that) | | |
 | Effect on the roof of the aimed shot | | |
 | Anything not understood | | |
 
@@ -61,7 +61,7 @@ Ask before every shot from the second shot onward. **Sections:** the number they
 | 9 | | | | | | | | |
 | 10 | | | | | | | | |
 
-Watch especially for shots where Inspect said "Nothing rests on what this shot knocks out" and the roof still fell. Mark those with **!** and write down what the player said.
+Watch especially for shots where Inspect said "Nothing looks likely to follow from this shot" and the roof still fell, and for shots where Inspect showed roof sections and none fell. Mark those with **!** and write down what the player said.
 
 ### Caddie
 

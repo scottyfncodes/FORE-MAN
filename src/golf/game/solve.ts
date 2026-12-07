@@ -1,7 +1,7 @@
-import { predict, solveAim } from '../sim/aim';
-import { BALLS, type BallId } from '../sim/balls';
+import { predict, solveAim, type Prediction } from '../sim/aim';
+import { BALLS, type BallDef, type BallId } from '../sim/balls';
 import { DEG } from '../sim/math';
-import { NO_MODS, type Shot, type ShotMods, type WeakPoint, type World } from '../sim/world';
+import { NO_MODS, isRoofSection, type Shot, type ShotMods, type WeakPoint, type World } from '../sim/world';
 import { powerFor } from './controls';
 
 export interface AimedShot {
@@ -69,8 +69,8 @@ export function pickTarget(world: World, r: Ray): { x: number; y: number; z: num
  * around it, before anything else. A spot hidden behind a corner or seen
  * edge-on is no use to point at.
  */
-export function reachableWeakPoints(world: World, max = 3): CaddieSpot[] {
-  const job = reachableWeakPointsSteps(world, max);
+export function reachableWeakPoints(world: World, max = 3, mods: ShotMods = NO_MODS): CaddieSpot[] {
+  const job = reachableWeakPointsSteps(world, max, mods);
   for (;;) {
     const r = job.next();
     if (r.done) return r.value;
@@ -88,26 +88,57 @@ export interface CaddieSpot extends WeakPoint {
  * best dozen, in the house's own order (roof first), are each played out as
  * the standard ball at a full pull: it has to land on the spot, or the patch
  * around it, and land square enough to knock out at least half of that patch.
- * A spot the tee can only graze is no use to point at.
+ * A spot the tee can only graze is no use to point at. The ones left are then
+ * judged again, by World.forecast on the patch that shot really knocks out:
+ * the same prediction Inspect shows for that aim, so the two always agree.
  */
-export function* reachableWeakPointsSteps(world: World, max = 3): Generator<void, CaddieSpot[], void> {
+export function* reachableWeakPointsSteps(world: World, max = 3, mods: ShotMods = NO_MODS): Generator<void, CaddieSpot[], void> {
   const ranked = yield* world.weakPointsSteps(12);
-  const out: CaddieSpot[] = [];
+  const out: Array<CaddieSpot & { weight: number; roofSupport: number }> = [];
   const reach = world.punch > 1 ? 0.46 * world.punch * 0.55 : 0.35;
   for (const wp of ranked) {
-    if (out.length >= max) break;
     const p = world.parts[wp.part];
     if (!p) continue;
-    const aimed = shotAt(world, 'standard', p, 1);
+    const aimed = shotAt(world, 'standard', p, 1, mods);
     if (!aimed.reach) continue;
-    const pr = predict(world, aimed.shot);
+    const pr = predict(world, aimed.shot, mods);
     const c = pr.contact;
     const v = pr.velocity;
     if (c && v && Math.hypot(c.px - p.x, c.py - p.y, c.pz - p.z) <= reach) {
-      const patch = world.impactPatch(c, v.x, v.y, v.z, BALLS.standard);
-      if (patch.length && patch.length * 2 >= world.punchPatch(c.part.id).length) out.push({ ...wp, patch });
+      const patch = world.impactPatch(c, v.x, v.y, v.z, BALLS.standard, mods.damage);
+      if (patch.length && patch.length * 2 >= world.punchPatch(c.part.id).length) {
+        const f = world.forecast(patch);
+        out.push({ part: wp.part, count: f.count, roof: f.roof, weight: f.weight, roofSupport: f.roofSupport, patch });
+      }
     }
     yield;
   }
-  return out;
+  // Same order as the house's own ranking, on what the real shot does: roof first.
+  out.sort((a, b) => b.roof - a.roof || b.roofSupport - a.roofSupport || b.weight - a.weight);
+  return out.slice(0, max).map(({ part, count, roof, patch }) => ({ part, count, roof, patch }));
+}
+
+/** What Inspect shows for the shot being aimed. */
+export interface InspectView {
+  /** What the ball knocks out where the flight first touches the house. */
+  patch: number[];
+  /** What the shared forecast says could follow: house parts, and gas bottles that would go off. */
+  threatened: number[];
+  /** Roof sections among them. */
+  roof: number;
+}
+
+/**
+ * Inspect's reading of an aimed shot: the patch it knocks out and World.forecast
+ * on that patch, the same prediction the caddie ranks its spots by. Nothing when
+ * the flight's first touch is not the house.
+ */
+export function inspectShot(world: World, pr: Prediction | null, def: BallDef, damage = 1): InspectView {
+  const c = pr?.contact;
+  const v = pr?.velocity;
+  if (!c || !v || !c.part.house) return { patch: [], threatened: [], roof: 0 };
+  const patch = world.impactPatch(c, v.x, v.y, v.z, def, damage);
+  if (!patch.length) return { patch, threatened: [], roof: 0 };
+  const threatened = world.forecast(patch).parts.filter((id) => { const q = world.parts[id]; return !!q && (q.house || !!q.volatile); });
+  return { patch, threatened, roof: threatened.filter((id) => isRoofSection(world.parts[id]!)).length };
 }
