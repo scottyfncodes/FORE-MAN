@@ -1,8 +1,8 @@
 import PAR from '../../tests/golf-par.json';
 import { test } from 'vitest';
 import { HOUSES, houseLevel } from '../../src/golf/game/houses';
-import { caddieArea, pointLit, type CaddieMode } from '../../src/golf/game/caddie';
-import { inspectShot, reachableWeakPoints, shotAt } from '../../src/golf/game/solve';
+import { ESCALATE_AFTER, caddieArea, judgePointer, pointLit, surest, type CaddieMode } from '../../src/golf/game/caddie';
+import { inspectShot, reachableWeakPoints, shotAt, type CaddieSpot } from '../../src/golf/game/solve';
 import { predict } from '../../src/golf/sim/aim';
 import { BALLS } from '../../src/golf/sim/balls';
 import { PartState } from '../../src/golf/sim/parts';
@@ -20,6 +20,12 @@ import { Session } from '../../src/golf/sim/session';
 //     heed     a follower who also does what the caddie's words ask: where it explains, sweeps the
 //              area it names with Inspect (3 x 3) and takes the most roof; where it judges, keeps
 //              lining up shots (up to 6) until the caddie says it would not change it.
+//     +esc     follow and heed with the caddie's escalation: after ESCALATE_AFTER shots in a row
+//              with no roof down, until one brings roof down, the caddie's spot is the surest of
+//              its search (surest), and where it judges it names that spot's area (judgePointer).
+//              Where it explains they work the area they are told about as before; where it
+//              judges and names an area, follow+esc lines up three shots at random in it and takes
+//              the one it rates best, heed+esc sweeps it with Inspect as heed does an explained area.
 //     scan     no caddie: sweeps a 7 x 4 grid of the front wall with Inspect, takes the most roof.
 //     blind    no help at all: a random point on the same grid, pull 85 to 100%.
 // hint and novice aim at the caddie's own spot on every house: the forecast's ceiling, not a player.
@@ -30,6 +36,8 @@ const sections = (s: Session): [number, number] => {
   for (const p of s.world.parts) if (p.kind === 'deck' && p.tags.includes('roof')) { all++; if (p.state !== PartState.Intact) down++; }
   return [down, all];
 };
+/** When the escalating bots count themselves stuck: the game's ESCALATE_AFTER, or ESCALATE_AFTER=n to try another. */
+const AFTER = Number(process.env.ESCALATE_AFTER ?? ESCALATE_AFTER);
 const settle = (s: Session): void => { for (let i = 0; i < 8000 && s.phase !== 'aim'; i++) s.step(); };
 const rng = (seed: number) => { let x = seed >>> 0; return () => ((x = (x * 1664525 + 1013904223) >>> 0) / 2 ** 32); };
 const bottle = (s: Session) => s.world.parts.find((p) => p.volatile && p.state === PartState.Intact);
@@ -87,9 +95,18 @@ test('compare', () => {
       fin.sort((a, b) => a - b);
       out.push(`novice ${wins}/${N} median sections ${fin[Math.floor(N / 2)]}`);
     }
-    const players = [['follow', h.caddie], ['heed', h.caddie === 'point' ? 'point' : `heed-${h.caddie}`], ['follow(old)', 'point'], ['scan', 'scan'], ['blind', 'blind']] as const;
+    const heed = h.caddie === 'point' ? 'point' : (`heed-${h.caddie}` as const);
+    const players = [
+      ['follow', h.caddie, false],
+      ['follow+esc', h.caddie, true],
+      ['heed', heed, false],
+      ['heed+esc', heed, true],
+      ['follow(old)', 'point', false],
+      ['scan', 'scan', false],
+      ['blind', 'blind', false],
+    ] as const;
     const only = process.env.PLAYERS?.split(',');
-    for (const [name, mode] of players.filter(([n]) => !only || only.includes(n))) {
+    for (const [name, mode, esc] of players.filter(([n]) => !only || only.includes(n))) {
       const runs = mode === 'scan' ? 1 : N;
       let wins = 0;
       let under = 0;
@@ -97,11 +114,17 @@ test('compare', () => {
       for (let n = 0; n < runs; n++) {
         const r = rng(n * 131 + 7);
         const s = new Session(houseLevel(h), 7, { fastResolve: true });
+        let stuck = 0;
+        const gains: number[] = [];
         while (s.shotsLeft > 0 && !s.completed) {
-          const t = player(s, mode, r);
+          const t = player(s, mode, r, esc && stuck >= AFTER);
+          const before = sections(s)[0];
           s.fire(shotAt(s.world, 'standard', t, t.pull, s.mods()).shot);
           settle(s);
+          stuck = sections(s)[0] > before ? 0 : stuck + 1;
+          gains.push(sections(s)[0] - before);
         }
+        if (process.env.TRACE) console.log(`  ${id} ${name} #${n}: ${s.completed ? 'done' : 'FAIL'} gains ${gains.join(',')}`);
         if (s.completed) { wins++; used.push(s.shotsUsed); if (s.shotsUsed < h.par) under++; }
       }
       const row = (totals[name] ??= [0, 0, 0]);
@@ -129,8 +152,14 @@ const read = (s: Session, t: { x: number; y: number; z: number }, pull: number) 
 };
 
 /** Where each kind of player shoots next. */
-function player(s: Session, mode: CaddieMode | 'heed-explain' | 'heed-judge' | 'scan' | 'blind', r: () => number): { x: number; y: number; z: number; pull: number } {
+function player(s: Session, mode: CaddieMode | 'heed-explain' | 'heed-judge' | 'scan' | 'blind', r: () => number, stuck = false): { x: number; y: number; z: number; pull: number } {
   const w = s.world;
+  if (stuck && (mode === 'explain' || mode === 'heed-explain' || mode === 'judge' || mode === 'heed-judge')) {
+    // The caddie escalates: its surest spot, and where it judges, the area of it named.
+    const sp = surest(reachableWeakPoints(w, 12, s.mods()));
+    if (sp && (mode === 'explain' || mode === 'heed-explain')) return area(s, sp, mode === 'heed-explain', r);
+    if (sp && judgePointer(w, sp)) return area(s, sp, mode === 'heed-judge', r, true);
+  }
   const g = grid(s);
   const pick = () => g[Math.floor(r() * g.length)]!;
   const pull = () => 0.85 + r() * 0.15;
@@ -179,8 +208,30 @@ function player(s: Session, mode: CaddieMode | 'heed-explain' | 'heed-judge' | '
     const p = w.parts[lit[Math.floor(r() * lit.length)] ?? spot.part]!;
     return { x: p.x, y: p.y, z: p.z, pull: pull() };
   }
+  return area(s, spot, mode === 'heed-explain', r);
+}
+
+/** A player working the area the caddie names: heeding, sweeps it 3 x 3 with Inspect; following, a random point in it (or, judged, the best rated of three). */
+function area(s: Session, spot: CaddieSpot, heed: boolean, r: () => number, judged = false): { x: number; y: number; z: number; pull: number } {
+  const w = s.world;
   const a = caddieArea(w, spot);
-  if (mode === 'heed-explain') {
+  const pull = () => 0.85 + r() * 0.15;
+  const at = (): { x: number; y: number; z: number; pull: number } => {
+    const y = a.y0 + r() * (a.y1 - a.y0);
+    return a.wall === 'left' || a.wall === 'right' ? { x: a.x0, y, z: a.z0 + r() * (a.z1 - a.z0), pull: pull() } : { x: a.x0 + r() * (a.x1 - a.x0), y, z: a.z0, pull: pull() };
+  };
+  if (judged && !heed) {
+    let best = at();
+    let score = -1;
+    for (let k = 0; k < 3; k++) {
+      const t = k ? at() : best;
+      const v = read(s, t, t.pull);
+      const sc = v.roof * 1000 + v.threatened.length;
+      if (sc > score) { score = sc; best = t; }
+    }
+    return best;
+  }
+  if (heed) {
     let best = { x: a.x0, y: a.y0, z: a.z0, pull: 1 };
     let score = -1;
     for (const fy of [0.2, 0.5, 0.8]) for (const fa of [0.2, 0.5, 0.8]) {
@@ -192,8 +243,5 @@ function player(s: Session, mode: CaddieMode | 'heed-explain' | 'heed-judge' | '
     }
     return best;
   }
-  const y = a.y0 + r() * (a.y1 - a.y0);
-  return a.wall === 'left' || a.wall === 'right'
-    ? { x: a.x0, y, z: a.z0 + r() * (a.z1 - a.z0), pull: pull() }
-    : { x: a.x0 + r() * (a.x1 - a.x0), y, z: a.z0, pull: pull() };
+  return at();
 }

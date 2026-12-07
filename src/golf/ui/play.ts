@@ -6,7 +6,7 @@ import { isCancel, pullFrom } from '../game/controls';
 import { getHouse, hiddenBalls, houseLevel, houseStars, roofJob, type HouseDef } from '../game/houses';
 import { TAG_LABEL, TAG_ORDER, type ShotTag, type Tier } from '../game/quality';
 import { SPECIALS, stash, type SpecialId } from '../game/rewards';
-import { EXPLAIN_NOTHING, explainLine, judgeLine, pointLine, pointLit, type CaddieMode, type Judged } from '../game/caddie';
+import { ESCALATE_AFTER, EXPLAIN_NOTHING, explainLine, judgeLine, judgePointer, pointLine, pointLit, surest, type CaddieMode, type Judged } from '../game/caddie';
 import { impactView, inspectNote, inspectSteps, pickTarget, reachableWeakPointsSteps, shotAt, type AimedShot, type CaddieSpot, type InspectView } from '../game/solve';
 import { GolfRenderer, type Inspection, type ViewState } from '../render/scene';
 import { predict, type Prediction } from '../sim/aim';
@@ -147,6 +147,11 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   let askedAt = 0;
   /** The player asked and is waiting; when judging, with the shot being judged and the reading so far. */
   let caddieAsked: { shot: Proposal | null; judge: Generator<void, Judged, void> | null; view: Judged | null } | null = null;
+  /**
+   * Shots in a row on this attempt that brought no roof down. Once the player is stuck (ESCALATE_AFTER),
+   * a caddie that explains or judges sends them to its surest spot, and a judging one names where it is.
+   */
+  let stuck = 0;
   /** The shot the caddie's last verdict was about, while it is on screen: moving off it takes the verdict down. */
   let verdictFor: { shot: Proposal; text: string } | null = null;
   /** Keyboard aiming shows the guide without a thumb on the glass. */
@@ -423,18 +428,20 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   const caddieSays = (spots: CaddieSpot[], judged: Judged | null): void => {
     const w = session.world;
     const best = spots[0];
+    const escalate = stuck >= ESCALATE_AFTER;
     const shot = caddieAsked?.shot ?? null;
     caddieAsked = null;
     perf.askToAnswer = performance.now() - askedAt;
     caddieBtn.classList.remove('on');
     if (caddieMode === 'judge') {
-      const text = judgeLine(judged, best);
+      const text = judgeLine(judged, best, escalate ? judgePointer(w, surest(spots)) : '');
       say(text, 6500);
       verdictFor = judged && shot ? { shot, text } : null;
       return;
     }
     if (caddieMode === 'explain') {
-      say(best ? explainLine(w, best) : EXPLAIN_NOTHING, 6500);
+      const spot = escalate ? surest(spots) : best;
+      say(spot ? explainLine(w, spot) : EXPLAIN_NOTHING, 6500);
       return;
     }
     if (best) {
@@ -482,7 +489,8 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     const mods = session.mods();
     if (!searchedFor(caddieFound, rev, mods)) {
       if (!caddieSearch || !searchedFor(caddieSearch, rev, mods)) {
-        caddieSearch = { rev, mods, job: reachableWeakPointsSteps(w, 1, mods) };
+        // Every spot the search judged (it judges them all, keeping more costs nothing): the escalation picks among them.
+        caddieSearch = { rev, mods, job: reachableWeakPointsSteps(w, 12, mods) };
         searchRun = { start: performance.now(), work: 0, frames: 0 };
       }
       const t0 = performance.now();
@@ -990,13 +998,17 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     if (kind === 'house' && houseRec && houseDef) {
       // The caddie has a word after every shot that did not finish the job.
       const roofNow = session.world.roofSections();
+      const gain = roofNow.down - roofBefore;
+      stuck = gain > 0 ? 0 : stuck + 1;
       if (!session.completed && session.shotsLeft > 0) {
-        const gain = roofNow.down - roofBefore;
         const pick = (lines: string[]): string => lines[shotQuips++ % lines.length] as string;
+        // Stuck where the caddie no longer points: once, a nudge to ask (the answer escalates).
+        const offer = caddieMode !== 'point' && stuck === ESCALATE_AFTER;
         window.setTimeout(
           () =>
             say(
-              gain * 2 >= roofNow.total ? 'There goes half the roof.'
+              offer ? 'Two for nothing. Ask me before the next one.'
+                : gain * 2 >= roofNow.total ? 'There goes half the roof.'
                 : gain >= 2 ? pick(['Now you are talking.', `${gain} sections. Keep going.`])
                 : gain === 1 ? pick(['One section down.', 'That is one. It felt that.'])
                 : r.share > 0.03 ? pick(['Nice hole. Roof did not notice.', 'Lot of bricks. Same roof.'])
@@ -1254,6 +1266,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     houseVersion++;
     resultShown = false;
     roofBefore = 0;
+    stuck = 0;
     roofShouted = 0;
     hypeAt = 0;
     booms = 0;
@@ -1441,7 +1454,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     inspect: (on: boolean) => toggleInspect(on),
     askCaddie,
     get caddie() {
-      return { weak, searching: !!caddieAsked, mode: caddieMode, ready: caddieReady() };
+      return { weak, searching: !!caddieAsked, mode: caddieMode, ready: caddieReady(), stuck };
     },
     get inspection() {
       return inspection;

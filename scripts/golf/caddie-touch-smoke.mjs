@@ -1,6 +1,6 @@
 /* Caddie touch smoke: a headless iPhone (touch events, as a thumb sends them) plays the judging
  * and explaining caddie the way a player would: tap a spot, let go, ask; move off it; arm a
- * power-up; ask while aiming somewhere else. Requires `pnpm preview` (or SMOKE_URL). */
+ * power-up; ask while aiming somewhere else; get stuck and hear where to look. Requires `pnpm preview` (or SMOKE_URL). */
 import { chromium, devices } from '@playwright/test';
 
 const BASE = process.env.SMOKE_URL ?? 'http://localhost:4173/FOREMAN/';
@@ -69,6 +69,43 @@ async function open(house) {
   await g.page.waitForTimeout(400);
   if ((await g.shots()) !== 1) fail('pull back and let go did not shoot');
   console.log(`  h6: nothing lined up, tap then ask, move, ask then move, Drive, pull to shoot: ok`);
+  if (g.errors.length) fail(`page errors: ${g.errors.slice(0, 3).join(' | ')}`);
+  await g.ctx.close();
+}
+
+// ---- judge, stuck (house 8): two shots that bring no roof down, and the caddie escalates
+{
+  const g = await open('h8');
+  const roof = () => g.page.evaluate(() => window.__golf.session.world.roofSections().down);
+  /** A soft shot into the lawn short of the house: a shot that brings no roof down. */
+  const whiff = async () => {
+    await g.page.evaluate(() => { window.__golf.aimAt(0, 0.12, 5, 0.15); window.__golf.fire(); });
+    await g.page.waitForFunction(() => window.__golf.session.phase === 'aim', null, { timeout: 60_000 });
+  };
+  await whiff();
+  if ((await g.page.evaluate(() => window.__golf.caddie.stuck)) !== 1) fail('one whiff: not counted');
+  await g.tap(150, 300);
+  const plain = await g.ask();
+  if (/Here is a start/.test(plain)) fail(`one whiff: the caddie escalated already: ${plain}`);
+  await whiff();
+  if (await roof()) fail('the whiffs brought roof down, so this proves nothing');
+  await g.page.waitForTimeout(2000);
+  const nudge = await g.caption();
+  if (nudge !== 'Two for nothing. Ask me before the next one.') fail(`two whiffs: no nudge (${nudge})`);
+  await g.page.waitForFunction(() => window.__golf.caddie.ready, null, { timeout: 120_000 });
+  await g.tap(150, 300);
+  const stuck = await g.ask();
+  if (!/Here is a start: look (low on|halfway up|high on) the /.test(stuck) && !/I would not change it\.$/.test(stuck)) fail(`stuck, tap then ask: no pointer (${stuck})`);
+  if (/yellow/i.test(stuck) || (await g.page.evaluate(() => window.__golf.caddie.weak.length))) fail('stuck: the judging caddie lit a spot');
+  if ((await g.shots()) !== 2) fail('stuck: asking fired a shot');
+  console.log(`  h8 stuck, tap then ask: "${stuck}"`);
+  // A fresh attempt starts unstuck.
+  await g.page.evaluate(() => window.__golf.restart());
+  await g.page.waitForFunction(() => window.__golf.caddie.ready, null, { timeout: 120_000 });
+  if (await g.page.evaluate(() => window.__golf.caddie.stuck)) fail('a retry kept the stuck count');
+  await g.tap(150, 300);
+  const fresh = await g.ask();
+  if (/Here is a start/.test(fresh)) fail(`after a retry the caddie still escalates: ${fresh}`);
   if (g.errors.length) fail(`page errors: ${g.errors.slice(0, 3).join(' | ')}`);
   await g.ctx.close();
 }

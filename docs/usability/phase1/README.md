@@ -136,7 +136,7 @@ The findings above are unchanged. What changed since, measured with `pnpm fideli
 - Inspect now names the first thing the ball hits (wall, gas bottle, bench, mailbox, roof tiles) and shows that object's patch. It never tells a player to aim at the house when the aim is already on it.
 - Teal is split in two. Solid teal (what the hit brings down) fell 98% of the time across 650 shots. Light teal (what could follow if a gas bottle goes) fell 68%.
 - The reading settles 100 ms after the aim stops moving. The same patch read two ways gave the same forecast on all 335 checks.
-- The caddie points on houses 1 and 2, says where to look on houses 3 to 5, and judges the player's shot from house 6. Stars still depend only on shots.
+- The caddie points on houses 1 and 2, says where to look on houses 3 to 5, and judges the player's shot from house 6. After two shots in a row with no roof down, it sends the player to its surest spot (on houses 6 to 10 by naming the area) until a shot brings roof down or the house is retried. Stars still depend only on shots.
 - A bot that follows the caddie as it now speaks clears 44 of 80 runs (was 66 of 80 when the caddie pointed on every house). A bot that scans with Inspect clears 10 of 10. A blind bot clears 19 of 80.
 
 Still open: house 5 (says 4, 3 fall), house 6 (on-yellow agreement 19 of 49) and house 9 (says 4, 2 fall); readings for shots that hit a gas bottle or a bench first are weak; gas bottles in the teal set are still not tinted.

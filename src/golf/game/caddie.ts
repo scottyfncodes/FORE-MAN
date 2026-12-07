@@ -81,15 +81,20 @@ export function pointLit(world: World, spot: CaddieSpot): number[] {
   return lit;
 }
 
+/** What the wall at a spot is worth to the roof, in one sentence: the "why" of an explaining or escalating caddie. */
+const carries = (spot: CaddieSpot): string => {
+  const sure = spot.roof - spot.roofChained;
+  return sure ? `The wall there carries ${sections(sure)}.`
+    : spot.roofChained ? 'On its own, the wall there will not bring the roof down.'
+    : spot.roofSupport ? 'It holds up what the roof stands on.'
+    : 'It is the weakest part of the house from the tee.';
+};
+
 /** Explain mode (the middle houses): where to look, why, and what to watch out for. Nothing is lit. */
 export function explainLine(world: World, spot: CaddieSpot): string {
   const sure = spot.roof - spot.roofChained;
   const where = `Look ${areaWords(caddieArea(world, spot))}.`;
-  const why = sure
-    ? `The wall there carries ${sections(sure)}.`
-    : spot.roofChained ? 'On its own, the wall there will not bring the roof down.'
-    : spot.roofSupport ? 'It holds up what the roof stands on.'
-    : 'It is the weakest part of the house from the tee.';
+  const why = carries(spot);
   // The gas only goes if bricks falling on a bottle set it off: say so, it is the shakiest part of the claim.
   const onlyBricks = spot.roofChained > 0 && spot.roofSure <= sure;
   const goes = onlyBricks ? 'If falling bricks set a bottle off' : 'If a bottle goes';
@@ -113,6 +118,9 @@ export interface Judged {
 /** The first line a judging caddie gives when nothing is lined up: how to line one up. */
 export const JUDGE_NOTHING = 'Tap the spot you would hit, then ask me. I judge shots, I do not pick them.';
 
+/** The verdict on a shot as good as the best on the house. */
+const KEEP = 'I would not change it.';
+
 /** What a reading does, in a few words ("brings down 2 roof sections"), for the full-pull aside. */
 const does = (v: InspectView): string => {
   const sure = v.roof - v.roofChained;
@@ -127,10 +135,17 @@ const does = (v: InspectView): string => {
  * find on the house, without saying where that is. When the pull is short of
  * full and a full pull at the same spot does more, it says so: a tapped spot
  * keeps whatever pull was last set, and the player should know it matters.
+ * A pointer (judgePointer, once the player is stuck) follows the verdict,
+ * unless the shot lined up is already one it would not change.
  */
-export function judgeLine(input: InspectView | Judged | null, best: CaddieSpot | undefined): string {
+export function judgeLine(input: InspectView | Judged | null, best: CaddieSpot | undefined, pointer = ''): string {
   const j: Judged | null = !input ? null : 'reach' in input ? input : { at: input, reach: true, pull: 1, full: null };
-  if (!j) return JUDGE_NOTHING;
+  if (!j) return pointer ? `${pointer} ${JUDGE_NOTHING}` : JUDGE_NOTHING;
+  const line = judged(j, best);
+  return pointer && !line.endsWith(KEEP) ? `${line} ${pointer}` : line;
+}
+
+function judged(j: Judged, best: CaddieSpot | undefined): string {
   const v = j.at;
   const full = j.full && (j.full.roof > v.roof || (!v.patch.length && j.full.patch.length)) ? j.full : null;
   const aside = full ? ` Pulled all the way, ${does(full)}.` : '';
@@ -138,7 +153,7 @@ export function judgeLine(input: InspectView | Judged | null, best: CaddieSpot |
   // Set against the best on the house the way the caddie ranks spots: roof, then how much of it
   // comes down without bricks having to set off the gas.
   const compare = !best || !best.roof ? ''
-    : r.roof >= best.roof && r.roof - r.roofMasonry >= best.roofSure ? ' I would not change it.'
+    : r.roof >= best.roof && r.roof - r.roofMasonry >= best.roofSure ? ` ${KEEP}`
     : r.roof >= best.roof ? ' There is a surer shot on this house.'
     : r.roof ? ' There is more roof to be had on this house.'
     : ' Look for what the roof stands on.';
@@ -157,4 +172,37 @@ export function judgeLine(input: InspectView | Judged | null, best: CaddieSpot |
         ? 'That brings some of it down, but the roof will not notice.'
         : 'That knocks a hole in it. Nothing follows. The roof will not notice.';
   return `${hits}${verdict}${aside}${compare}`;
+}
+
+/** Shots in a row that bring no roof down before a judging caddie stops only judging and says where to look. */
+export const ESCALATE_AFTER = 2;
+
+/**
+ * The spot to send a stuck player to: of the spots the caddie's search found
+ * (its own order: roof first), the one with the most roof that comes down
+ * without falling bricks having to set off the gas (CaddieSpot.roofSure). The
+ * best-rated spot can hang its whole claim on that one guess, the shakiest
+ * link in the forecast; a player who has missed twice needs the claim the
+ * structure itself makes. The caddie's order breaks ties.
+ */
+export function surest(spots: readonly CaddieSpot[]): CaddieSpot | undefined {
+  let pick = spots[0];
+  for (const sp of spots) if (sp.roofSure > pick!.roofSure) pick = sp;
+  return pick;
+}
+
+/**
+ * Judge mode, once the player is stuck (ESCALATE_AFTER shots in a row with
+ * no roof down): one pointer to the area of a spot from the caddie's search
+ * (surest), the same third of a wall an explaining caddie names, and what the
+ * wall there carries. Nothing when the search found nothing worth naming
+ * (no spot, or one that only knocks a hole): no pointer is better than a
+ * made-up one. It never lights anything and never lines the shot up.
+ */
+export function judgePointer(world: World, spot: CaddieSpot | undefined): string {
+  if (!spot || (!spot.roof && !spot.roofSupport)) return '';
+  const sure = spot.roof - spot.roofChained;
+  const why = sure || !spot.roofChained ? carries(spot)
+    : `${spot.roofSure <= sure ? 'If falling bricks set off the gas there' : 'If the gas there goes'}, it could take ${sections(spot.roofChained)}.`;
+  return `Here is a start: look ${areaWords(caddieArea(world, spot))}. ${why}`;
 }
