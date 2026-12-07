@@ -89,6 +89,8 @@ export interface CaddieSpot extends WeakPoint {
   gas: number;
   /** Parts the roof rests on that go (Projection.roofSupport). */
   roofSupport: number;
+  /** Roof sections that still come down without a bottle set off by falling masonry (World.forecastWithoutMasonrySteps): the tie-break between spots rated the same. */
+  roofSure: number;
 }
 
 /**
@@ -118,13 +120,17 @@ export function* reachableWeakPointsSteps(world: World, max = 3, mods: ShotMods 
       if (patch.length && patch.length * 2 >= world.punchPatch(c.part.id).length) {
         const f = yield* world.forecastSteps(patch);
         const gas = [...patch, ...f.parts].filter((id) => !!world.parts[id]?.volatile).length;
-        out.push({ part: wp.part, count: f.count, roof: f.roof, weight: f.weight, roofSupport: f.roofSupport, patch, struck: c.part.id, roofChained: f.roofChained, gas });
+        // Without a bottle going, falling masonry has nothing to set off: the same roof.
+        const roofSure = gas && f.roof ? (yield* world.forecastWithoutMasonrySteps(patch)).roof : f.roof;
+        out.push({ part: wp.part, count: f.count, roof: f.roof, weight: f.weight, roofSupport: f.roofSupport, patch, struck: c.part.id, roofChained: f.roofChained, gas, roofSure });
       }
     }
     yield;
   }
-  // Same order as the house's own ranking, on what the real shot does: roof first.
-  out.sort((a, b) => b.roof - a.roof || b.roofSupport - a.roofSupport || b.weight - a.weight);
+  // Same order as the house's own ranking, on what the real shot does: roof first. Between spots
+  // with the same roof, the one that needs no bottle set off by falling masonry (the guess in the
+  // chain that is right about half the time) comes first.
+  out.sort((a, b) => b.roof - a.roof || b.roofSure - a.roofSure || b.roofSupport - a.roofSupport || b.weight - a.weight);
   return out.slice(0, max).map(({ weight: _, ...spot }) => spot);
 }
 

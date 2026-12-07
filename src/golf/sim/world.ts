@@ -1407,6 +1407,19 @@ export class World {
     return this.keepForecast(ids, f);
   }
 
+  /**
+   * forecastSteps without the one guess in the gas chain: a bottle set off by
+   * masonry falling on it. Everything else is kept (what the structure drops, a
+   * bottle the ball or the collapse takes, and every blast from those). Measured
+   * against what falls, the blasts are right nearly every time and the falling
+   * masonry about half the time, so between two spots the forecast rates the
+   * same, this is the one to trust (the caddie's tie-break). Not shown, not
+   * remembered.
+   */
+  *forecastWithoutMasonrySteps(ids: number[]): Generator<void, Projection, void> {
+    return yield* this.projectSteps(ids, 12, true, true, false);
+  }
+
   /** The forecast already worked out for these parts on the house as it stands, if any. */
   cachedForecast(ids: number[]): Projection | undefined {
     const rev = this.structureRevision();
@@ -1459,7 +1472,7 @@ export class World {
   private structSnap = new Float64Array(0);
   private structRev = 0;
 
-  private *projectSteps(ids: number[], rounds: number, gas: boolean, resumable: boolean): Generator<void, Projection, void> {
+  private *projectSteps(ids: number[], rounds: number, gas: boolean, resumable: boolean, masonry = true): Generator<void, Projection, void> {
     const P = this.parts;
     const key = resumable ? this.structureRevision() : -1;
     const touched: number[] = [];
@@ -1490,7 +1503,7 @@ export class World {
         const cost = this.standCost();
         for (let i = 0; i < P.length; i++) if ((P[i] as Part).state === PartState.Intact && (cost[i] as number) >= STAND_INF) take(i);
         if (r >= rounds) break;
-        if (resumable && !(yield* pause())) return yield* this.projectSteps(ids, rounds, gas, resumable);
+        if (resumable && !(yield* pause())) return yield* this.projectSteps(ids, rounds, gas, resumable, masonry);
         // What just went had nothing under it, so it held nothing up: the costs still hold.
         this.computeLoads(cost, load);
         let over = false;
@@ -1501,7 +1514,7 @@ export class World {
             over = true;
           }
         }
-        if (resumable && !(yield* pause())) return yield* this.projectSteps(ids, rounds, gas, resumable);
+        if (resumable && !(yield* pause())) return yield* this.projectSteps(ids, rounds, gas, resumable, masonry);
         if (!over) break;
       }
       // Everything so far went from the structure alone; from here on, only because a bottle went.
@@ -1510,7 +1523,7 @@ export class World {
       const before = touched.length;
       // Bottles hit by falling masonry: a piece from high enough above lands on it hard
       // enough to break it (the debris damage rule, at the speed of the drop).
-      for (const b of bottles) {
+      if (masonry) for (const b of bottles) {
         if (b.state !== PartState.Intact) continue;
         for (let k = 0; k < touched.length; k++) {
           const a = P[touched[k] as number] as Part;

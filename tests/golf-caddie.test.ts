@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import PAR from './golf-par.json';
 import { areaWords, caddieArea, explainLine, judgeLine, pointLine, pointLit } from '../src/golf/game/caddie';
 import { HOUSES, houseLevel } from '../src/golf/game/houses';
 import { inspectShot, reachableWeakPoints, shotAt } from '../src/golf/game/solve';
@@ -58,4 +59,45 @@ describe('caddie progression', () => {
     expect(v.roofChained).toBeGreaterThan(0);
     expect(judgeLine(v, spot)).toMatch(/gas/);
   });
+
+  it('between spots rated the same, picks the one that needs no bottle set off by falling masonry', () => {
+    for (const h of HOUSES) {
+      const s = new Session(houseLevel(h), 7);
+      const spots = reachableWeakPoints(s.world, 12, s.mods());
+      for (const sp of spots) {
+        expect(sp.roofSure).toBeLessThanOrEqual(sp.roof);
+        if (!sp.gas) expect(sp.roofSure).toBe(sp.roof);
+      }
+      for (let i = 1; i < spots.length; i++) {
+        const a = spots[i - 1]!;
+        const b = spots[i]!;
+        expect(a.roof > b.roof || (a.roof === b.roof && a.roofSure >= b.roofSure)).toBe(true);
+      }
+    }
+  });
+
+  // Measured before the tie-break: on H9 the caddie's pick claimed 4 and brought down 2 (its chain
+  // leaned on bottles set off by falling masonry), and on H3 after the first par shot it claimed 4
+  // and brought down none. Both now pick a spot that does what it says.
+  const fire = (s: Session, t: { x: number; y: number; z: number }): void => {
+    s.fire(shotAt(s.world, 'standard', t, 1, s.mods()).shot);
+    for (let i = 0; i < 8000 && s.phase !== 'aim'; i++) s.step();
+    for (let i = 0; i < 600; i++) s.step();
+  };
+  for (const [id, shots] of [['h9', 0], ['h3', 1]] as const) {
+    it(`${id}${shots ? ' after the first par shot' : ''}: the caddie's pick brings down what it claims`, () => {
+      const h = HOUSES.find((q) => q.id === id)!;
+      const mk = (): Session => {
+        const s = new Session(houseLevel(h), 7, { fastResolve: true });
+        for (const [x, y, z] of (PAR as Record<string, number[][]>)[id]!.slice(0, shots)) fire(s, { x: x!, y: y!, z: z! });
+        return s;
+      };
+      const s0 = mk();
+      const spot = reachableWeakPoints(s0.world, 1, s0.mods())[0]!;
+      const before = s0.world.roofSections().down;
+      const s = mk();
+      fire(s, s.world.parts[spot.part]!);
+      expect(s.world.roofSections().down - before).toBeGreaterThanOrEqual(spot.roof);
+    });
+  }
 });
