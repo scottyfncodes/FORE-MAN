@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HOUSES, houseLevel } from '../src/golf/game/houses';
-import { inspectShot, pickTarget, reachableWeakPoints, reachableWeakPointsSteps, shotAt } from '../src/golf/game/solve';
+import { inspectNote, inspectShot, pickTarget, reachableWeakPoints, reachableWeakPointsSteps, shotAt } from '../src/golf/game/solve';
 import { predict } from '../src/golf/sim/aim';
 import { BALLS } from '../src/golf/sim/balls';
 import { PartState } from '../src/golf/sim/parts';
@@ -111,12 +111,56 @@ describe('one prediction for Inspect and the caddie', () => {
     for (const q of wall) expect(Math.hypot(q.x - outside!.x, q.z - outside!.z)).toBeLessThan(8);
   });
 
-  it('Inspect shows nothing threatened when the flight first touches something that is not the house', () => {
+  it('reads a flight that first touches something other than the house with the rule the game applies there', () => {
     const s = new Session(houseLevel(HOUSES[1]!), 7, { fastResolve: true });
     const w = s.world;
     const pr = predict(w, shotAt(w, 'standard', { x: 0, y: 0.7, z: 0 }, 1).shot);
-    expect(pr.contact?.part.house).toBe(false);
-    expect(inspectShot(w, pr, BALLS.standard)).toEqual({ patch: [], threatened: [], roof: 0 });
+    const c = pr.contact!;
+    expect(c.part.house).toBe(false);
+    const seen = inspectShot(w, pr, BALLS.standard);
+    expect(seen.hit).toBe('object');
+    expect(seen.struck).toBe(c.part.id);
+    expect(seen.patch).toEqual(w.impactPatch(c, pr.velocity!.x, pr.velocity!.y, pr.velocity!.z, BALLS.standard));
+    const note = inspectNote(w, seen);
+    expect(note.startsWith(`The ball hits the ${seen.label} first.`)).toBe(true);
+    expect(note).not.toMatch(/aim at the house/i);
+  });
+
+  it('a shot that meets a gas bottle first shows that bottle going off and what its chain could take', () => {
+    const s = new Session(houseLevel(HOUSES[2]!), 7, { fastResolve: true });
+    const w = s.world;
+    const bottle = w.parts.filter((p) => p.volatile && p.z > 0.2).sort((a, b) => a.x - b.x)[0]!;
+    const pr = predict(w, shotAt(w, 'standard', bottle, 1, s.mods()).shot, s.mods());
+    expect(pr.contact?.part.id).toBe(bottle.id);
+    const seen = inspectShot(w, pr, BALLS.standard, s.mods().damage);
+    expect(seen.hit).toBe('gas');
+    expect(seen.patch).toContain(bottle.id);
+    expect(seen.chained.length).toBeGreaterThan(0);
+    expect(seen.threatened.some((id) => w.parts[id]!.volatile)).toBe(true);
+    const note = inspectNote(w, seen);
+    expect(note.startsWith('The ball hits a gas bottle first.')).toBe(true);
+    expect(note).toMatch(/gas/);
+  });
+
+  it('keeps what the gas chain could take apart from what the structure alone brings down', () => {
+    const s = new Session(houseLevel(HOUSES[2]!), 7, { fastResolve: true });
+    const w = s.world;
+    const spot = reachableWeakPoints(w, 1, s.mods())[0]!;
+    const p = w.parts[spot.part]!;
+    const seen = inspectShot(w, predict(w, shotAt(w, 'standard', p, 1, s.mods()).shot, s.mods()), BALLS.standard, s.mods().damage);
+    expect(seen.roofChained).toBe(spot.roofChained);
+    expect(new Set([...seen.sure, ...seen.chained]).size).toBe(seen.threatened.length);
+    expect(seen.chained.every((id) => !seen.sure.includes(id))).toBe(true);
+    // h3's best spot only takes roof through the gas: Inspect says so, conditionally.
+    expect(seen.roof).toBe(seen.roofChained);
+    expect(inspectNote(w, seen)).toMatch(/If the gas goes, \d+ roof sections? could follow\./);
+  });
+
+  it('never asks for an aim at the house', () => {
+    const w = new Session(houseLevel(HOUSES[0]!), 7).world;
+    const none = inspectShot(w, null, BALLS.standard);
+    expect(none.hit).toBe('none');
+    for (const reach of [true, false]) expect(inspectNote(w, none, reach)).not.toMatch(/aim at the house/i);
   });
 });
 

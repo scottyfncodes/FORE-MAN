@@ -1431,7 +1431,7 @@ export class World {
    * (state) or takes damage (hp). Both only ever go one way, so the count of
    * standing parts and the sum of what they have left say it exactly.
    */
-  private structureKey(): string {
+  structureKey(): string {
     let n = 0;
     let hp = 0;
     for (const p of this.parts) {
@@ -1773,7 +1773,7 @@ function supportOrder(parts: Part[]): number[] {
 const STAND_INF = 1 << 20;
 
 /** Runs a stepped job to its end. */
-function drain<T>(job: Generator<void, T, void>): T {
+export function drain<T>(job: Generator<void, T, void>): T {
   for (;;) {
     const r = job.next();
     if (r.done) return r.value;

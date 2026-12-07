@@ -295,14 +295,56 @@
   background: #231d17;
 }
 
+/* Two columns of keys: where the ball hits and what it knocks out, then what follows, sure and less sure. */
+.dd-legend-keys {
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: start;
+  gap: 5px 18px;
+  margin-top: 6px;
+  font-family: var(--head);
+  font-weight: 800;
+  font-size: 11.5px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--dd-ink-2);
+}
+
+.dd-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
 .dd-legend-key.rests {
-  background: #23978f;
-  margin-left: 8px;
+  background: #177d75;
+}
+
+/* Could follow if the gas goes: the same teal, much lighter, so it reads as the same idea, less sure. */
+.dd-legend-key.chain {
+  background: #a3ded5;
+  box-shadow: inset 0 0 0 1px rgba(23, 125, 117, 0.45);
+}
+
+/* Where the ball hits: the mark drawn on the house. */
+.dd-legend-key.hit {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #231d17;
+  box-shadow: 0 0 0 2px #fff, 0 0 0 3px var(--dd-line);
 }
 
 .dd-legend-note {
   margin-top: 6px;
   color: var(--dd-ink);
+  transition: opacity 0.12s ease;
+}
+
+/* The aim is moving: the line is about the last spot until the reading settles. */
+.dd-legend-note.settling {
+  opacity: 0.5;
 }
 
 /* While inspecting, the pieces that only report (score, hidden balls) step aside. */

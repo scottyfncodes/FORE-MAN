@@ -6,7 +6,8 @@ import { isCancel, pullFrom } from '../game/controls';
 import { getHouse, hiddenBalls, houseLevel, houseStars, roofJob, type HouseDef } from '../game/houses';
 import { TAG_LABEL, TAG_ORDER, type ShotTag, type Tier } from '../game/quality';
 import { SPECIALS, stash, type SpecialId } from '../game/rewards';
-import { inspectShot, pickTarget, reachableWeakPointsSteps, shotAt, type AimedShot, type CaddieSpot } from '../game/solve';
+import { EXPLAIN_NOTHING, explainLine, judgeLine, pointLine, pointLit, type CaddieMode } from '../game/caddie';
+import { impactView, inspectNote, inspectSteps, pickTarget, reachableWeakPointsSteps, shotAt, type AimedShot, type CaddieSpot, type InspectView } from '../game/solve';
 import { GolfRenderer, type Inspection, type ViewState } from '../render/scene';
 import { predict, type Prediction } from '../sim/aim';
 import { BALLS, BALL_ORDER, type BallId } from '../sim/balls';
@@ -31,6 +32,10 @@ const POWERUP_ORDER: PowerUpId[] = ['drive', 'ricochet', 'precision', 'golfers']
 const SOUND_BUDGET = 7;
 /** A chain this size gets the counter and a line under the headline. */
 const CHAIN_SHOW = 5;
+/** How long the aim has to rest before Inspect's forecast and its line catch up with it. */
+const SETTLE_MS = 100;
+/** The slice of each frame the forecast and the caddie's search may use, so aiming stays smooth. */
+const FRAME_SLICE_MS = 6;
 
 function levelFor(id: string): LevelDef {
   if (id === 'sandbox') {
@@ -94,11 +99,16 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   let ball: BallId = 'standard';
   let inspecting = false;
   /** What the inspection view shows, rebuilt when the house or the aim spot changes. */
-  let inspection: Inspection = { version: 0, patch: [], rests: [] };
-  /** What the inspection was last worked out for ('' = never), and the house version it saw. */
+  let inspection: Inspection = { version: 0, patch: [], sure: [], chained: [], at: null };
+  /** The impact the dark patch shows, and the one the teal and the note were worked out for ('' = none yet). */
   let inspectedKey = '';
+  let settledKey = '';
+  /** The forecast for the impact being shown, stepped a little each frame. */
+  let inspectJob: Generator<void, InspectView, void> | null = null;
+  /** The aim as last seen, and when it last moved: the reading settles once it has been still a moment. */
+  let aimSig = '';
+  let aimMovedAt = 0;
   let houseVersion = 0;
-  let inspectedHouse = -1;
   let prediction: Prediction | null = null;
   let predDirty = true;
   let slowmo = 0;
@@ -106,10 +116,15 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   let modal = kind === 'challenge';
   let resultShown = false;
   let pins = pinsFor(session);
-  /** The caddie's spot: lit only when the player asks, until the next shot. */
+  /** The caddie's spot: lit only when the player asks, until the next shot (only where the caddie points). */
   let weak: number[] = [];
-  /** The caddie's search in progress, stepped a little each frame. */
-  let weakJob: Generator<void, CaddieSpot[], void> | null = null;
+  /** How much the caddie gives away here: the house sets it (points, explains, or judges); elsewhere it points. */
+  const caddieMode: CaddieMode = houseDef?.caddie ?? 'point';
+  /** The caddie's search of the house as it stands (World.structureKey), done in the background once it is still, so an answer is ready when asked. */
+  let caddieFound: { key: string; spots: CaddieSpot[] } | null = null;
+  let caddieSearch: { key: string; job: Generator<void, CaddieSpot[], void> } | null = null;
+  /** The player asked and is waiting; when judging, with the reading of the shot being judged. */
+  let caddieAsked: { judge: Generator<void, InspectView, void> | null; view: InspectView | null } | null = null;
   /** Keyboard aiming shows the guide without a thumb on the glass. */
   let keyAim = false;
   /** The player has picked a target at least once (until then no mark is shown). */
@@ -140,7 +155,14 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     'div',
     { class: 'dd-legend hidden', role: 'status' },
     h('div', { class: 'dd-legend-row' }, h('span', { text: 'Load' }), h('i', { class: 'dd-legend-ramp', 'aria-hidden': 'true' }), h('span', { text: 'At its limit' })),
-    h('div', { class: 'dd-legend-row' }, h('i', { class: 'dd-legend-key patch', 'aria-hidden': 'true' }), h('span', { text: 'Knocked out' }), h('i', { class: 'dd-legend-key rests', 'aria-hidden': 'true' }), h('span', { text: 'Could fall' })),
+    h(
+      'div',
+      { class: 'dd-legend-keys' },
+      h('span', { class: 'dd-legend-item' }, h('i', { class: 'dd-legend-key hit', 'aria-hidden': 'true' }), 'Ball hits'),
+      h('span', { class: 'dd-legend-item' }, h('i', { class: 'dd-legend-key rests', 'aria-hidden': 'true' }), 'Will fall'),
+      h('span', { class: 'dd-legend-item' }, h('i', { class: 'dd-legend-key patch', 'aria-hidden': 'true' }), 'Knocked out'),
+      h('span', { class: 'dd-legend-item' }, h('i', { class: 'dd-legend-key chain', 'aria-hidden': 'true' }), 'If gas goes'),
+    ),
     legendNote,
   );
 
@@ -267,72 +289,130 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     legend.classList.toggle('hidden', !inspecting);
     el.classList.toggle('inspecting', inspecting);
     inspectedKey = '';
+    settledKey = '';
+    inspectJob = null;
     app.play('tap');
   };
 
   /**
-   * The spot being aimed at, as the inspection view sees it: the patch a ball
-   * would knock out where the flight first touches the house, and what the
-   * shared forecast says could fall with it (the caddie's own prediction).
-   * Worked out again only when that patch or the house changes.
+   * The spot being aimed at, as the inspection view sees it. The part the ball
+   * meets first and the patch it knocks out follow the aim live; what the shared
+   * forecast says comes down (solid teal) or could follow if the gas goes (light
+   * teal), and the line under the key, wait until the aim has been still for a
+   * moment, so a drag across a boundary does not strobe. The forecast is spread
+   * over frames and remembered, so going back to a spot is instant.
    */
-  const updateInspection = (): void => {
+  const updateInspection = (now: number, until: number): void => {
     const w = session.world;
-    const c = prediction?.contact;
-    const v = prediction?.velocity;
-    const def = BALLS[ball];
-    const damage = session.mods().damage;
-    const key = c && v && c.part.house ? w.impactPatch(c, v.x, v.y, v.z, def, damage).join() : '-';
-    if (key === inspectedKey && inspectedHouse === houseVersion) return;
-    inspectedKey = key;
-    inspectedHouse = houseVersion;
-    const seen = inspectShot(w, prediction, def, damage);
-    inspection = { version: inspection.version + 1, patch: seen.patch, rests: seen.threatened };
-    // Bottles the ball knocks out go off too, so they count with the ones that could follow.
-    const bottles = [...seen.patch, ...seen.threatened].filter((id) => !!w.parts[id]?.volatile).length;
-    const pieces = seen.threatened.filter((id) => !w.parts[id]?.volatile).length;
-    const gas = bottles ? ` ${bottles === 1 ? 'A gas bottle' : `${bottles} gas bottles`} could go off.` : '';
-    const roof = seen.roof;
-    legendNote.textContent =
-      key === '-' ? 'Aim at the house to see what your shot knocks out and what could fall with it.'
-        : !seen.patch.length ? 'That hit only glances off. Pull harder or find a straighter line.'
-        : !seen.threatened.length ? (gas ? `Nothing else looks likely to follow from this shot.${gas}` : 'Nothing looks likely to follow from this shot. The wall around it carries the load.')
-        : !pieces ? gas.trim()
-        : `This could bring down ${pieces} piece${pieces === 1 ? '' : 's'}${roof ? `, ${roof} of them roof section${roof === 1 ? '' : 's'}` : ''}.${gas}`;
+    const sig = `${aim.target.x},${aim.target.y},${aim.target.z},${aim.pull},${ball}`;
+    if (sig !== aimSig) {
+      aimSig = sig;
+      aimMovedAt = now;
+    }
+    const impact = impactView(w, prediction, BALLS[ball], session.mods().damage);
+    const key = `${houseVersion}|${prediction ? 1 : 0}|${impact.struck}|${impact.patch.join()}`;
+    if (key !== inspectedKey) {
+      inspectedKey = key;
+      inspectJob = null;
+      inspection = { version: inspection.version + 1, patch: impact.patch, sure: [], chained: [], at: impact.at };
+      legendNote.classList.add('settling');
+    }
+    if (settledKey === key || now - aimMovedAt < SETTLE_MS) return;
+    inspectJob ??= inspectSteps(w, impact);
+    for (;;) {
+      const r = inspectJob.next();
+      if (r.done) {
+        inspectJob = null;
+        settledKey = key;
+        inspection = { ...inspection, version: inspection.version + 1, sure: r.value.sure, chained: r.value.chained };
+        legendNote.textContent = prediction ? inspectNote(w, r.value, aimed?.reach ?? true) : 'Line up a shot to see what it knocks out and what could fall with it.';
+        legendNote.classList.remove('settling');
+        return;
+      }
+      if (performance.now() >= until) return;
+    }
   };
 
   /**
-   * The caddie's word: one spot, lit until the next shot, judged by what it does
-   * for the roof. Asked for, never shown unasked.
+   * Asking the caddie. Where it points (the first houses) it lights one spot
+   * until the next shot; where it explains, it says where to look and what to
+   * watch out for, and lights nothing; where it judges, it says what it makes
+   * of the shot lined up. Asked for, never shown unasked.
    */
   const askCaddie = (): void => {
     if (blocked() || kind === 'challenge') return;
     app.play('tap');
-    if (weak.length) {
+    if (caddieMode === 'point' && weak.length) {
       say('Still that one. The yellow.', 2600);
       return;
     }
-    weakJob = reachableWeakPointsSteps(session.world, 1, session.mods());
+    const w = session.world;
+    const judging = caddieMode === 'judge' && !!prediction;
+    caddieAsked = { judge: judging ? inspectSteps(w, impactView(w, prediction, BALLS[ball], session.mods().damage)) : null, view: null };
     caddieBtn.classList.add('on');
-    say('Let me look at it.', 1800);
+    if (caddieFound?.key !== w.structureKey() || judging) say(caddieMode === 'judge' ? 'Let me see.' : 'Let me look at it.', 1800);
   };
 
-  /** The caddie has an answer: light its spot (or a gas bottle) and say why. */
-  const caddieSays = (found: CaddieSpot[]): void => {
+  /** The caddie has what it needs: says it (and, where it points, lights the spot or a gas bottle). */
+  const caddieSays = (spots: CaddieSpot[], judged: InspectView | null): void => {
     const w = session.world;
-    const best = found[0];
-    if (best) {
-      // Light what a full shot there knocks out, not one brick. Roof pieces in it stay unlit,
-      // so the pulse never says "aim at the roof".
-      weak = best.patch.filter((id) => { const q = w.parts[id]; return !!q && q.house && !q.model && !['tile', 'deck', 'ridge'].includes(q.kind); });
-      say(best.roof > 1 ? `Hit the yellow. That could bring down ${best.roof} roof sections.` : best.roof === 1 ? 'Hit the yellow. That could bring down a roof section.' : 'Hit the yellow. That is what the roof stands on.', 4200);
+    const best = spots[0];
+    caddieAsked = null;
+    caddieBtn.classList.remove('on');
+    if (caddieMode === 'judge') {
+      say(judgeLine(judged, best), 5200);
       return;
     }
-    const bottle = w.parts.find((p) => p.volatile && p.state === PartState.Intact);
-    if (bottle) {
-      weak = [bottle.id];
-      say('Nothing up there is close to giving. Set off a gas bottle and see what it shakes loose.', 4200);
-    } else say('I have got nothing. Make a hole and I will look again.', 3200);
+    if (caddieMode === 'explain') {
+      say(best ? explainLine(w, best) : EXPLAIN_NOTHING, 6500);
+      return;
+    }
+    if (best) {
+      weak = pointLit(w, best);
+      say(pointLine(best), 4200);
+    } else {
+      const bottle = w.parts.find((p) => p.volatile && p.state === PartState.Intact);
+      if (bottle) {
+        weak = [bottle.id];
+        say('Nothing up there is close to giving. Set off a gas bottle and see what it shakes loose.', 4200);
+      } else say('I have got nothing. Make a hole and I will look again.', 3200);
+    }
+    caddieBtn.classList.toggle('on', weak.length > 0);
+  };
+
+  /**
+   * The caddie's share of the frame, after Inspect's: the reading of a shot it
+   * was asked to judge, then the search of the house if the house has changed
+   * since it last looked. A judgement on no shot needs neither.
+   */
+  const stepCaddie = (until: number): void => {
+    const w = session.world;
+    if (caddieAsked?.judge) {
+      for (;;) {
+        const r = caddieAsked.judge.next();
+        if (r.done) {
+          caddieAsked.view = r.value;
+          caddieAsked.judge = null;
+          break;
+        }
+        if (performance.now() >= until) return;
+      }
+    }
+    if (caddieAsked && caddieMode === 'judge' && !caddieAsked.view) return caddieSays(caddieFound?.spots ?? [], null);
+    const key = w.structureKey();
+    if (caddieFound?.key !== key) {
+      if (caddieSearch?.key !== key) caddieSearch = { key, job: reachableWeakPointsSteps(w, 1, session.mods()) };
+      for (;;) {
+        if (performance.now() >= until) return;
+        const r = caddieSearch.job.next();
+        if (r.done) {
+          caddieFound = { key, spots: r.value };
+          caddieSearch = null;
+          break;
+        }
+      }
+    }
+    if (caddieAsked) caddieSays(caddieFound.spots, caddieAsked.view);
   };
 
   // ------------------------------------------------------------ the card
@@ -566,7 +646,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     }
     keyAim = false;
     weak = [];
-    weakJob = null;
+    caddieAsked = null;
     caddieBtn.classList.remove('on');
     shownTag = null;
     headline.classList.remove('show');
@@ -925,7 +1005,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
         h('h2', { text: 'Still standing' }),
         h('p', { class: 'dd-quote', text: caddie('fail') }),
         h('p', { class: 'dd-lede', text: down > 0 ? `${down} of ${total} roof sections came down. The job needed ${houseDef.roof >= total ? 'all of them' : houseDef.roof}.` : 'The roof never moved.' }),
-        h('p', { class: 'dd-note', text: 'Each roof section sits on the top of the wall under it and on the ridge between the gable ends. Take enough of that away and it has nowhere to stay. Inspect shows where the load runs; the caddie will point if you ask.' }),
+        h('p', { class: 'dd-note', text: 'Each roof section sits on the top of the wall under it and on the ridge between the gable ends. Take enough of that away and it has nowhere to stay. Inspect shows where the load runs; the caddie will help if you ask.' }),
       );
       const actions = h('div', { class: 'sheet-actions stack' });
       actions.append(h('button', { class: 'btn primary lg', onClick: () => (s.close(), restart()) }, h('span', { text: 'Try again' })));
@@ -1077,7 +1157,9 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     renderer.load(session.world);
     pins = pinsFor(session);
     weak = [];
-    weakJob = null;
+    caddieFound = null;
+    caddieSearch = null;
+    caddieAsked = null;
     caddieBtn.classList.remove('on');
     houseVersion++;
     resultShown = false;
@@ -1178,23 +1260,6 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       chainShown = 0;
     }
     const aiming = session.phase === 'aim';
-    if (weakJob && (!aiming || session.world.pending.size > 0)) {
-      // The house moved under the search: look again once it is still.
-      weakJob = reachableWeakPointsSteps(session.world, 1, session.mods());
-    }
-    if (weakJob && aiming && session.world.pending.size === 0) {
-      const until = performance.now() + 6;
-      for (;;) {
-        const r = weakJob.next();
-        if (r.done) {
-          weakJob = null;
-          caddieSays(r.value);
-          caddieBtn.classList.toggle('on', weak.length > 0);
-          break;
-        }
-        if (performance.now() >= until) break;
-      }
-    }
     const showGuide = aiming && !blocked() && (!!drag || keyAim);
     if (aiming && predDirty) {
       aimed = shotAt(session.world, ball, aim.target, aim.pull, session.mods());
@@ -1202,7 +1267,12 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       predDirty = !showGuide;
       if (drag) drawPull(Number(knob.getAttribute('cx')), Number(knob.getAttribute('cy')));
     }
-    if (inspecting && aiming && session.world.pending.size === 0) updateInspection();
+    // Inspect's reading first, then the caddie's, in one small slice of the frame, and only on a still house.
+    if (aiming && session.world.pending.size === 0) {
+      const sliceEnd = performance.now() + FRAME_SLICE_MS;
+      if (inspecting) updateInspection(performance.now(), sliceEnd);
+      if (kind !== 'challenge') stepCaddie(sliceEnd);
+    }
     if (session.phase === 'done') finishRun();
     const view: ViewState = {
       phase: session.phase,
@@ -1228,7 +1298,8 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   renderAll();
   if (kind === 'challenge') openIntro();
   if (houseDef) {
-    hint.textContent = `${houseDef.hint} Red gas bottles set each other off, and ${hidden.size} special balls hide in its bricks.`;
+    const caddieNote = houseDef.caddie === 'explain' ? ' The caddie only says where to look now.' : houseDef.caddie === 'judge' ? ' The caddie only judges your shot now.' : '';
+    hint.textContent = `${houseDef.hint} Red gas bottles set each other off, and ${hidden.size} special balls hide in its bricks.${caddieNote}`;
     renderFinds();
   } else if (kind === 'daily') hint.textContent = level.blurb;
   else if (kind === 'sandbox') hint.textContent = 'Every special ball, unlimited. Pause to put the house back up.';
@@ -1251,7 +1322,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     inspect: (on: boolean) => toggleInspect(on),
     askCaddie,
     get caddie() {
-      return { weak, searching: !!weakJob };
+      return { weak, searching: !!caddieAsked, mode: caddieMode, ready: caddieFound?.key === session.world.structureKey() };
     },
     get inspection() {
       return inspection;

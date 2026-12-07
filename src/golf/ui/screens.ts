@@ -215,7 +215,7 @@ export function golfSettingsScreen(app: App): ScreenInstance {
       { class: 'dd-panel' },
       h('h3', { text: 'How to shoot' }),
       h('p', { text: 'Touch the spot you want to hit, then pull back. The further you pull, the harder the shot; the flight bends to reach your spot, so a full pull at a low brick is a flat drive and a soft one is a lob. Touch a window or a hole and the ball goes through it. Let go to shoot. Let go before the ring starts to fill to just move your aim.' }),
-      h('p', { text: 'Inspect colours the house by the load each part carries, deep red at its limit, and shows what your shot knocks out and what could fall with it. It is read from the structure, so take what it shows as likely rather than certain. The caddie points out one spot when you ask, until your next shot.' }),
+      h('p', { text: 'Inspect colours the house by the load each part carries, deep red at its limit, and shows where your shot hits, what it knocks out, what is expected to fall (teal) and what could follow if a gas bottle goes (light teal). It is read from the structure, so take it as likely rather than certain. The caddie helps when you ask: on the first houses it points out a spot, then it tells you where to look, and further down the street it only judges the shot you line up.' }),
       h('p', { text: 'Keyboard: arrows move the aim (Shift for fine), W and S set power, Space shoots, 1 to 6 pick a ball, X inspects, C asks the caddie, Escape pauses.' }),
     ),
     h(
