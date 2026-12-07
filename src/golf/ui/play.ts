@@ -123,6 +123,15 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   /** The caddie's search of the house as it stands (World.structureKey), done in the background once it is still, so an answer is ready when asked. */
   let caddieFound: { key: string; spots: CaddieSpot[] } | null = null;
   let caddieSearch: { key: string; job: Generator<void, CaddieSpot[], void> } | null = null;
+  /**
+   * What Inspect and the caddie cost on this device: work done (ms), frames it was spread over, and
+   * time from start to answer, plus recent frame times. Read by __golf.perf and, with ?perf in the
+   * address, shown in a corner so it can be read on a phone, in Safari or from the Home Screen.
+   */
+  const perf = { inspectWork: 0, inspectFrames: 0, inspectWall: 0, caddieWork: 0, caddieFrames: 0, caddieWall: 0, askToAnswer: 0, aimWork: 0, frames: [] as number[] };
+  let inspectRun = { start: 0, work: 0, frames: 0 };
+  let searchRun = { start: 0, work: 0, frames: 0 };
+  let askedAt = 0;
   /** The player asked and is waiting; when judging, with the reading of the shot being judged. */
   let caddieAsked: { judge: Generator<void, InspectView, void> | null; view: InspectView | null } | null = null;
   /** Keyboard aiming shows the guide without a thumb on the glass. */
@@ -318,10 +327,17 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       legendNote.classList.add('settling');
     }
     if (settledKey === key || now - aimMovedAt < SETTLE_MS) return;
-    inspectJob ??= inspectSteps(w, impact);
+    if (!inspectJob) {
+      inspectJob = inspectSteps(w, impact);
+      inspectRun = { start: now, work: 0, frames: 0 };
+    }
+    const t0 = performance.now();
+    inspectRun.frames++;
     for (;;) {
       const r = inspectJob.next();
       if (r.done) {
+        inspectRun.work += performance.now() - t0;
+        Object.assign(perf, { inspectWork: inspectRun.work, inspectFrames: inspectRun.frames, inspectWall: performance.now() - inspectRun.start });
         inspectJob = null;
         settledKey = key;
         inspection = { ...inspection, version: inspection.version + 1, sure: r.value.sure, chained: r.value.chained };
@@ -329,7 +345,10 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
         legendNote.classList.remove('settling');
         return;
       }
-      if (performance.now() >= until) return;
+      if (performance.now() >= until) {
+        inspectRun.work += performance.now() - t0;
+        return;
+      }
     }
   };
 
@@ -349,6 +368,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     const w = session.world;
     const judging = caddieMode === 'judge' && !!prediction;
     caddieAsked = { judge: judging ? inspectSteps(w, impactView(w, prediction, BALLS[ball], session.mods().damage)) : null, view: null };
+    askedAt = performance.now();
     caddieBtn.classList.add('on');
     if (caddieFound?.key !== w.structureKey() || judging) say(caddieMode === 'judge' ? 'Let me see.' : 'Let me look at it.', 1800);
   };
@@ -358,6 +378,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     const w = session.world;
     const best = spots[0];
     caddieAsked = null;
+    perf.askToAnswer = performance.now() - askedAt;
     caddieBtn.classList.remove('on');
     if (caddieMode === 'judge') {
       say(judgeLine(judged, best), 5200);
@@ -401,11 +422,21 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     if (caddieAsked && caddieMode === 'judge' && !caddieAsked.view) return caddieSays(caddieFound?.spots ?? [], null);
     const key = w.structureKey();
     if (caddieFound?.key !== key) {
-      if (caddieSearch?.key !== key) caddieSearch = { key, job: reachableWeakPointsSteps(w, 1, session.mods()) };
+      if (caddieSearch?.key !== key) {
+        caddieSearch = { key, job: reachableWeakPointsSteps(w, 1, session.mods()) };
+        searchRun = { start: performance.now(), work: 0, frames: 0 };
+      }
+      const t0 = performance.now();
+      if (t0 < until) searchRun.frames++;
       for (;;) {
-        if (performance.now() >= until) return;
+        if (performance.now() >= until) {
+          searchRun.work += Math.max(0, performance.now() - t0);
+          return;
+        }
         const r = caddieSearch.job.next();
         if (r.done) {
+          searchRun.work += performance.now() - t0;
+          Object.assign(perf, { caddieWork: searchRun.work, caddieFrames: searchRun.frames, caddieWall: performance.now() - searchRun.start });
           caddieFound = { key, spots: r.value };
           caddieSearch = null;
           break;
@@ -1204,6 +1235,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   let chainShown = 0;
   const frame = (now: number): void => {
     raf = requestAnimationFrame(frame);
+    if (perf.frames.push(now - last) > 240) perf.frames.shift();
     const realDt = Math.max(0, Math.min(0.05, (now - last) / 1000));
     last = now;
     const w = canvas.clientWidth || window.innerWidth;
@@ -1262,8 +1294,10 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     const aiming = session.phase === 'aim';
     const showGuide = aiming && !blocked() && (!!drag || keyAim);
     if (aiming && predDirty) {
+      const t0 = performance.now();
       aimed = shotAt(session.world, ball, aim.target, aim.pull, session.mods());
       prediction = showGuide ? predict(session.world, aimed.shot, session.mods(), 4) : null;
+      perf.aimWork = performance.now() - t0;
       predDirty = !showGuide;
       if (drag) drawPull(Number(knob.getAttribute('cx')), Number(knob.getAttribute('cy')));
     }
@@ -1306,6 +1340,27 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   if (!store.data.coached && kind === 'house') coach.classList.remove('hidden');
   raf = requestAnimationFrame(frame);
 
+  // ?perf: the timings above, in a corner, labelled with how the page was opened.
+  let perfTimer = 0;
+  if (new URLSearchParams(location.search).has('perf')) {
+    const box = h('pre', { class: 'dd-perf', 'aria-hidden': 'true' });
+    el.append(box);
+    const home = window.matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+    const ms = (n: number): string => n.toFixed(1);
+    perfTimer = window.setInterval(() => {
+      const f = [...perf.frames].sort((a, b) => a - b);
+      const p95 = f[Math.floor(f.length * 0.95)] ?? 0;
+      box.textContent = [
+        `${id} ${home ? 'home screen' : 'browser'} ${window.innerWidth}x${window.innerHeight}`,
+        `frame p95 ${ms(p95)} max ${ms(f[f.length - 1] ?? 0)}`,
+        `aim ${ms(perf.aimWork)}`,
+        `inspect ${ms(perf.inspectWork)} in ${perf.inspectFrames}f, ${ms(perf.inspectWall)} wall`,
+        `caddie ${ms(perf.caddieWork)} in ${perf.caddieFrames}f, ${ms(perf.caddieWall)} wall`,
+        `ask to answer ${ms(perf.askToAnswer)}`,
+      ].join('\n');
+    }, 500);
+  }
+
   // Automation hook for the smoke test.
   (window as unknown as { __golf?: unknown }).__golf = {
     get session() {
@@ -1327,6 +1382,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     get inspection() {
       return inspection;
     },
+    perf,
     /** Points the shot at a world point with the real controls (tests and the smoke run). */
     aimAt(x: number, y: number, z: number, pull = 0.85): boolean {
       aim.target = { x, y, z };
@@ -1347,6 +1403,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     el,
     destroy: () => {
       persist();
+      window.clearInterval(perfTimer);
       window.clearInterval(windTimer);
       cancelAnimationFrame(raf);
       window.removeEventListener('keydown', onKey);
