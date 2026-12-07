@@ -81,7 +81,7 @@ export function pointLit(world: World, spot: CaddieSpot): number[] {
   return lit;
 }
 
-/** What the wall at a spot is worth to the roof, in one sentence: the "why" of an explaining or escalating caddie. */
+/** What the wall at a spot is worth to the roof, in one sentence: the "why" of an explaining caddie. */
 const carries = (spot: CaddieSpot): string => {
   const sure = spot.roof - spot.roofChained;
   return sure ? `The wall there carries ${sections(sure)}.`
@@ -135,14 +135,14 @@ const does = (v: InspectView): string => {
  * find on the house, without saying where that is. When the pull is short of
  * full and a full pull at the same spot does more, it says so: a tapped spot
  * keeps whatever pull was last set, and the player should know it matters.
- * A pointer (judgePointer, once the player is stuck) follows the verdict,
- * unless the shot lined up is already one it would not change.
+ * When the shot is not one it would keep, a lean (which way the best spot
+ * lies from it, see lean) follows the verdict.
  */
-export function judgeLine(input: InspectView | Judged | null, best: CaddieSpot | undefined, pointer = ''): string {
+export function judgeLine(input: InspectView | Judged | null, best: CaddieSpot | undefined, toward: Lean | null = null): string {
   const j: Judged | null = !input ? null : 'reach' in input ? input : { at: input, reach: true, pull: 1, full: null };
-  if (!j) return pointer ? `${pointer} ${JUDGE_NOTHING}` : JUDGE_NOTHING;
+  if (!j) return JUDGE_NOTHING;
   const line = judged(j, best);
-  return pointer && !line.endsWith(KEEP) ? `${line} ${pointer}` : line;
+  return toward && best?.roof && !line.endsWith(KEEP) ? `${line} ${leanWords(toward)}` : line;
 }
 
 function judged(j: Judged, best: CaddieSpot | undefined): string {
@@ -174,7 +174,7 @@ function judged(j: Judged, best: CaddieSpot | undefined): string {
   return `${hits}${verdict}${aside}${compare}`;
 }
 
-/** Shots in a row that bring no roof down before a judging caddie stops only judging and says where to look. */
+/** Shots in a row that bring no roof down before an explaining caddie sends the player to its surest spot. */
 export const ESCALATE_AFTER = 2;
 
 /**
@@ -192,17 +192,49 @@ export function surest(spots: readonly CaddieSpot[]): CaddieSpot | undefined {
 }
 
 /**
- * Judge mode, once the player is stuck (ESCALATE_AFTER shots in a row with
- * no roof down): one pointer to the area of a spot from the caddie's search
- * (surest), the same third of a wall an explaining caddie names, and what the
- * wall there carries. Nothing when the search found nothing worth naming
- * (no spot, or one that only knocks a hole): no pointer is better than a
- * made-up one. It never lights anything and never lines the shot up.
+ * Which way the best spot lies from a shot lined up, as a judging caddie
+ * says it after its verdict: another wall, or which way across and up on
+ * this one. Only a direction, never how far, never lit: the player still
+ * finds the shot by lining up and asking, the judge only says warmer.
  */
-export function judgePointer(world: World, spot: CaddieSpot | undefined): string {
-  if (!spot || (!spot.roof && !spot.roofSupport)) return '';
-  const sure = spot.roof - spot.roofChained;
-  const why = sure || !spot.roofChained ? carries(spot)
-    : `${spot.roofSure <= sure ? 'If falling bricks set off the gas there' : 'If the gas there goes'}, it could take ${sections(spot.roofChained)}.`;
-  return `Here is a start: look ${areaWords(caddieArea(world, spot))}. ${why}`;
+export interface Lean {
+  /** The spot is on another wall than the one the shot meets. */
+  wall: CaddieArea['wall'] | null;
+  /** The wall the shot meets. */
+  on: CaddieArea['wall'];
+  /** Across the wall as the tee sees it: -1 further left (nearer the front end on a side wall), 1 further right (further back). */
+  across: -1 | 0 | 1;
+  /** -1 lower, 1 higher. */
+  up: -1 | 0 | 1;
+}
+
+/** How far off (m) a shot has to be along an axis before the judge says which way: a little under a fifth of a small wall. */
+export const LEAN_NEAR = 0.6;
+
+/**
+ * Which way the spot is from a lined-up aim. The aim's wall is the wall of
+ * the part the ball meets when it meets one; otherwise the side of the house
+ * the aim is on.
+ */
+export function lean(world: World, aim: { x: number; y: number; z: number }, struck: number, spot: CaddieSpot): Lean {
+  const p = world.parts[spot.part]!;
+  const wall = caddieArea(world, spot).wall;
+  const box = world.info.interior;
+  const hit = world.parts[struck];
+  const aimWall = hit?.house && hit.wall ? hit.wall
+    : aim.x <= box.minX + 0.05 ? 'left' : aim.x >= box.maxX - 0.05 ? 'right' : aim.z < box.minZ ? 'back' : 'front';
+  if (aimWall !== wall) return { wall, on: aimWall, across: 0, up: 0 };
+  const da = wall === 'left' || wall === 'right' ? aim.z - p.z : p.x - aim.x;
+  const dy = p.y - aim.y;
+  return { wall: null, on: wall, across: Math.abs(da) > LEAN_NEAR ? (da > 0 ? 1 : -1) : 0, up: Math.abs(dy) > LEAN_NEAR ? (dy > 0 ? 1 : -1) : 0 };
+}
+
+/** A lean in words: "Try higher, and further left." */
+export function leanWords(l: Lean): string {
+  if (l.wall) return `Wrong wall. Try the ${l.wall} one.`;
+  const side = ['', 'higher', 'lower'][l.up === 1 ? 1 : l.up === -1 ? 2 : 0];
+  const sideWall = l.on === 'left' || l.on === 'right';
+  const across = !l.across ? '' : sideWall ? (l.across < 0 ? 'nearer the front' : 'further back') : l.across < 0 ? 'further left' : 'further right';
+  if (!side && !across) return 'You are close.';
+  return `Try ${[side, across].filter(Boolean).join(', and ')}.`;
 }

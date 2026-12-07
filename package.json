@@ -19,7 +19,8 @@
     "probe": "vitest run --config scripts/foreman/vitest.config.ts --disableConsoleIntercept scripts/foreman/probe",
     "par": "vitest run --config scripts/golf/vitest.config.ts --disableConsoleIntercept scripts/golf/par",
     "compare": "vitest run --config scripts/golf/vitest.config.ts --disableConsoleIntercept scripts/golf/compare",
-    "fidelity": "vitest run --config scripts/golf/vitest.config.ts --disableConsoleIntercept scripts/golf/inspect-fidelity"
+    "fidelity": "vitest run --config scripts/golf/vitest.config.ts --disableConsoleIntercept scripts/golf/inspect-fidelity",
+    "judge-study": "vitest run --config scripts/golf/vitest.config.ts --disableConsoleIntercept scripts/golf/judge-study"
   },
   "devDependencies": {
     "@playwright/test": "^1.56.1",

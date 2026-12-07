@@ -1,6 +1,6 @@
 /* Caddie touch smoke: a headless iPhone (touch events, as a thumb sends them) plays the judging
  * and explaining caddie the way a player would: tap a spot, let go, ask; move off it; arm a
- * power-up; ask while aiming somewhere else; get stuck and hear where to look. Requires `pnpm preview` (or SMOKE_URL). */
+ * power-up; ask while aiming somewhere else; hear which way to go; get stuck and get nudged. Requires `pnpm preview` (or SMOKE_URL). */
 import { chromium, devices } from '@playwright/test';
 
 const BASE = process.env.SMOKE_URL ?? 'http://localhost:4173/FOREMAN/';
@@ -73,10 +73,19 @@ async function open(house) {
   await g.ctx.close();
 }
 
-// ---- judge, stuck (house 8): two shots that bring no roof down, and the caddie escalates
+// ---- judge, leaning and stuck (house 8): the verdict says which way the best spot lies; two shots
+// with no roof down bring the nudge to ask; a retry starts unstuck
 {
   const g = await open('h8');
   const roof = () => g.page.evaluate(() => window.__golf.session.world.roofSections().down);
+  const LEAN = /(Try (higher|lower|further left|further right|nearer the front|further back)(, and (further left|further right|nearer the front|further back))?\.|You are close\.|Wrong wall\. Try the (front|back|left|right) one\.)$/;
+  // A tap low on the lawn side of the front wall, then ask: a verdict, then a lean (or a keep).
+  await g.tap(60, 420);
+  const first = await g.ask();
+  if (!LEAN.test(first) && !/I would not change it\.$/.test(first)) fail(`judge, tap then ask: no lean (${first})`);
+  if (/yellow|Here is a start|Look (low|halfway|high)/i.test(first) || (await g.page.evaluate(() => window.__golf.caddie.weak.length))) fail(`judge lit or named a spot: ${first}`);
+  if (await g.shots()) fail('judge: asking fired a shot');
+  console.log(`  h8 tap then ask: "${first}"`);
   /** A soft shot into the lawn short of the house: a shot that brings no roof down. */
   const whiff = async () => {
     await g.page.evaluate(() => { window.__golf.aimAt(0, 0.12, 5, 0.15); window.__golf.fire(); });
@@ -84,28 +93,20 @@ async function open(house) {
   };
   await whiff();
   if ((await g.page.evaluate(() => window.__golf.caddie.stuck)) !== 1) fail('one whiff: not counted');
-  await g.tap(150, 300);
-  const plain = await g.ask();
-  if (/Here is a start/.test(plain)) fail(`one whiff: the caddie escalated already: ${plain}`);
   await whiff();
   if (await roof()) fail('the whiffs brought roof down, so this proves nothing');
   await g.page.waitForTimeout(2000);
   const nudge = await g.caption();
   if (nudge !== 'Two for nothing. Ask me before the next one.') fail(`two whiffs: no nudge (${nudge})`);
   await g.page.waitForFunction(() => window.__golf.caddie.ready, null, { timeout: 120_000 });
-  await g.tap(150, 300);
+  await g.tap(60, 420);
   const stuck = await g.ask();
-  if (!/Here is a start: look (low on|halfway up|high on) the /.test(stuck) && !/I would not change it\.$/.test(stuck)) fail(`stuck, tap then ask: no pointer (${stuck})`);
-  if (/yellow/i.test(stuck) || (await g.page.evaluate(() => window.__golf.caddie.weak.length))) fail('stuck: the judging caddie lit a spot');
+  if (!LEAN.test(stuck) && !/I would not change it\.$/.test(stuck)) fail(`stuck, tap then ask: no lean (${stuck})`);
   if ((await g.shots()) !== 2) fail('stuck: asking fired a shot');
   console.log(`  h8 stuck, tap then ask: "${stuck}"`);
-  // A fresh attempt starts unstuck.
   await g.page.evaluate(() => window.__golf.restart());
   await g.page.waitForFunction(() => window.__golf.caddie.ready, null, { timeout: 120_000 });
   if (await g.page.evaluate(() => window.__golf.caddie.stuck)) fail('a retry kept the stuck count');
-  await g.tap(150, 300);
-  const fresh = await g.ask();
-  if (/Here is a start/.test(fresh)) fail(`after a retry the caddie still escalates: ${fresh}`);
   if (g.errors.length) fail(`page errors: ${g.errors.slice(0, 3).join(' | ')}`);
   await g.ctx.close();
 }

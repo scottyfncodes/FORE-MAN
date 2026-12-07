@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import PAR from './golf-par.json';
-import { JUDGE_NOTHING, areaWords, caddieArea, explainLine, judgeLine, judgePointer, pointLine, pointLit, surest } from '../src/golf/game/caddie';
+import { JUDGE_NOTHING, LEAN_NEAR, areaWords, caddieArea, explainLine, judgeLine, lean, leanWords, pointLine, pointLit, surest } from '../src/golf/game/caddie';
 import type { CaddieSpot } from '../src/golf/game/solve';
 import { HOUSES, houseLevel } from '../src/golf/game/houses';
 import { inspectNote, inspectShot, reachableWeakPoints, shotAt } from '../src/golf/game/solve';
@@ -180,7 +180,7 @@ describe('caddie progression', () => {
 });
 
 // Once a player has gone ESCALATE_AFTER shots without roof coming down, the caddie that explains
-// or judges sends them to the surest spot its search found, and a judging one names where it is.
+// sends them to the surest spot its search found.
 describe('caddie escalation', () => {
   const spot = (o: Partial<CaddieSpot>): CaddieSpot => ({ part: 0, count: 0, roof: 0, patch: [], struck: 0, roofChained: 0, gas: 0, roofSupport: 0, roofSure: 0, ...o });
 
@@ -191,34 +191,6 @@ describe('caddie escalation', () => {
     const sureToo = spot({ part: 3, roof: 2, roofSure: 2 });
     expect(surest([gamble, sure, sureToo])).toBe(sure);
     expect(surest([gamble])).toBe(gamble);
-  });
-
-  it('a pointer names an area and what the wall carries, and nothing it cannot stand behind', () => {
-    const h = HOUSES.find((q) => q.id === 'h8')!;
-    const w = new Session(houseLevel(h), 7).world;
-    const best = reachableWeakPoints(w, 1)[0]!;
-    expect(judgePointer(w, undefined)).toBe('');
-    expect(judgePointer(w, { ...best, roof: 0, roofChained: 0, roofSure: 0, roofSupport: 0 })).toBe('');
-    const line = judgePointer(w, best);
-    expect(line.startsWith(`Here is a start: look ${areaWords(caddieArea(w, best))}.`)).toBe(true);
-    expect(line).not.toMatch(/yellow/i);
-  });
-
-  it('the judge adds the pointer to its verdict, unless the shot lined up is one it would keep', () => {
-    const h = HOUSES.find((q) => q.id === 'h9')!;
-    const s = new Session(houseLevel(h), 7);
-    const w = s.world;
-    const m = s.mods();
-    const best = reachableWeakPoints(w, 1, m)[0]!;
-    const pointer = judgePointer(w, best);
-    const read = (t: { x: number; y: number; z: number }, pull: number) => inspectShot(w, predict(w, shotAt(w, 'standard', t, pull, m).shot, m, 4), BALLS.standard, m.damage);
-    const atBest = read(w.parts[best.part]!, 1);
-    expect(judgeLine(atBest, best, pointer)).toBe(judgeLine(atBest, best));
-    const low = read({ x: 0, y: 0.2, z: 1.5 }, 0.3);
-    expect(judgeLine(low, best, pointer)).toBe(`${judgeLine(low, best)} ${pointer}`);
-    expect(judgeLine(null, best, pointer)).toBe(`${pointer} ${JUDGE_NOTHING}`);
-    // Not stuck: the verdict alone, as before.
-    expect(judgeLine(low, best, '')).toBe(judgeLine(low, best));
   });
 
   it('h4: stuck on the gas gamble, the surest spot brings roof down', () => {
@@ -258,5 +230,59 @@ describe('caddie escalation', () => {
     const before = s.world.roofSections().down;
     fire(s, s.world.parts[sure.part]!);
     expect(s.world.roofSections().down - before).toBeGreaterThanOrEqual(sure.roofSure);
+  });
+});
+
+// A judging caddie that is not keeping the shot lined up says which way its best spot lies from it:
+// a direction, never a place, never lit. The player still has to line up the shot and ask again.
+describe('judge leans', () => {
+  it('says the way across and up to the best spot, and nothing for a shot it would keep', () => {
+    for (const id of ['h6', 'h7', 'h8', 'h9', 'h10']) {
+      const h = HOUSES.find((q) => q.id === id)!;
+      const s = new Session(houseLevel(h), 7);
+      const w = s.world;
+      const m = s.mods();
+      const best = reachableWeakPoints(w, 1, m)[0]!;
+      const p = w.parts[best.part]!;
+      const read = (t: { x: number; y: number; z: number }) => inspectShot(w, predict(w, shotAt(w, 'standard', t, 1, m).shot, m, 4), BALLS.standard, m.damage);
+      // At the spot itself: kept, no lean.
+      const atBest = read(p);
+      expect(judgeLine(atBest, best, lean(w, p, atBest.struck, best))).toBe(judgeLine(atBest, best));
+      // Off to one side and below on the same wall: the lean points back at it.
+      expect(caddieArea(w, best).wall).toBe('front');
+      const d = p.x > 0 ? -2.5 : 2.5; // towards the middle, so the aim stays on the front wall
+      const dy = p.y > 2 ? -1.5 : 1.5;
+      for (const t of [{ x: p.x + d, y: p.y + dy, z: p.z }, { x: p.x + d / 2, y: p.y, z: p.z }]) {
+        const l = lean(w, t, -1, best);
+        expect(l.wall).toBeNull();
+        expect(l.across).toBe(Math.sign(p.x - t.x));
+        expect(l.up).toBe(Math.sign(p.y - t.y));
+      }
+      expect(lean(w, { x: p.x + LEAN_NEAR / 2, y: p.y - LEAN_NEAR / 2, z: p.z }, -1, best)).toMatchObject({ across: 0, up: 0 });
+      // On another wall: it says which.
+      const side = w.parts.find((q) => q.house && q.wall === 'right')!;
+      expect(lean(w, side, side.id, best)).toMatchObject({ wall: 'front', on: 'right' });
+    }
+  });
+
+  it('a lean in words, after the verdict, only where there is roof to be had', () => {
+    expect(leanWords({ wall: null, on: 'front', across: -1, up: 1 })).toBe('Try higher, and further left.');
+    expect(leanWords({ wall: null, on: 'front', across: 1, up: 0 })).toBe('Try further right.');
+    expect(leanWords({ wall: null, on: 'left', across: 1, up: -1 })).toBe('Try lower, and further back.');
+    expect(leanWords({ wall: null, on: 'right', across: -1, up: 0 })).toBe('Try nearer the front.');
+    expect(leanWords({ wall: null, on: 'front', across: 0, up: 0 })).toBe('You are close.');
+    expect(leanWords({ wall: 'left', on: 'front', across: 0, up: 0 })).toBe('Wrong wall. Try the left one.');
+    const h = HOUSES.find((q) => q.id === 'h9')!;
+    const s = new Session(houseLevel(h), 7);
+    const w = s.world;
+    const m = s.mods();
+    const best = reachableWeakPoints(w, 1, m)[0]!;
+    const low = inspectShot(w, predict(w, shotAt(w, 'standard', { x: 0, y: 0.2, z: 1.5 }, 0.3, m).shot, m), BALLS.standard, m.damage);
+    const l = lean(w, { x: -3, y: 0.4, z: 0 }, low.struck, best);
+    expect(judgeLine(low, best, l)).toBe(`${judgeLine(low, best)} ${leanWords(l)}`);
+    // Nothing lined up: how to line one up, no lean.
+    expect(judgeLine(null, best, l)).toBe(JUDGE_NOTHING);
+    // No roof to be had: no lean.
+    expect(judgeLine(low, { ...best, roof: 0 }, l)).toBe(judgeLine(low, { ...best, roof: 0 }));
   });
 });

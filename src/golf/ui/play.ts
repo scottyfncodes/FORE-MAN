@@ -6,7 +6,7 @@ import { isCancel, pullFrom } from '../game/controls';
 import { getHouse, hiddenBalls, houseLevel, houseStars, roofJob, type HouseDef } from '../game/houses';
 import { TAG_LABEL, TAG_ORDER, type ShotTag, type Tier } from '../game/quality';
 import { SPECIALS, stash, type SpecialId } from '../game/rewards';
-import { ESCALATE_AFTER, EXPLAIN_NOTHING, explainLine, judgeLine, judgePointer, pointLine, pointLit, surest, type CaddieMode, type Judged } from '../game/caddie';
+import { ESCALATE_AFTER, EXPLAIN_NOTHING, explainLine, judgeLine, lean, pointLine, pointLit, surest, type CaddieMode, type Judged } from '../game/caddie';
 import { impactView, inspectNote, inspectSteps, pickTarget, reachableWeakPointsSteps, shotAt, type AimedShot, type CaddieSpot, type InspectView } from '../game/solve';
 import { GolfRenderer, type Inspection, type ViewState } from '../render/scene';
 import { predict, type Prediction } from '../sim/aim';
@@ -149,7 +149,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   let caddieAsked: { shot: Proposal | null; judge: Generator<void, Judged, void> | null; view: Judged | null } | null = null;
   /**
    * Shots in a row on this attempt that brought no roof down. Once the player is stuck (ESCALATE_AFTER),
-   * a caddie that explains or judges sends them to its surest spot, and a judging one names where it is.
+   * an explaining caddie sends them to its surest spot, and either kind nudges them to ask.
    */
   let stuck = 0;
   /** The shot the caddie's last verdict was about, while it is on screen: moving off it takes the verdict down. */
@@ -434,7 +434,9 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     perf.askToAnswer = performance.now() - askedAt;
     caddieBtn.classList.remove('on');
     if (caddieMode === 'judge') {
-      const text = judgeLine(judged, best, escalate ? judgePointer(w, surest(spots)) : '');
+      // Not a shot it would keep: which way the best spot lies from it (a direction, never a place).
+      const struck = judged && (judged.at.struck >= 0 ? judged.at.struck : (judged.full?.struck ?? -1));
+      const text = judgeLine(judged, best, judged && shot && best ? lean(w, shot, struck ?? -1, best) : null);
       say(text, 6500);
       verdictFor = judged && shot ? { shot, text } : null;
       return;
