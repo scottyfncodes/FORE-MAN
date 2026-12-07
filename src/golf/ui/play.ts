@@ -6,8 +6,8 @@ import { isCancel, pullFrom } from '../game/controls';
 import { getHouse, hiddenBalls, houseLevel, houseStars, roofJob, type HouseDef } from '../game/houses';
 import { TAG_LABEL, TAG_ORDER, type ShotTag, type Tier } from '../game/quality';
 import { SPECIALS, stash, type SpecialId } from '../game/rewards';
-import { reachableWeakPointsSteps, shotAt, type AimedShot } from '../game/solve';
-import { GolfRenderer, type ViewState } from '../render/scene';
+import { pickTarget, reachableWeakPointsSteps, shotAt, type AimedShot, type CaddieSpot } from '../game/solve';
+import { GolfRenderer, type Inspection, type ViewState } from '../render/scene';
 import { predict, type Prediction } from '../sim/aim';
 import { BALLS, BALL_ORDER, type BallId } from '../sim/balls';
 import { CAMPAIGN, POWERUPS, SANDBOX, getLevel, objectiveText, type LevelDef, type Objective, type PowerUpId } from '../sim/levels';
@@ -74,7 +74,6 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     if (houseDef) {
       // Every attempt starts on a fresh house: it is a puzzle, not a renovation.
       const world = new World(level.house, level.yard, 7);
-      store.clearHouse(houseDef.id);
       if (houseRec) houseRec.shots = 0;
       return new Session(level, 7, { world, ammo: econ.inventory as Partial<Record<BallId, number>>, fastResolve: true });
     }
@@ -93,7 +92,13 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   const aim = { target: { x: -1.5, y: 1.5, z: 0.02 }, pull: 0.7 };
   let aimed: AimedShot | null = null;
   let ball: BallId = 'standard';
-  let peek = false;
+  let inspecting = false;
+  /** What the inspection view shows, rebuilt when the house or the aim spot changes. */
+  let inspection: Inspection = { version: 0, patch: [], rests: [] };
+  /** What the inspection was last worked out for ('' = never), and the house version it saw. */
+  let inspectedKey = '';
+  let houseVersion = 0;
+  let inspectedHouse = -1;
   let prediction: Prediction | null = null;
   let predDirty = true;
   let slowmo = 0;
@@ -101,11 +106,10 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   let modal = kind === 'challenge';
   let resultShown = false;
   let pins = pinsFor(session);
+  /** The caddie's spot: lit only when the player asks, until the next shot. */
   let weak: number[] = [];
-  let weakDirty = true;
-  /** The weak-point search in progress, stepped a little each frame. */
-  let weakJob: Generator<void, number[], void> | null = null;
-  let snapDirty = false;
+  /** The caddie's search in progress, stepped a little each frame. */
+  let weakJob: Generator<void, CaddieSpot[], void> | null = null;
   /** Keyboard aiming shows the guide without a thumb on the glass. */
   let keyAim = false;
   /** The player has picked a target at least once (until then no mark is shown). */
@@ -114,15 +118,31 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   // ---------------------------------------------------------------- HUD
 
   const pauseBtn = h('button', { class: 'dd-icon', 'aria-label': 'Pause', html: ICON.pause, onClick: () => openPause() });
-  const peekBtn = h('button', { class: 'dd-icon', 'aria-label': 'See inside', 'aria-pressed': 'false', html: GICON.peek, onClick: () => togglePeek() });
+  const tool = (label: string, icon: string, onClick: () => void, extra: Record<string, string> = {}): HTMLButtonElement =>
+    h('button', { class: 'dd-tool', 'aria-label': label, ...extra, onClick }, h('span', { class: 'icon', html: icon }), h('span', { class: 'dd-tool-label', text: label })) as HTMLButtonElement;
+  const inspectBtn = tool('Inspect', GICON.inspect, () => toggleInspect(), { 'aria-pressed': 'false' });
+  const caddieBtn = tool('Caddie', GICON.flag, () => askCaddie());
+  const tools = h('div', { class: 'dd-tools' }, inspectBtn, kind === 'challenge' ? null : caddieBtn);
   const titleEl = h('div', { class: 'dd-hud-title' });
   const objText = h('span', { class: 'dd-obj-text' });
   const objCount = h('b', { class: 'dd-obj-count' });
   const objFill = h('i', { class: 'dd-obj-fill' });
   const objBar = h('div', { class: 'dd-obj-bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100' }, objFill);
+  /** A house's roof, one segment per section: dark when down, outlined when the job needs it. */
+  const roofBar = h('div', { class: 'dd-roof-bar', role: 'progressbar', 'aria-valuemin': '0' });
   const hint = h('p', { class: 'dd-hint' });
-  const card = h('div', { class: 'dd-card' }, titleEl, h('div', { class: 'dd-obj' }, objText, objCount), objBar, hint);
-  const top = h('header', { class: 'dd-top' }, pauseBtn, card, peekBtn);
+  const card = h('div', { class: 'dd-card' }, titleEl, h('div', { class: 'dd-obj' }, objText, objCount), kind === 'house' ? roofBar : objBar, hint);
+  const top = h('header', { class: 'dd-top' }, pauseBtn, card, tools);
+
+  // The inspection key: what the colours mean, and what rests on the spot being aimed at.
+  const legendNote = h('p', { class: 'dd-legend-note' });
+  const legend = h(
+    'div',
+    { class: 'dd-legend hidden', role: 'status' },
+    h('div', { class: 'dd-legend-row' }, h('span', { text: 'Load' }), h('i', { class: 'dd-legend-ramp', 'aria-hidden': 'true' }), h('span', { text: 'At its limit' })),
+    h('div', { class: 'dd-legend-row' }, h('i', { class: 'dd-legend-key patch', 'aria-hidden': 'true' }), h('span', { text: 'Knocked out' }), h('i', { class: 'dd-legend-key rests', 'aria-hidden': 'true' }), h('span', { text: 'Rests on it' })),
+    legendNote,
+  );
 
   // Hidden balls: a slot each, filled in as they are found. What they are stays a surprise.
   const finds = h('div', { class: `dd-finds${kind === 'house' ? '' : ' hidden'}`, role: 'status' });
@@ -132,7 +152,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   const caption = h('p', { class: 'dd-caption', 'aria-live': 'polite' });
   // Screen readers and switch controls have no thumb to pull: this shoots at the current aim.
   const fireBtn = h('button', { class: 'dd-sr', text: 'Shoot', onClick: () => fire() });
-  const bottom = h('div', { class: 'dd-bottom' }, caption, finds, scoreEl, h('div', { class: 'dd-tray-row' }, tray, puRow), fireBtn);
+  const bottom = h('div', { class: 'dd-bottom' }, caption, legend, finds, scoreEl, h('div', { class: 'dd-tray-row' }, tray, puRow), fireBtn);
 
   const headline = h('div', { class: 'dd-headline', 'aria-live': 'polite' });
   // The chain counter: climbs while a collapse spreads, one piece at a time.
@@ -239,11 +259,73 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     renderTray();
   };
 
-  const togglePeek = (): void => {
-    peek = !peek;
-    peekBtn.classList.toggle('on', peek);
-    peekBtn.setAttribute('aria-pressed', String(peek));
+  const toggleInspect = (on = !inspecting): void => {
+    if (on === inspecting) return;
+    inspecting = on;
+    inspectBtn.classList.toggle('on', inspecting);
+    inspectBtn.setAttribute('aria-pressed', String(inspecting));
+    legend.classList.toggle('hidden', !inspecting);
+    el.classList.toggle('inspecting', inspecting);
+    inspectedKey = '';
     app.play('tap');
+  };
+
+  /**
+   * The spot being aimed at, as the inspection view sees it: the patch a ball
+   * would knock out where the flight first touches the house, and what rests on
+   * that patch. Worked out again only when that part or the house changes.
+   */
+  const updateInspection = (): void => {
+    const w = session.world;
+    const c = prediction?.contact;
+    const v = prediction?.velocity;
+    const patch = c && v && c.part.house ? w.impactPatch(c, v.x, v.y, v.z, BALLS[ball], session.mods().damage) : [];
+    const key = c && c.part.house ? patch.join() : '-';
+    if (key === inspectedKey && inspectedHouse === houseVersion) return;
+    inspectedKey = key;
+    inspectedHouse = houseVersion;
+    const rests = patch.length ? w.projectLoss(patch, 0).parts.filter((id) => w.parts[id]?.house) : [];
+    inspection = { version: inspection.version + 1, patch, rests };
+    const roof = rests.filter((id) => { const q = w.parts[id]; return !!q && q.kind === 'deck' && q.tags.includes('roof'); }).length;
+    legendNote.textContent =
+      key === '-' ? 'Aim at the house to see what your shot knocks out and what rests on it.'
+        : !patch.length ? 'That hit only glances off. Pull harder or find a straighter line.'
+        : !rests.length ? 'Nothing rests on what this shot knocks out. The wall around it carries the load.'
+        : `${rests.length} piece${rests.length === 1 ? '' : 's'} rest${rests.length === 1 ? 's' : ''} on what this shot knocks out${roof ? `, ${roof} of them roof section${roof === 1 ? '' : 's'}` : ''}.`;
+  };
+
+  /**
+   * The caddie's word: one spot, lit until the next shot, judged by what it does
+   * for the roof. Asked for, never shown unasked.
+   */
+  const askCaddie = (): void => {
+    if (blocked() || kind === 'challenge') return;
+    app.play('tap');
+    if (weak.length) {
+      say('Still that one. The yellow.', 2600);
+      return;
+    }
+    weakJob = reachableWeakPointsSteps(session.world, 1);
+    caddieBtn.classList.add('on');
+    say('Let me look at it.', 1800);
+  };
+
+  /** The caddie has an answer: light its spot (or a gas bottle) and say why. */
+  const caddieSays = (found: CaddieSpot[]): void => {
+    const w = session.world;
+    const best = found[0];
+    if (best) {
+      // Light what a full shot there knocks out, not one brick. Roof pieces in it stay unlit,
+      // so the pulse never says "aim at the roof".
+      weak = best.patch.filter((id) => { const q = w.parts[id]; return !!q && q.house && !q.model && !['tile', 'deck', 'ridge'].includes(q.kind); });
+      say(best.roof > 1 ? `Hit the yellow. ${best.roof} roof sections are leaning on it.` : best.roof === 1 ? 'Hit the yellow. A roof section is leaning on it.' : 'Hit the yellow. That is what the roof stands on.', 4200);
+      return;
+    }
+    const bottle = w.parts.find((p) => p.volatile && p.state === PartState.Intact);
+    if (bottle) {
+      weak = [bottle.id];
+      say('Nothing up there is close to giving. Set off a gas bottle and see what it shakes loose.', 4200);
+    } else say('I have got nothing. Make a hole and I will look again.', 3200);
   };
 
   // ------------------------------------------------------------ the card
@@ -255,11 +337,15 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       const left = session.shotsLeft;
       titleEl.replaceChildren(h('span', { class: 'dd-no', text: houseDef.number }), h('b', { text: houseDef.name }), h('span', { class: `dd-down${left <= 1 ? ' last' : ''}` }, `${left} `, h('span', { class: 'dd-down-word', text: `shot${left === 1 ? '' : 's'} ` }), 'left'));
       const done = session.completed;
-      const roof = session.world.roofDown() * 100;
-      objText.textContent = done ? `Done in ${session.shotsUsed}.` : `${roofJob(houseDef.goal)} · par ${houseDef.par}`;
-      objCount.textContent = `${Math.floor(roof)}%`;
-      objFill.style.transform = `scaleX(${Math.min(1, roof / houseDef.goal)})`;
-      objBar.setAttribute('aria-valuenow', String(Math.round(Math.min(1, roof / houseDef.goal) * 100)));
+      const { down, total } = session.world.roofSections();
+      if (done) objText.textContent = `Done in ${session.shotsUsed}.`;
+      else objText.replaceChildren(`${roofJob(houseDef)} · `, h('span', { class: 'dd-nowrap', text: `par ${houseDef.par}` }));
+      objCount.textContent = `${down}/${total}`;
+      if (roofBar.childElementCount !== total) roofBar.replaceChildren(...Array.from({ length: total }, (_, i) => h('i', { class: i < houseDef.roof ? 'need' : '' })));
+      roofBar.querySelectorAll('i').forEach((seg, i) => seg.classList.toggle('down', i < down));
+      roofBar.setAttribute('aria-valuemax', String(total));
+      roofBar.setAttribute('aria-valuenow', String(down));
+      roofBar.setAttribute('aria-label', `${down} of ${total} roof sections down. The job needs ${houseDef.roof}.`);
       card.classList.toggle('done', done);
     } else if (kind === 'daily' || kind === 'sandbox' || level.mode === 'score') {
       titleEl.replaceChildren(h('span', { class: 'dd-no', text: level.number }), h('b', { text: level.title }), h('span', { class: 'dd-down', text: `${d}% down` }));
@@ -323,20 +409,8 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   let drag: { id: number; y0: number; x0: number; armed: boolean } | null = null;
   const blocked = (): boolean => modal || paused || resultShown || session.phase !== 'aim' || session.shotsLeft <= 0 || (kind === 'house' && (session.completed || session.failed));
 
-  /** What is under a screen point: the first solid thing along the view ray, or the lawn. */
-  const pick = (sx: number, sy: number): { x: number; y: number; z: number } | null => {
-    const r = renderer.ray(sx, sy);
-    const w = session.world;
-    for (let t = 1; t < 90; t += 0.08) {
-      const x = r.ox + r.dx * t;
-      const y = r.oy + r.dy * t;
-      const z = r.oz + r.dz * t;
-      if (y <= 0.05) return { x, y: 0.12, z };
-      const c = w.contactAt(x, y, z, 0.03);
-      if (c) return { x: c.px + c.nx * 0.02, y: c.py + c.ny * 0.02, z: c.pz + c.nz * 0.02 };
-    }
-    return null;
-  };
+  /** What is under a screen point (see pickTarget: an opening means the opening). */
+  const pick = (sx: number, sy: number): { x: number; y: number; z: number } | null => pickTarget(session.world, renderer.ray(sx, sy));
 
   const drawPull = (x: number, y: number): void => {
     if (!drag) return;
@@ -431,7 +505,10 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
         if (!ev.repeat) fire();
         break;
       case 'x':
-        togglePeek();
+        toggleInspect();
+        break;
+      case 'c':
+        askCaddie();
         break;
       case 'Escape':
         openPause();
@@ -481,6 +558,9 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       else if (shot.power >= 0.97) rattle();
     }
     keyAim = false;
+    weak = [];
+    weakJob = null;
+    caddieBtn.classList.remove('on');
     shownTag = null;
     headline.classList.remove('show');
     coach.classList.add('hidden');
@@ -732,15 +812,16 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     window.setTimeout(() => chainEl.classList.remove('show'), 1600);
     if (kind === 'house' && houseRec && houseDef) {
       // The caddie has a word after every shot that did not finish the job.
-      const roofNow = session.world.roofDown();
+      const roofNow = session.world.roofSections();
       if (!session.completed && session.shotsLeft > 0) {
-        const gain = roofNow - roofBefore;
+        const gain = roofNow.down - roofBefore;
         const pick = (lines: string[]): string => lines[shotQuips++ % lines.length] as string;
         window.setTimeout(
           () =>
             say(
-              gain > 0.3 ? pick(['Now you are talking.', 'There goes half the roof.'])
-                : gain > 0.02 ? pick(['That moved it. Not enough.', 'It felt that one.'])
+              gain * 2 >= roofNow.total ? 'There goes half the roof.'
+                : gain >= 2 ? pick(['Now you are talking.', `${gain} sections. Keep going.`])
+                : gain === 1 ? pick(['One section down.', 'That is one. It felt that.'])
                 : r.share > 0.03 ? pick(['Nice hole. Roof did not notice.', 'Lot of bricks. Same roof.'])
                 : r.entered ? pick(['Through the window. The furniture is terrified.', 'Inside job. Wrong inside.'])
                 : pick(['You got its attention.', 'The house is not worried yet.', 'Try the part that holds something up.']),
@@ -749,16 +830,15 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
           1700,
         );
       }
-      roofBefore = roofNow;
+      roofBefore = roofNow.down;
       houseRec.bestChain = Math.max(houseRec.bestChain, q.chain);
-      houseRec.bestPct = Math.max(houseRec.bestPct, Math.floor(session.world.destruction() * 100));
       store.save();
-      snapDirty = true;
     } else if (r.points > 0) {
       if (!q.headline) showHeadline('clean', `+${fmt(r.points)}`);
       else showHeadline(q.headline, `+${fmt(r.points)}`);
     }
-    weakDirty = true;
+    houseVersion++;
+    pins = pinsFor(session);
     renderAll();
   };
 
@@ -812,7 +892,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       h('h2', { text: houseDef.name }),
       starRow(stars),
       h('p', { class: 'dd-quote', text: caddie(stars === 3 ? 'three' : stars === 2 ? 'two' : 'one') }),
-      h('p', { class: 'dd-lede', text: `${roofJob(houseDef.goal)}: done in ${used} shot${used === 1 ? '' : 's'}. Par is ${houseDef.par}.${stars < 3 && houseDef.par > 1 ? ` Three stars takes ${houseDef.par - 1}.` : ''}` }),
+      h('p', { class: 'dd-lede', text: `${roofJob(houseDef)}: done in ${used} shot${used === 1 ? '' : 's'}. Par is ${houseDef.par}.${stars < 3 && houseDef.par > 1 ? ` Three stars takes ${houseDef.par - 1}.` : ''}` }),
       houseRec.bestChain >= CHAIN_SHOW ? h('p', { class: 'dd-note', text: `Biggest chain here: ${houseRec.bestChain} pieces from one shot.` }) : null,
     );
     const actions = h('div', { class: 'sheet-actions stack' });
@@ -827,7 +907,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
 
   const onFail = (): void => {
     if (!houseDef) return;
-    const got = Math.floor(session.world.roofDown() * 100);
+    const { down, total } = session.world.roofSections();
     window.setTimeout(() => {
       app.play('fail');
       modal = true;
@@ -837,8 +917,8 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
         h('p', { class: 'dd-kicker', text: `House ${houseDef.number} · out of shots` }),
         h('h2', { text: 'Still standing' }),
         h('p', { class: 'dd-quote', text: caddie('fail') }),
-        h('p', { class: 'dd-lede', text: got > 0 ? `${got}% of the roof came down. The job needed ${houseDef.goal >= 90 ? 'all of it' : `${houseDef.goal}%`}.` : 'The roof never moved.' }),
-        h('p', { class: 'dd-note', text: 'A roof sits on the tops of the walls and on the ridge between the gable ends. Take enough of that away and it has nowhere to stay. The yellow pulse marks what is holding the most up.' }),
+        h('p', { class: 'dd-lede', text: down > 0 ? `${down} of ${total} roof sections came down. The job needed ${houseDef.roof >= total ? 'all of them' : houseDef.roof}.` : 'The roof never moved.' }),
+        h('p', { class: 'dd-note', text: 'Each roof section sits on the top of the wall under it and on the ridge between the gable ends. Take enough of that away and it has nowhere to stay. Inspect shows where the load runs; the caddie will point if you ask.' }),
       );
       const actions = h('div', { class: 'sheet-actions stack' });
       actions.append(h('button', { class: 'btn primary lg', onClick: () => (s.close(), restart()) }, h('span', { text: 'Try again' })));
@@ -962,7 +1042,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     const actions = h('div', { class: 'sheet-actions stack' }, h('button', { class: 'btn primary', text: 'Resume', onClick: () => s.close() }));
     if (kind === 'house') {
       actions.append(h('button', { class: 'btn ghost', text: 'All houses', onClick: () => (s.close(), app.go('houses')) }));
-      actions.append(h('button', { class: 'btn ghost', text: 'Rebuild this house', onClick: () => (s.close(), confirmRebuild()) }));
+      actions.append(h('button', { class: 'btn ghost', text: 'Start this house again', onClick: () => (s.close(), restart()) }));
     } else {
       actions.append(h('button', { class: 'btn ghost', text: kind === 'sandbox' ? 'Rebuild the house' : 'Restart', onClick: () => (s.close(), restart()) }));
       if (kind === 'challenge') actions.append(h('button', { class: 'btn ghost', text: 'Challenges', onClick: () => (s.close(), app.go('challenges')) }));
@@ -971,21 +1051,6 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     const body = h('div', { class: 'sheet-body dd dd-sheet' }, h('h2', { text: 'Paused' }), h('p', { class: 'dd-lede', text: houseDef ? `${houseDef.number} · ${houseDef.name}` : level.title }), toggle('Sound', 'sound'), toggle('Vibration', 'haptics'), toggle('Reduce motion', 'reducedMotion'), actions);
     const s = sheet(body, () => {
       paused = false;
-    });
-  };
-
-  const confirmRebuild = (): void => {
-    if (!houseDef) return;
-    modal = true;
-    const body = h(
-      'div',
-      { class: 'sheet-body dd dd-sheet' },
-      h('h2', { text: 'Rebuild this house?' }),
-      h('p', { class: 'dd-lede', text: 'Every brick goes back where it was. Your specials and the reward meter stay as they are.' }),
-      h('div', { class: 'sheet-actions stack' }, h('button', { class: 'btn primary', text: 'Rebuild', onClick: () => (s.close(), store.rebuildHouse(houseDef.id), restart()) }), h('button', { class: 'btn ghost', text: 'Keep the damage', onClick: () => s.close() })),
-    );
-    const s = sheet(body, () => {
-      modal = false;
     });
   };
 
@@ -1004,7 +1069,10 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     wire();
     renderer.load(session.world);
     pins = pinsFor(session);
-    weakDirty = true;
+    weak = [];
+    weakJob = null;
+    caddieBtn.classList.remove('on');
+    houseVersion++;
     resultShown = false;
     roofBefore = 0;
     roofShouted = 0;
@@ -1028,11 +1096,9 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
 
   // ------------------------------------------------------------ saving
 
-  /** Writes the house as it stands. Anything still moving is settled first. */
+  /** Writes the progress (each attempt starts on a fresh house, so there is no damage to keep). */
   const persist = (): void => {
-    if (!houseDef) return;
-    store.save();
-    snapDirty = false;
+    if (houseDef) store.save();
   };
   const onHide = (): void => {
     if (document.visibilityState === 'hidden') persist();
@@ -1056,6 +1122,9 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     if (renderer.width !== w || renderer.height !== hh) {
       renderer.resize(w, hh);
       renderer.snapCamera();
+      // On a phone on its side the HUD is a column on the left: frame the house beside it.
+      const side = w > hh && hh <= 540;
+      renderer.setInsetLeft(side ? card.getBoundingClientRect().right + 8 : 0);
     }
     let scale = paused ? 0 : 1;
     if (slowmo > 0) {
@@ -1102,37 +1171,23 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       chainShown = 0;
     }
     const aiming = session.phase === 'aim';
-    if (aiming && weakDirty && session.world.pending.size === 0) {
-      // Weak points, and the gas bottles still waiting to go off. The bottles show at once;
-      // the weak-point search runs a few milliseconds a frame so the aim never stalls.
-      const bottles = session.world.parts.filter((p) => p.volatile && p.state === PartState.Intact).map((p) => p.id).slice(0, 6);
-      weak = kind === 'challenge' ? [] : bottles;
-      weakJob = kind === 'challenge' ? null : reachableWeakPointsSteps(session.world, 3);
-      pins = pinsFor(session);
-      weakDirty = false;
-    }
     if (weakJob && (!aiming || session.world.pending.size > 0)) {
-      // The house moved under the search: start it again once it is still.
-      weakJob = null;
-      weakDirty = true;
+      // The house moved under the search: look again once it is still.
+      weakJob = reachableWeakPointsSteps(session.world, 1);
     }
-    if (weakJob) {
-      const until = performance.now() + 4;
+    if (weakJob && aiming && session.world.pending.size === 0) {
+      const until = performance.now() + 6;
       for (;;) {
         const r = weakJob.next();
         if (r.done) {
-          // Light the whole patch a ball would knock out there, not one brick: that is what to aim at.
-          // Roof pieces caught in a patch stay unlit, so the pulse never says "aim at the roof".
-          const roofKind = (id: number): boolean => ['tile', 'deck', 'ridge'].includes(session.world.parts[id]?.kind ?? '');
-          const lit = new Set(r.value.flatMap((id) => session.world.punchPatch(id)).filter((id) => !roofKind(id)));
-          weak = [...lit, ...weak.filter((id) => !lit.has(id))];
           weakJob = null;
+          caddieSays(r.value);
+          caddieBtn.classList.toggle('on', weak.length > 0);
           break;
         }
         if (performance.now() >= until) break;
       }
     }
-    if (snapDirty && aiming && session.world.settled) persist();
     const showGuide = aiming && !blocked() && (!!drag || keyAim);
     if (aiming && predDirty) {
       aimed = shotAt(session.world, ball, aim.target, aim.pull, session.mods());
@@ -1140,6 +1195,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       predDirty = !showGuide;
       if (drag) drawPull(Number(knob.getAttribute('cx')), Number(knob.getAttribute('cy')));
     }
+    if (inspecting && aiming && session.world.pending.size === 0) updateInspection();
     if (session.phase === 'done') finishRun();
     const view: ViewState = {
       phase: session.phase,
@@ -1151,7 +1207,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       guideFull: true,
       guideShare: 1,
       golfers: session.armed.has('golfers') || (!aiming && session.world.balls.some((b) => b.golfer > 0 && b.alive)) ? 3 : 1,
-      peek,
+      inspect: inspecting && aiming ? inspection : null,
       zoom: false,
       pins: aiming ? pins : [],
       weak: aiming ? weak : [],
@@ -1165,10 +1221,10 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   renderAll();
   if (kind === 'challenge') openIntro();
   if (houseDef) {
-    hint.textContent = session.completed ? 'Goal reached. Keep smashing, or pick the next house from the menu.' : `${houseDef.hint} Red gas bottles set each other off, and ${hidden.size} special balls hide in its bricks.`;
+    hint.textContent = `${houseDef.hint} Red gas bottles set each other off, and ${hidden.size} special balls hide in its bricks.`;
     renderFinds();
   } else if (kind === 'daily') hint.textContent = level.blurb;
-  else if (kind === 'sandbox') hint.textContent = 'Every special ball, unlimited. Pause to rebuild the house.';
+  else if (kind === 'sandbox') hint.textContent = 'Every special ball, unlimited. Pause to put the house back up.';
   if (!store.data.coached && kind === 'house') coach.classList.remove('hidden');
   raf = requestAnimationFrame(frame);
 
@@ -1185,6 +1241,14 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     restart,
     persist,
     togglePowerup,
+    inspect: (on: boolean) => toggleInspect(on),
+    askCaddie,
+    get caddie() {
+      return { weak, searching: !!weakJob };
+    },
+    get inspection() {
+      return inspection;
+    },
     /** Points the shot at a world point with the real controls (tests and the smoke run). */
     aimAt(x: number, y: number, z: number, pull = 0.85): boolean {
       aim.target = { x, y, z };

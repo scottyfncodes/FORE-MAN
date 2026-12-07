@@ -416,6 +416,16 @@ export function courseBricks(a0: number, a1: number, blocked: Array<[number, num
 const r2 = (v: number): number => Math.round(v * 1000) / 1000;
 
 /** Builds the house and its lot. Returns the parts (linked) and the layout facts the renderer and camera need. */
+/** Roof sections on each slope of a house this wide: the roof is two slopes of these. */
+export function roofSectionsPerSlope(width: number): number {
+  return width > 10 ? 4 : 3;
+}
+
+/** Roof sections a house is built with, both slopes together. */
+export function roofSectionCount(spec: HouseSpec): number {
+  return 2 * roofSectionsPerSlope(spec.width ?? 9);
+}
+
 export function buildLevel(spec: HouseSpec, yard: YardSpec): { parts: Part[]; info: HouseInfo } {
   const b = new HouseBuilder();
   const { palette } = spec;
@@ -692,7 +702,7 @@ export function buildLevel(spec: HouseSpec, yard: YardSpec): { parts: Part[]; in
   // Roof: decks per section on each slope, tiles on the decks, a ridge beam on the gables.
   const ovZ = 0.35;
   const ovX = 0.25;
-  const secN = W > 10 ? 4 : 3;
+  const secN = roofSectionsPerSlope(W);
   const rx0 = -W / 2 - ovX;
   const secW = (W + 2 * ovX) / secN;
   const cosP = Math.cos(PITCH);

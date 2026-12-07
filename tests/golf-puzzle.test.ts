@@ -5,7 +5,7 @@ import { HOUSES, houseLevel } from '../src/golf/game/houses';
 import { evaluateShot } from '../src/golf/game/quality';
 import { REWARD, emptyEconomy, stash } from '../src/golf/game/rewards';
 import { shotAt } from '../src/golf/game/solve';
-import { GOLF_SAVE_KEY, GolfStore, houseKey, normalizeGolfSave } from '../src/golf/save';
+import { GOLF_SAVE_KEY, GolfStore, legacyHouseKey, normalizeGolfSave } from '../src/golf/save';
 import { predict, solveAim } from '../src/golf/sim/aim';
 import { getLevel } from '../src/golf/sim/levels';
 import { PartState } from '../src/golf/sim/parts';
@@ -102,7 +102,7 @@ describe('hidden balls', () => {
   });
 });
 
-describe('persistent houses', () => {
+describe('house sessions', () => {
   const play = (s: Session, ball: Shot['ball'], x: number, y: number): void => {
     const a = solvePull(s.world, ball, { x, y, z: 0.02 });
     if (!a) throw new Error('no aim');
@@ -110,42 +110,11 @@ describe('persistent houses', () => {
     settle(s);
   };
 
-  it('a snapshot puts every broken brick, rubble pile and damaged part back', () => {
-    const level = houseLevel(HOUSES[3]!);
-    const s = new Session(level, 7, { ammo: { power: 5 } });
-    play(s, 'power', -1.5, 1.2);
-    play(s, 'standard', 2.0, 1.6);
-    const snap = JSON.parse(JSON.stringify(s.world.snapshot()));
-    const w = new World(level.house, level.yard, 7);
-    expect(w.restore(snap)).toBe(true);
-    for (let i = 0; i < w.parts.length; i++) {
-      expect(w.parts[i]!.state, `part ${i}`).toBe(s.world.parts[i]!.state);
-      expect(w.parts[i]!.hp).toBeCloseTo(s.world.parts[i]!.hp, 2);
-    }
-    expect(w.destruction()).toBeCloseTo(s.world.destruction(), 6);
-    // And it carries on exactly the same.
-    const next = solvePull(w, 'standard', { x: -3, y: 1.5, z: 0.02 })!.shot;
-    s.world.launch(next);
-    s.world.runUntilSettled();
-    w.launch(next);
-    w.runUntilSettled();
-    expect(w.destruction()).toBeCloseTo(s.world.destruction(), 6);
-  });
-
-  it('refuses a snapshot from a different house, or junk', () => {
-    const a = new World(HOUSES[0]!.spec, HOUSES[0]!.yard);
-    const b = new World(HOUSES[4]!.spec, HOUSES[4]!.yard);
-    expect(b.restore(a.snapshot())).toBe(false);
-    expect(b.restore({ v: 1, n: b.parts.length, time: 0, rng: 1, ball: 1, parts: [99999, 2, 0], rubble: [], heights: [] })).toBe(false);
-    expect(b.restore('nope' as never)).toBe(false);
-    expect(b.destruction()).toBe(0);
-  });
-
   it('a house session spends found balls, and ends on its shot budget: no shot is taken after the last', () => {
     const e = emptyEconomy();
     e.inventory.power = 1;
     const s = new Session(houseLevel(h1), 7, { ammo: e.inventory });
-    expect(s.level.objectives).toEqual([{ kind: 'roof', pct: h1.goal }]);
+    expect(s.level.objectives).toEqual([{ kind: 'collapse', what: 'roof', n: h1.roof }]);
     expect(s.shotsLeft).toBe(h1.shots);
     let done = 0;
     let failed = 0;
@@ -196,7 +165,7 @@ describe('save v2', () => {
     expect(mem.getItem('demo-day:save')).toBe('{"money":4200}');
   });
 
-  it('reaching the goal opens the next house and records shots; a rebuild keeps the best and the found balls', () => {
+  it('doing the job opens the next house and keeps the fewest shots and the found balls', () => {
     const store = new GolfStore(new Mem());
     store.enterHouse(h1);
     const rec = store.houseRec('h1');
@@ -204,37 +173,27 @@ describe('save v2', () => {
     rec.found.push(42);
     expect(store.completeHouse(h1)?.id).toBe('h2');
     expect(store.houseOpen('h2')).toBe(true);
-    expect(rec).toMatchObject({ done: true, doneIn: 9, bestIn: 9 });
-    store.rebuildHouse('h1');
-    expect(rec).toMatchObject({ shots: 0, doneIn: 0, bestIn: 9, found: [42] });
-    rec.shots = 6;
-    store.completeHouse(h1);
-    expect(rec).toMatchObject({ doneIn: 6, bestIn: 6 });
-    rec.shots = 12;
-    store.rebuildHouse('h1');
-    rec.shots = 12;
-    store.completeHouse(h1);
-    expect(rec).toMatchObject({ doneIn: 12, bestIn: 6 });
+    expect(rec).toMatchObject({ done: true, bestIn: 9 });
+    store.completeHouse(h1, 6, 2);
+    expect(rec).toMatchObject({ bestIn: 6, stars: 2, found: [42] });
+    store.completeHouse(h1, 12, 1);
+    expect(rec).toMatchObject({ bestIn: 6, stars: 2 });
   });
 
-  it('keeps the economy and house damage across a reload, and reset clears both', () => {
+  it('keeps the economy across a reload, clears house damage left by older versions, and reset clears the rest', () => {
     const mem = new Mem();
+    mem.setItem(legacyHouseKey('h1'), '{"v":1}');
     const store = new GolfStore(mem);
+    expect(mem.getItem(legacyHouseKey('h1'))).toBeNull();
     store.data.economy.inventory.heavy = 3;
     store.houseRec('h1').shots = 7;
-    const w = new World(h1.spec, h1.yard);
-    w.launch(solvePull(w, 'standard', { x: -1.2, y: 1.5, z: 0.02 })!.shot);
-    w.runUntilSettled();
-    store.saveHouse('h1', w.snapshot());
     store.save();
     const again = new GolfStore(mem);
     expect(again.data.economy).toMatchObject({ inventory: { heavy: 3 } });
     expect(again.houseRec('h1').shots).toBe(7);
-    const w2 = new World(h1.spec, h1.yard);
-    expect(w2.restore(again.loadHouse('h1')!)).toBe(true);
-    expect(w2.destruction()).toBeCloseTo(w.destruction(), 6);
+    // Fields older saves wrote are dropped quietly; their best is kept.
+    expect(again.houseRec('h1')).not.toHaveProperty('doneIn');
     again.reset();
-    expect(mem.getItem(houseKey('h1'))).toBeNull();
     expect(new GolfStore(mem).data.economy.inventory).toEqual({});
   });
 

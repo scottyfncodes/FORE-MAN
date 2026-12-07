@@ -8,8 +8,8 @@ import { GolfRenderer, type ViewState } from '../render/scene';
 import { BALLS, type BallId } from '../sim/balls';
 import { CAMPAIGN, PRECISION, SCORE_ATTACK, objectiveText, type LevelDef } from '../sim/levels';
 import { World } from '../sim/world';
-import { MODE_UNLOCK, modeOpen, todayKey, type GolfStore } from '../save';
-import { GICON, ballSwatch } from './icons';
+import { MODE_UNLOCK, modeOpen, todayKey } from '../save';
+import { ballSwatch } from './icons';
 
 /** Header with a back button for golf pages. */
 function pageHead(app: App, title: string, back: () => void = () => app.go('classic-golf')): HTMLElement {
@@ -22,29 +22,27 @@ function starRow(n: number): HTMLElement {
   return el;
 }
 
-/** How far a house is toward its goal, read from its saved damage. */
-function houseProgress(store: GolfStore, hd: HouseDef): { share: number; label: string; down: number; world: World } {
-  const level = houseLevel(hd);
-  const world = new World(level.house, level.yard, 7);
-  // Every attempt starts on a fresh house, so the card shows the job and the stars earned so far.
-  const stars = store.houseRec(hd.id).stars ?? 0;
-  return { share: stars / 3, label: stars ? '★'.repeat(stars) + '☆'.repeat(3 - stars) : `par ${hd.par}`, down: 0, world };
+/** Stars earned on a house as a line of text, or its par before it has any. */
+function starLabel(stars: number, par: number): string {
+  return stars ? '★'.repeat(stars) + '☆'.repeat(3 - stars) : `par ${par}`;
 }
 
 // ------------------------------------------------------------------- title
 
 /**
- * Title: the player's house, as they left it, fills the screen. One big
- * button goes straight back to it; the other modes sit quietly under it.
+ * Title: the house the player is on fills the screen, standing as every
+ * attempt starts. One big button goes straight to it; the other modes sit
+ * quietly under it.
  */
 export function golfTitleScreen(app: App): ScreenInstance {
   const store = app.golf;
   const hd = store.currentHouse;
   const rec = store.houseRec(hd.id);
-  const prog = houseProgress(store, hd);
+  const stars = rec.stars ?? 0;
+  const level = houseLevel(hd);
   const canvas = h('canvas', { class: 'title-canvas', 'aria-hidden': 'true' });
   const lowPower = (navigator.hardwareConcurrency ?? 8) <= 4;
-  const renderer = new GolfRenderer(canvas, prog.world, { lowPower, reducedMotion: app.reducedMotion });
+  const renderer = new GolfRenderer(canvas, new World(level.house, level.yard, 7), { lowPower, reducedMotion: app.reducedMotion });
   const started = rec.shots > 0 || store.data.campaign.reached > 0;
 
   const inv = SPECIALS.filter((b) => (store.data.economy.inventory[b] ?? 0) > 0);
@@ -68,8 +66,8 @@ export function golfTitleScreen(app: App): ScreenInstance {
         { class: 'dd-house-line', 'aria-label': 'All houses', onClick: () => (app.play('tap'), app.go('houses')) },
         h('span', { class: 'dd-kicker', text: `House ${hd.number} of ${HOUSES.length}` }),
         h('b', { text: hd.name }),
-        h('span', { class: 'dd-house-obj' }, h('span', { text: roofJob(hd.goal) }), h('span', { class: 'dd-house-count', text: prog.label })),
-        h('span', { class: 'dd-obj-bar' }, h('i', { class: 'dd-obj-fill', style: `transform:scaleX(${prog.share})` })),
+        h('span', { class: 'dd-house-obj' }, h('span', { text: roofJob(hd) }), h('span', { class: 'dd-house-count', text: starLabel(stars, hd.par) })),
+        h('span', { class: 'dd-obj-bar' }, h('i', { class: 'dd-obj-fill', style: `transform:scaleX(${stars / 3})` })),
       ),
       inv.length ? h('div', { class: 'dd-inv', 'aria-label': 'Special balls' }, ...inv.map((b) => h('span', { class: 'dd-inv-ball', title: BALLS[b].name }, h('span', { class: 'dd-swatch', html: ballSwatch(b, 22) }), h('b', { text: String(store.data.economy.inventory[b]) })))) : null,
       play,
@@ -89,7 +87,7 @@ export function golfTitleScreen(app: App): ScreenInstance {
       renderer.resize(w, hh);
       renderer.snapCamera();
     }
-    const view: ViewState = { phase: 'intro', ball: 'standard', yaw: Math.sin(now / 2400) * 4, pitch: 10, power: 0.1, prediction: null, guideFull: false, guideShare: 0, golfers: 1, peek: false, zoom: false, pins: [] };
+    const view: ViewState = { phase: 'intro', ball: 'standard', yaw: Math.sin(now / 2400) * 4, pitch: 10, power: 0.1, prediction: null, guideFull: false, guideShare: 0, golfers: 1, zoom: false, pins: [] };
     renderer.update(dt, view);
     renderer.render();
   };
@@ -105,11 +103,10 @@ export function golfHousesScreen(app: App): ScreenInstance {
     const open = store.houseOpen(hd.id);
     const rec = store.data.campaign.houses[hd.id];
     const current = store.data.campaign.current === hd.id;
-    const prog = open && rec?.shots ? houseProgress(store, hd) : null;
-    const best = rec?.bestIn ? `Best: goal in ${rec.bestIn} shot${rec.bestIn === 1 ? '' : 's'}` : '';
+    const best = rec?.bestIn ? `best ${rec.bestIn}` : '';
     const chain = rec && rec.bestChain >= 5 ? `best chain ${rec.bestChain}` : '';
-    const status = !open ? 'Locked' : [`${roofJob(hd.goal)} in ${hd.shots} shots, par ${hd.par}`, rec?.stars ? '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars) : 'Not cleared', best, chain].filter(Boolean).join(' · ');
-    void prog;
+    const record = [`${hd.shots} shots, par ${hd.par}`, rec?.stars ? starLabel(rec.stars, hd.par) : 'Not cleared', best, chain].filter(Boolean).join(' · ');
+    const status = !open ? 'Locked' : `${roofJob(hd)}. ${record}`;
     const found = (rec?.found.length ?? 0);
     return h(
       'li',
@@ -118,12 +115,12 @@ export function golfHousesScreen(app: App): ScreenInstance {
         'button',
         { class: `dd-row${open ? '' : ' locked'}${current ? ' current' : ''}${rec?.done ? ' done' : ''}`, disabled: !open, 'aria-label': `House ${hd.number}, ${hd.name}, ${status}`, onClick: () => (app.play('select'), app.go('golf', { id: hd.id })) },
         h('span', { class: 'dd-row-no', text: hd.number }),
-        h('span', { class: 'dd-row-main' }, h('b', { text: hd.name }), h('small', { text: open ? `${found} of ${hd.hidden} hidden balls found` : i > 0 ? `Bring ${(HOUSES[i - 1] as HouseDef).name} ${(HOUSES[i - 1] as HouseDef).goal}% down to open` : '' }), h('small', { class: 'dd-row-status', text: status })),
+        h('span', { class: 'dd-row-main' }, h('b', { text: hd.name }), h('small', { text: open ? `${found} of ${hd.hidden} hidden balls found` : i > 0 ? `Clear ${(HOUSES[i - 1] as HouseDef).name} to open` : '' }), open ? h('small', { class: 'dd-row-status', text: roofJob(hd) }) : null, open ? h('small', { class: 'dd-row-record', text: record }) : null),
         h('span', { class: 'dd-row-side' }, rec?.done ? h('span', { class: 'dd-tick', html: ICON.check }) : !open ? h('span', { class: 'icon', html: ICON.lock }) : null),
       ),
     );
   };
-  const el = h('main', { class: 'screen dd dd-page' }, pageHead(app, 'The Street'), h('p', { class: 'dd-page-lede', text: 'Each house is bigger than the last. Reach the goal to open the next; fewer shots is better. Damage stays until you come back.' }), h('ol', { class: 'dd-rows' }, ...HOUSES.map(row)));
+  const el = h('main', { class: 'screen dd dd-page' }, pageHead(app, 'The Street'), h('p', { class: 'dd-page-lede', text: 'Each house is bigger than the last. Bring its roof down inside the shot budget to open the next; fewer shots earn more stars. Every attempt starts on a standing house.' }), h('ol', { class: 'dd-rows' }, ...HOUSES.map(row)));
   return { el };
 }
 
@@ -209,23 +206,17 @@ export function golfSettingsScreen(app: App): ScreenInstance {
     h(
       'section',
       { class: 'dd-panel' },
-      toggle('Sound', 'Bricks, glass, snapping supports and collapses. Every hit is also shown on screen.', 'sound'),
+      toggle('Sound', 'Bricks, glass, snapping supports and collapses.', 'sound'),
       toggle('Vibration', 'Short buzzes on seam shots, supports and collapses, where the device supports it.', 'haptics'),
-      toggle('Reduce motion', 'No camera shake, no slow motion and steadier weak points.', 'reducedMotion'),
+      toggle('Reduce motion', 'No camera shake, no slow motion, and the caddie’s spot glows steady instead of pulsing.', 'reducedMotion'),
     ),
     h(
       'section',
       { class: 'dd-panel' },
       h('h3', { text: 'How to shoot' }),
-      h('p', { text: 'Touch the spot you want to hit, then pull back. The further you pull, the harder the shot; the flight bends to reach your spot, so a full pull at a low brick is a flat drive and a soft one is a lob. Let go to shoot. Let go before the ring starts to fill to just move your aim.' }),
-      h('p', { text: 'Keyboard: arrows move the aim (Shift for fine), W and S set power, Space shoots, 1 to 6 pick a ball, X looks inside, Escape pauses.' }),
-    ),
-    h(
-      'section',
-      { class: 'dd-panel' },
-      h('h3', { text: 'More' }),
-      h('button', { class: 'dd-row', onClick: () => (app.play('tap'), app.go('frames')) }, h('span', { class: 'dd-row-no', html: GICON.crane }), h('span', { class: 'dd-row-main' }, h('b', { text: 'Frame Jobs' }), h('small', { text: 'An experiment: the same golf shot against bare structures and their load paths.' }))),
-      h('button', { class: 'dd-row', onClick: () => (app.play('tap'), app.go('classic')) }, h('span', { class: 'dd-row-no', html: GICON.crane }), h('span', { class: 'dd-row-main' }, h('b', { text: 'Crew Contracts' }), h('small', { text: 'The original machine-and-moves game. Its save is separate and untouched.' }))),
+      h('p', { text: 'Touch the spot you want to hit, then pull back. The further you pull, the harder the shot; the flight bends to reach your spot, so a full pull at a low brick is a flat drive and a soft one is a lob. Touch a window or a hole and the ball goes through it. Let go to shoot. Let go before the ring starts to fill to just move your aim.' }),
+      h('p', { text: 'Inspect colours the house by the load each part carries, deep red at its limit, and shows what rests on the spot you are aiming at. The caddie points out one spot when you ask, until your next shot.' }),
+      h('p', { text: 'Keyboard: arrows move the aim (Shift for fine), W and S set power, Space shoots, 1 to 6 pick a ball, X inspects, C asks the caddie, Escape pauses.' }),
     ),
     h(
       'section',
@@ -233,7 +224,7 @@ export function golfSettingsScreen(app: App): ScreenInstance {
       h(
         'div',
         { class: 'setting-row' },
-        h('div', {}, h('b', { text: 'Reset progress' }), h('small', { text: 'Clears houses, specials, challenges and daily scores on this device. Crew Contracts is not touched.' })),
+        h('div', {}, h('b', { text: 'Reset progress' }), h('small', { text: 'Clears houses, specials, challenges and daily scores on this device.' })),
         h('button', {
           class: 'btn danger sm',
           text: 'Reset',
@@ -243,7 +234,7 @@ export function golfSettingsScreen(app: App): ScreenInstance {
                 'div',
                 { class: 'sheet-body dd dd-sheet' },
                 h('h2', { text: 'Reset everything?' }),
-                h('p', { class: 'dd-lede', text: 'Every house goes back up, and your specials, stars and scores go. This cannot be undone.' }),
+                h('p', { class: 'dd-lede', text: 'Your stars, specials, open houses and scores go. This cannot be undone.' }),
                 h(
                   'div',
                   { class: 'sheet-actions stack' },

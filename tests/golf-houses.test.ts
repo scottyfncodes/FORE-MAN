@@ -1,6 +1,6 @@
 import PAR from './golf-par.json';
 import { describe, expect, it } from 'vitest';
-import { HOUSES, hiddenBalls, houseLevel, houseStars } from '../src/golf/game/houses';
+import { HOUSES, hiddenBalls, houseLevel, houseStars, roofJob, roofTotal } from '../src/golf/game/houses';
 import { shotAt } from '../src/golf/game/solve';
 import { Session } from '../src/golf/sim/session';
 import { World } from '../src/golf/sim/world';
@@ -55,16 +55,28 @@ describe('the campaign', () => {
         expect(s.fire(shotAt(s.world, 'standard', { x, y, z }, 1, s.mods()).shot)).toBe(true);
         for (let i = 0; i < 8000 && s.phase !== 'aim'; i++) s.step();
       }
-      const pct = s.world.roofDown() * 100;
-      log.push(`${h.id}:${pct.toFixed(1)}/${h.goal}`);
-      expect(s.completed, `${h.id} ${h.name}: ${pct.toFixed(1)}% of ${h.goal}% (${log.join(' ')})`).toBe(true);
+      const { down, total } = s.world.roofSections();
+      log.push(`${h.id}:${down}/${h.roof} of ${total}`);
+      expect(s.completed, `${h.id} ${h.name}: ${down} roof sections of ${h.roof} (${log.join(' ')})`).toBe(true);
       expect(s.shotsUsed, `${h.id} par line finished early: par is too generous`).toBe(h.par);
       expect(houseStars(h, s.shotsUsed)).toBe(h.par === 1 ? 3 : 2);
-      // Not a photo finish.
-      expect(pct).toBeGreaterThanOrEqual(h.goal);
+      expect(down).toBeGreaterThanOrEqual(h.roof);
     }
     console.log(log.join(' '));
   }, 300_000);
+
+  it('every roof job is counted in whole sections the house actually has', () => {
+    for (const h of HOUSES) {
+      const w = new World(h.spec, h.yard);
+      const { down, total } = w.roofSections();
+      expect(down).toBe(0);
+      expect(total, h.id).toBe(roofTotal(h));
+      expect(h.roof, h.id).toBeGreaterThan(0);
+      expect(h.roof, h.id).toBeLessThanOrEqual(total);
+    }
+    expect(roofJob(HOUSES[0]!)).toBe('Drop 3 of 6 roof sections');
+    expect(roofJob(HOUSES[2]!)).toBe('Drop all 6 roof sections');
+  });
 
   it('a house is failed when the shots run out short of the goal, and takes no more shots', () => {
     const h = HOUSES[0];

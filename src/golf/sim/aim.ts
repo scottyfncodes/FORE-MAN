@@ -14,6 +14,8 @@ export interface Prediction {
   seam: SeamInfo | null;
   /** Time of the first contact (or the end of the prediction). */
   time: number;
+  /** The ball's velocity at the first contact. */
+  velocity: { x: number; y: number; z: number } | null;
 }
 
 export function predict(world: World, shot: Shot, mods: ShotMods = NO_MODS, maxTime = 4, golfer = 0): Prediction {
@@ -48,13 +50,13 @@ export function predict(world: World, shot: Shot, mods: ShotMods = NO_MODS, maxT
       if (c || y < r) {
         points.push({ x, y, z });
         const seam = c ? world.seamAt(c) : null;
-        return { points, contact: c, seam, time: t };
+        return { points, contact: c, seam, time: t, velocity: c ? { x: vx, y: vy, z: vz } : null };
       }
     }
     t += DT;
     points.push({ x, y, z });
   }
-  return { points, contact: null, seam: null, time: t };
+  return { points, contact: null, seam: null, time: t, velocity: null };
 }
 
 /**

@@ -5,7 +5,8 @@ const svg = (body: string, fill = false): string =>
   `<svg viewBox="0 0 32 32" aria-hidden="true" fill="${fill ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
 
 export const GICON = {
-  peek: svg('<path d="M3 16s5-8 13-8 13 8 13 8-5 8-13 8S3 16 3 16z"/><circle cx="16" cy="16" r="4"/>'),
+  // A beam on two posts with the load coming down onto it: the inspection view.
+  inspect: svg('<path d="M4 15h24"/><path d="M8 15v13M24 15v13"/><path d="M16 3v7M12.5 7l3.5 3.5L19.5 7"/>'),
   zoom: svg('<circle cx="14" cy="14" r="8"/><path d="M20 20l7 7M14 10v8M10 14h8"/>'),
   restart: svg('<path d="M6 16a10 10 0 1 0 3-7.1"/><path d="M6 4v5h5"/>'),
   flag: svg('<path d="M8 29V3"/><path d="M8 4h15l-4 5 4 5H8"/>'),
@@ -15,7 +16,6 @@ export const GICON = {
   calendar: svg('<rect x="5" y="7" width="22" height="20" rx="2"/><path d="M5 13h22M11 4v6M21 4v6"/><path d="M12 19h3v3h-3z" fill="currentColor"/>'),
   sandbox: svg('<path d="M4 26h24"/><path d="M8 26l4-9h8l4 9"/><path d="M12 17l1-6h6l1 6"/>'),
   bolt: svg('<path d="M18 3L7 18h8l-2 11 12-16h-8z"/>'),
-  crane: svg('<path d="M4 28L22 5"/><path d="M22 5v9"/><circle cx="22" cy="19.5" r="5.5" fill="currentColor"/>'),
   play: svg('<path d="M10 6l16 10-16 10z"/>', true),
   // Power-ups.
   drive: svg('<path d="M5 22c5-2 9-6 11-12"/><path d="M12 9l4 1 1-4"/><circle cx="23" cy="22" r="4" fill="currentColor"/>'),

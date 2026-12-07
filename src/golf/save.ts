@@ -3,7 +3,6 @@ import { HOUSES, type HouseDef } from './game/houses';
 import { REWARD, SPECIALS, emptyEconomy, type Economy } from './game/rewards';
 import type { BallId } from './sim/balls';
 import { CAMPAIGN, type LevelDef } from './sim/levels';
-import type { WorldSnapshot } from './sim/world';
 
 /**
  * Golf progress, stored under its own key so the crew-contracts save is
@@ -12,27 +11,23 @@ import type { WorldSnapshot } from './sim/world';
  * (it is only overwritten once there is real progress to keep).
  *
  * Version 2 adds the PLAY campaign: which houses are open and finished, the
- * special balls in the bag, which hidden balls each house has given up, and
- * each house's damage, stored as a world snapshot under its own key so a
- * large house never risks the main save.
+ * special balls in the bag and which hidden balls each house has given up.
+ * Every attempt starts on a fresh house, so no damage is kept.
  */
 
 export const GOLF_SAVE_KEY = 'demo-day:golf';
 export const GOLF_SAVE_VERSION = 2;
-export const houseKey = (id: string): string => `${GOLF_SAVE_KEY}:house:${id}`;
+/** Where older versions kept each house's damage. Nothing reads these any more; they are cleared on load. */
+export const legacyHouseKey = (id: string): string => `${GOLF_SAVE_KEY}:house:${id}`;
 
 export interface HouseRecord {
-  /** Shots taken on this house since it was last built. */
+  /** Shots taken on the current attempt at this house. */
   shots: number;
-  /** The destruction goal has been reached (at least once). */
+  /** The roof job has been done (at least once). */
   done: boolean;
-  /** Shots it took to reach the goal this time round (0 = not yet). */
-  doneIn: number;
-  /** Fewest shots it has ever taken to reach the goal (0 = never). */
+  /** Fewest shots it has ever taken to do the job (0 = never). */
   bestIn: number;
-  /** Most of the house (percent) ever brought down. */
-  bestPct: number;
-  /** Bricks whose hidden ball has been found. They stay empty after a rebuild. */
+  /** Bricks whose hidden ball has been found. They stay empty on every later attempt. */
   found: number[];
   /** Biggest chain reaction set off by one shot. */
   bestChain: number;
@@ -73,7 +68,7 @@ export function defaultGolfSave(): GolfSave {
 }
 
 export function emptyHouseRecord(): HouseRecord {
-  return { shots: 0, done: false, doneIn: 0, bestIn: 0, bestPct: 0, found: [], bestChain: 0, stars: 0 };
+  return { shots: 0, done: false, bestIn: 0, found: [], bestChain: 0, stars: 0 };
 }
 
 export function emptyLevelRecord(): LevelRecord {
@@ -112,7 +107,7 @@ export function normalizeGolfSave(raw: unknown): GolfSave | null {
       if (!r || typeof r !== 'object') continue;
       const q = r as Record<string, unknown>;
       const found = Array.isArray(q.found) ? q.found.filter((x): x is number => Number.isInteger(x) && (x as number) >= 0).slice(0, 64) : [];
-      out.campaign.houses[h.id] = { shots: Math.floor(num(q.shots)), done: q.done === true, doneIn: Math.floor(num(q.doneIn)), bestIn: Math.floor(num(q.bestIn, num(q.doneIn))), bestPct: Math.min(100, Math.floor(num(q.bestPct))), found, bestChain: Math.floor(num(q.bestChain)), stars: Math.max(0, Math.min(3, Math.floor(num(q.stars)))) };
+      out.campaign.houses[h.id] = { shots: Math.floor(num(q.shots)), done: q.done === true, bestIn: Math.floor(num(q.bestIn, num(q.doneIn))), found, bestChain: Math.floor(num(q.bestChain)), stars: Math.max(0, Math.min(3, Math.floor(num(q.stars)))) };
     }
     if (typeof camp.current === 'string' && HOUSES.some((h, i) => h.id === camp.current && i <= out.campaign.reached)) out.campaign.current = camp.current;
     else out.campaign.current = (HOUSES[out.campaign.reached] as HouseDef).id;
@@ -147,6 +142,18 @@ export class GolfStore {
       parsed = null;
     }
     this.data = parsed ?? defaultGolfSave();
+    this.clearLegacyHouses();
+  }
+
+  /** Older versions kept each house's damage under its own key: free that space. */
+  private clearLegacyHouses(): void {
+    for (const h of HOUSES) {
+      try {
+        this.storage.removeItem(legacyHouseKey(h.id));
+      } catch {
+        // Nothing to clear.
+      }
+    }
   }
 
   save(): void {
@@ -158,7 +165,6 @@ export class GolfStore {
   }
 
   reset(): void {
-    for (const h of HOUSES) this.clearHouse(h.id);
     this.data = defaultGolfSave();
     this.save();
   }
@@ -190,52 +196,17 @@ export class GolfStore {
     this.save();
   }
 
-  /** The destruction goal is reached: records the shots and opens the next house. Returns the next house, if any. */
+  /** The roof job is done: records the shots and opens the next house. Returns the next house, if any. */
   completeHouse(h: HouseDef, used = 0, stars = 0): HouseDef | undefined {
     const rec = this.houseRec(h.id);
     rec.done = true;
-    rec.doneIn = used || rec.doneIn || rec.shots;
-    if (!rec.bestIn || rec.doneIn < rec.bestIn) rec.bestIn = rec.doneIn;
+    const shots = used || rec.shots;
+    if (shots && (!rec.bestIn || shots < rec.bestIn)) rec.bestIn = shots;
     rec.stars = Math.max(rec.stars ?? 0, stars);
     const i = this.houseIndex(h.id);
     this.data.campaign.reached = Math.max(this.data.campaign.reached, Math.min(HOUSES.length - 1, i + 1));
     this.save();
     return HOUSES[i + 1];
-  }
-
-  saveHouse(id: string, snap: WorldSnapshot): boolean {
-    try {
-      this.storage.setItem(houseKey(id), JSON.stringify(snap));
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  loadHouse(id: string): WorldSnapshot | null {
-    try {
-      const text = this.storage.getItem(houseKey(id));
-      return text ? (JSON.parse(text) as WorldSnapshot) : null;
-    } catch {
-      return null;
-    }
-  }
-
-  clearHouse(id: string): void {
-    try {
-      this.storage.removeItem(houseKey(id));
-    } catch {
-      // Nothing to clear.
-    }
-  }
-
-  /** Puts a finished house back up to play it again from scratch. */
-  rebuildHouse(id: string): void {
-    this.clearHouse(id);
-    const rec = this.houseRec(id);
-    rec.shots = 0;
-    rec.doneIn = 0;
-    this.save();
   }
 
   rec(level: LevelDef): LevelRecord {
