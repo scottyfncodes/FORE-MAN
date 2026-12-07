@@ -159,6 +159,14 @@ export interface Projection {
   roofSupport: number;
   /** Every part that would go, not counting the ones removed. */
   parts: number[];
+  /**
+   * The ones of those that only go once a gas bottle does (forecast only): its blast, and
+   * everything that follows from it. The rest go from the structure alone: support lost, or
+   * the load moving onto them. A bottle's chain is the less certain part of a forecast.
+   */
+  chained: number[];
+  /** Roof sections among chained. */
+  roofChained: number;
 }
 
 export interface WeakPoint {
@@ -867,55 +875,109 @@ export class World {
    * Pure: reads the parts and the stand costs, writes only into load.
    */
   private computeLoads(cost: Int32Array, load: Float64Array): void {
+    // Same rules and the same order of additions as ever (the forecast golden pins it): which
+    // parts are up, and whether each stands on its groups or hangs sideways, are worked out
+    // once instead of again for every part that leans on them.
     const P = this.parts;
     const N = P.length;
-    const isUp = (i: number): boolean => (P[i] as Part).state === PartState.Intact && (cost[i] as number) <= (P[i] as Part).span;
-    const parents: number[][] = new Array(N);
-    const indeg = new Int32Array(N);
+    const up = this.upScratch.length === N ? this.upScratch : (this.upScratch = new Uint8Array(N));
+    const vert = this.vertScratch.length === N ? this.vertScratch : (this.vertScratch = new Uint8Array(N));
+    const has = this.hasScratch.length === N ? this.hasScratch : (this.hasScratch = new Uint8Array(N));
+    const lat = this.latScratch.length === N ? this.latScratch : (this.latScratch = new Int32Array(N));
+    const indeg = this.indegScratch.length === N ? this.indegScratch : (this.indegScratch = new Int32Array(N));
     for (let i = 0; i < N; i++) {
-      if (!isUp(i)) continue;
       const p = P[i] as Part;
-      if (p.groups.length === 0) {
-        parents[i] = [];
-        continue;
-      }
-      let vertical = true;
-      const ps: number[] = [];
-      p.groups.forEach((g, gi) => {
-        if (g.filter(isUp).length < Math.max(1, p.need?.[gi] ?? 1)) vertical = false;
-      });
-      if (vertical) for (const g of p.groups) for (const m of g) if (isUp(m)) ps.push(m);
-      else {
-        let best = -1;
-        for (const m of p.lateral) if (isUp(m) && (best < 0 || (cost[m] as number) < (cost[best] as number))) best = m;
-        if (best >= 0) ps.push(best);
-      }
-      parents[i] = ps;
+      up[i] = p.state === PartState.Intact && (cost[i] as number) <= p.span ? 1 : 0;
     }
-    for (let i = 0; i < N; i++) for (const m of parents[i] ?? []) indeg[m] = (indeg[m] as number) + 1;
+    indeg.fill(0);
+    for (let i = 0; i < N; i++) {
+      has[i] = 0;
+      if (!up[i]) continue;
+      has[i] = 1;
+      const p = P[i] as Part;
+      const G = p.groups;
+      vert[i] = 0;
+      lat[i] = -2;
+      if (G.length === 0) continue;
+      let vertical = true;
+      for (let gi = 0; gi < G.length; gi++) {
+        const g = G[gi] as number[];
+        let n = 0;
+        for (let k = 0; k < g.length; k++) if (up[g[k] as number]) n++;
+        if (n < Math.max(1, p.need?.[gi] ?? 1)) vertical = false;
+      }
+      // As it has always been read (an else that pairs with the inner if): a part on its groups
+      // waits on every standing member, and on its best sideways neighbour once for each member
+      // that is down; a part that only hangs sideways passes its load on to nothing.
+      if (!vertical) continue;
+      vert[i] = 1;
+      for (let gi = 0; gi < G.length; gi++) {
+        const g = G[gi] as number[];
+        for (let k = 0; k < g.length; k++) {
+          const m = g[k] as number;
+          if (up[m]) indeg[m] = (indeg[m] as number) + 1;
+          else {
+            const best = this.bestLateral(p, up, cost, lat, i);
+            if (best >= 0) indeg[best] = (indeg[best] as number) + 1;
+          }
+        }
+      }
+    }
     load.fill(0);
-    const order: number[] = [];
-    for (let i = 0; i < N; i++) if (parents[i] && indeg[i] === 0) order.push(i);
+    const order = this.orderScratch;
+    order.length = 0;
+    for (let i = 0; i < N; i++) if (has[i] && indeg[i] === 0) order.push(i);
+    const release = (m: number): void => {
+      indeg[m] = (indeg[m] as number) - 1;
+      if (indeg[m] === 0) order.push(m);
+    };
     for (let oi = 0; oi < order.length; oi++) {
       const i = order[oi] as number;
       const p = P[i] as Part;
       load[i] = (load[i] as number) + p.weight;
-      const ps = parents[i] as number[];
-      if (!ps.length) continue;
-      const vertical = p.groups.length && p.groups.every((g, gi) => g.filter(isUp).length >= Math.max(1, p.need?.[gi] ?? 1));
-      if (vertical) {
-        const share = (load[i] as number) / p.groups.length;
-        for (const g of p.groups) {
-          const up = g.filter(isUp);
-          for (const m of up) load[m] = (load[m] as number) + share / up.length;
+      const G = p.groups;
+      if (G.length === 0) continue;
+      if (vert[i]) {
+        const share = (load[i] as number) / G.length;
+        for (let gi = 0; gi < G.length; gi++) {
+          const g = G[gi] as number[];
+          let n = 0;
+          for (let k = 0; k < g.length; k++) if (up[g[k] as number]) n++;
+          for (let k = 0; k < g.length; k++) {
+            const m = g[k] as number;
+            if (up[m]) load[m] = (load[m] as number) + share / n;
+          }
         }
-      } else load[ps[0] as number] = (load[ps[0] as number] as number) + (load[i] as number);
-      for (const m of ps) {
-        indeg[m] = (indeg[m] as number) - 1;
-        if (indeg[m] === 0) order.push(m);
+        for (let gi = 0; gi < G.length; gi++) {
+          const g = G[gi] as number[];
+          for (let k = 0; k < g.length; k++) {
+            const m = g[k] as number;
+            if (up[m]) release(m);
+            else {
+              const best = lat[i] as number;
+              if (best >= 0) release(best);
+            }
+          }
+        }
       }
     }
   }
+
+  /** The standing sideways neighbour with the lowest stand cost (the first one on a tie), -1 if none; kept in lat. */
+  private bestLateral(p: Part, up: Uint8Array, cost: Int32Array, lat: Int32Array, i: number): number {
+    if ((lat[i] as number) !== -2) return lat[i] as number;
+    let best = -1;
+    for (const m of p.lateral) if (up[m] && (best < 0 || (cost[m] as number) < (cost[best] as number))) best = m;
+    lat[i] = best;
+    return best;
+  }
+
+  private upScratch = new Uint8Array(0);
+  private vertScratch = new Uint8Array(0);
+  private hasScratch = new Uint8Array(0);
+  private latScratch = new Int32Array(0);
+  private indegScratch = new Int32Array(0);
+  private orderScratch: number[] = [];
 
   /**
    * Sideways-hang cost of every part: 0 on the ground, up to its span when it
@@ -926,27 +988,28 @@ export class World {
     const N = P.length;
     const INF = STAND_INF;
     const cost = new Int32Array(N).fill(INF);
-    const isUp = (i: number): boolean => (P[i] as Part).state === PartState.Intact && (cost[i] as number) <= (P[i] as Part).span;
     for (let i = 0; i < N; i++) {
       const p = P[i] as Part;
       if (p.state === PartState.Intact && p.groups.length === 0) cost[i] = 0;
     }
     const evalCost = (p: Part): number => {
       let cv = INF;
-      if (p.groups.length) {
+      const G = p.groups;
+      if (G.length) {
         cv = 0;
-        for (let gi = 0; gi < p.groups.length; gi++) {
-          const g = p.groups[gi] as number[];
+        for (let gi = 0; gi < G.length; gi++) {
+          const g = G[gi] as number[];
           const need = p.need?.[gi] ?? 1;
           // Masonry inherits the weakest standing support under it, so an undercut column stays
           // undercut all the way up; everything else only needs its supports to be standing.
           let best = INF;
           let worst = 0;
           let up = 0;
-          for (const m of g) {
-            if (!isUp(m)) continue;
-            up++;
+          for (let k = 0; k < g.length; k++) {
+            const m = g[k] as number;
             const c = cost[m] as number;
+            if ((P[m] as Part).state !== PartState.Intact || c > (P[m] as Part).span) continue;
+            up++;
             if (c < best) best = c;
             if (c > worst) worst = c;
           }
@@ -958,26 +1021,59 @@ export class World {
         }
       }
       let cl = INF;
-      for (const m of p.lateral) if (isUp(m) && (cost[m] as number) + 1 < cl) cl = (cost[m] as number) + 1;
+      for (const m of p.lateral) {
+        const c = cost[m] as number;
+        if ((P[m] as Part).state === PartState.Intact && c <= (P[m] as Part).span && c + 1 < cl) cl = c + 1;
+      }
       const c = Math.min(cv, cl);
       return c <= p.span ? c : INF;
     };
     // Every rule above is monotone, so sweeping in support order from "nothing stands" settles on
-    // the right answer; sideways hangs need a few sweeps to spread along a course.
+    // the right answer; sideways hangs need a few sweeps to spread along a course. A part is only
+    // worked out again once something it reads has changed: its cost could not have moved
+    // otherwise, so the sweeps, and the answer, are exactly those of working out every part.
+    const { start, deps } = this.dependents();
+    const dirty = this.dirtyScratch.length === N ? this.dirtyScratch : (this.dirtyScratch = new Uint8Array(N));
+    dirty.fill(1);
+    const order = this.supportOrder;
     for (let sweep = 0; sweep < 40; sweep++) {
       let changed = false;
-      for (const i of this.supportOrder) {
+      for (let k = 0; k < order.length; k++) {
+        const i = order[k] as number;
+        if (!dirty[i]) continue;
+        dirty[i] = 0;
         const p = P[i] as Part;
         if (p.state !== PartState.Intact || p.groups.length === 0) continue;
         const c = evalCost(p);
         if (c !== cost[i]) {
           cost[i] = c;
           changed = true;
+          for (let d = start[i] as number; d < (start[i + 1] as number); d++) dirty[deps[d] as number] = 1;
         }
       }
       if (!changed) break;
     }
     return cost;
+  }
+
+  private dirtyScratch = new Uint8Array(0);
+  private dependentsCache: { start: Int32Array; deps: Int32Array } | null = null;
+
+  /** For each part, the parts whose stand cost reads its own (it is in their groups or beside them). Fixed once built. */
+  private dependents(): { start: Int32Array; deps: Int32Array } {
+    if (this.dependentsCache) return this.dependentsCache;
+    const P = this.parts;
+    const N = P.length;
+    const lists: number[][] = Array.from({ length: N }, () => []);
+    for (const p of P) {
+      for (const g of p.groups) for (const m of g) lists[m]!.push(p.id);
+      for (const m of p.lateral) lists[m]!.push(p.id);
+    }
+    const start = new Int32Array(N + 1);
+    for (let i = 0; i < N; i++) start[i + 1] = (start[i] as number) + lists[i]!.length;
+    const deps = new Int32Array(start[N] as number);
+    for (let i = 0; i < N; i++) deps.set(lists[i]!, start[i] as number);
+    return (this.dependentsCache = { start, deps });
   }
 
   // ---------------------------------------------------------------- debris
@@ -1276,7 +1372,7 @@ export class World {
    * a floor on what a shot does, not a forecast (see forecast).
    */
   projectLoss(ids: number[], rounds = 3): Projection {
-    return this.project(ids, rounds, false);
+    return drain(this.projectSteps(ids, rounds, false, false));
   }
 
   /**
@@ -1288,31 +1384,96 @@ export class World {
    * well above it falling onto it; its blast takes what it would break, and
    * that can set off the next. Where loose debris bounces, what a ball does
    * after its first hit and anything off the house's own frame are not
-   * counted, so it is a likely outcome, not a promise.
+   * counted, so it is a likely outcome, not a promise. What only goes once a
+   * bottle does is kept apart (Projection.chained): it is the less certain part.
+   * Remembered until the house changes, so asking again is free.
    */
   forecast(ids: number[]): Projection {
-    return this.project(ids, 12, true);
+    const hit = this.cachedForecast(ids);
+    if (hit) return hit;
+    return this.keepForecast(ids, drain(this.projectSteps(ids, 12, true, false)));
   }
 
-  private project(ids: number[], rounds: number, gas: boolean): Projection {
+  /**
+   * forecast in small steps, for the play screen to spread over frames: it
+   * yields after each pass of the solvers, with the house put back exactly as
+   * it was each time, and gives the same answer as forecast. If the house
+   * changes while it waits, it starts again on the new one.
+   */
+  *forecastSteps(ids: number[]): Generator<void, Projection, void> {
+    const hit = this.cachedForecast(ids);
+    if (hit) return hit;
+    const f = yield* this.projectSteps(ids, 12, true, true);
+    return this.keepForecast(ids, f);
+  }
+
+  /** The forecast already worked out for these parts on the house as it stands, if any. */
+  cachedForecast(ids: number[]): Projection | undefined {
+    const key = this.structureKey();
+    if (key !== this.forecastKey) {
+      this.forecastKey = key;
+      this.forecasts.clear();
+    }
+    return this.forecasts.get(ids.join());
+  }
+
+  private keepForecast(ids: number[], f: Projection): Projection {
+    if (this.forecasts.size >= 512) this.forecasts.clear();
+    this.forecasts.set(ids.join(), f);
+    return f;
+  }
+
+  private forecasts = new Map<string, Projection>();
+  private forecastKey = '';
+
+  /**
+   * Changes whenever anything a forecast reads changes: a part stops standing
+   * (state) or takes damage (hp). Both only ever go one way, so the count of
+   * standing parts and the sum of what they have left say it exactly.
+   */
+  private structureKey(): string {
+    let n = 0;
+    let hp = 0;
+    for (const p of this.parts) {
+      if (p.state !== PartState.Intact) continue;
+      n++;
+      if (Number.isFinite(p.hp)) hp += p.hp;
+    }
+    return `${n}/${hp}`;
+  }
+
+  private *projectSteps(ids: number[], rounds: number, gas: boolean, resumable: boolean): Generator<void, Projection, void> {
     const P = this.parts;
+    const key = resumable ? this.structureKey() : '';
     const touched: number[] = [];
+    const taken = new Set<number>();
     const take = (i: number): void => {
       const p = P[i] as Part;
       if (p.state !== PartState.Intact) return;
       touched.push(i);
+      taken.add(i);
       p.state = PartState.Gone;
     };
+    // Between steps the house is left exactly as it was, so the rest of the frame (and drawing it) sees the real one.
+    const pause = function* (this: World): Generator<void, boolean, void> {
+      for (const i of touched) (P[i] as Part).state = PartState.Intact;
+      yield;
+      if (this.structureKey() !== key) return false;
+      for (const i of touched) (P[i] as Part).state = PartState.Gone;
+      return true;
+    }.bind(this);
     for (const id of ids) take(id);
     const removed = new Set(touched);
     const load = new Float64Array(P.length);
     const blown = new Set<number>();
     const bottles = gas ? P.filter((p) => p.volatile) : [];
+    let structural = -1;
     for (let pass = 0; ; pass++) {
       for (let r = 0; ; r++) {
         const cost = this.standCost();
         for (let i = 0; i < P.length; i++) if ((P[i] as Part).state === PartState.Intact && (cost[i] as number) >= STAND_INF) take(i);
         if (r >= rounds) break;
+        if (resumable && !(yield* pause())) return yield* this.projectSteps(ids, rounds, gas, resumable);
         // What just went had nothing under it, so it held nothing up: the costs still hold.
         this.computeLoads(cost, load);
         let over = false;
@@ -1323,8 +1484,11 @@ export class World {
             over = true;
           }
         }
+        if (resumable && !(yield* pause())) return yield* this.projectSteps(ids, rounds, gas, resumable);
         if (!over) break;
       }
+      // Everything so far went from the structure alone; from here on, only because a bottle went.
+      if (structural < 0) structural = touched.length;
       if (!gas || pass > 8) break;
       const before = touched.length;
       // Bottles hit by falling masonry: a piece from high enough above lands on it hard
@@ -1353,7 +1517,7 @@ export class World {
       for (let more = true; more; ) {
         more = false;
         for (const b of bottles) {
-          if (b.state === PartState.Intact || blown.has(b.id) || !touched.includes(b.id)) continue;
+          if (b.state === PartState.Intact || blown.has(b.id) || !taken.has(b.id)) continue;
           blown.add(b.id);
           more = true;
           const R = b.volatile as number;
@@ -1370,13 +1534,18 @@ export class World {
       // Only a blast changes the structure from here: without one, it has settled.
       if (touched.length === before) break;
     }
-    const out: Projection = { count: 0, weight: 0, roof: 0, roofSupport: 0, parts: [] };
+    const out: Projection = { count: 0, weight: 0, roof: 0, roofSupport: 0, parts: [], chained: [], roofChained: 0 };
     const roofSupport = this.roofSupportIds();
-    for (const i of touched) {
+    for (let k = 0; k < touched.length; k++) {
+      const i = touched[k] as number;
       const p = P[i] as Part;
       p.state = PartState.Intact;
       if (removed.has(i)) continue;
       out.parts.push(i);
+      if (k >= structural) {
+        out.chained.push(i);
+        if (isRoofSection(p)) out.roofChained++;
+      }
       if (isRoofSection(p)) out.roof++;
       if (roofSupport.has(i)) out.roofSupport++;
       if (!p.house) continue;
@@ -1492,7 +1661,7 @@ export class World {
     const around = (p: Part): number[] => this.punchPatch(p.id);
     const out: Array<WeakPoint & { weight: number; roofSupport: number }> = [];
     for (const p of cands) {
-      const f = this.forecast(around(p));
+      const f = yield* this.forecastSteps(around(p));
       // The roof is the job: anything that takes roof, or what the roof stands on, counts.
       // Otherwise many pieces, or a few heavy ones (a porch roof, a floor).
       if (f.roof > 0 || f.roofSupport > 0 || f.count >= minFall || f.weight >= minWeight) out.push({ part: p.id, count: f.count, roof: f.roof, weight: f.weight, roofSupport: f.roofSupport });
@@ -1602,6 +1771,14 @@ function supportOrder(parts: Part[]): number[] {
 }
 
 const STAND_INF = 1 << 20;
+
+/** Runs a stepped job to its end. */
+function drain<T>(job: Generator<void, T, void>): T {
+  for (;;) {
+    const r = job.next();
+    if (r.done) return r.value;
+  }
+}
 /** A ball's punch reaches this far (m) per unit of the house's punch. */
 const PUNCH_REACH = 0.46;
 /** Seconds between a gas bottle breaking and going off. */

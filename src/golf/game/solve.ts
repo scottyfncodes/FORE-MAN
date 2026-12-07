@@ -101,13 +101,14 @@ export function* reachableWeakPointsSteps(world: World, max = 3, mods: ShotMods 
     if (!p) continue;
     const aimed = shotAt(world, 'standard', p, 1, mods);
     if (!aimed.reach) continue;
+    yield;
     const pr = predict(world, aimed.shot, mods);
     const c = pr.contact;
     const v = pr.velocity;
     if (c && v && Math.hypot(c.px - p.x, c.py - p.y, c.pz - p.z) <= reach) {
       const patch = world.impactPatch(c, v.x, v.y, v.z, BALLS.standard, mods.damage);
       if (patch.length && patch.length * 2 >= world.punchPatch(c.part.id).length) {
-        const f = world.forecast(patch);
+        const f = yield* world.forecastSteps(patch);
         out.push({ part: wp.part, count: f.count, roof: f.roof, weight: f.weight, roofSupport: f.roofSupport, patch });
       }
     }
