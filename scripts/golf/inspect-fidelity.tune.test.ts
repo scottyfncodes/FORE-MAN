@@ -147,19 +147,24 @@ test('inspect fidelity', () => {
 
   // ---- 3. the two tiers
   let sN = 0, sF = 0, cN = 0, cF = 0;
-  const claim = { sure: [0, 0, 0], gasOnly: [0, 0, 0] };
+  const claim = { sure: [0, 0, 0], gasOnly: [0, 0, 0], bricks: [0, 0, 0] };
   for (const r of all) {
     for (const id of r.seen.sure) { sN++; if (r.gone.has(id)) sF++; }
     for (const id of r.seen.chained) { cN++; if (r.gone.has(id)) cF++; }
     const sureRoof = r.seen.roof - r.seen.roofChained;
     if (sureRoof) { claim.sure[0]!++; if (r.fell) claim.sure[1]!++; if (Math.abs(r.fell - r.seen.roof) <= 1) claim.sure[2]!++; }
-    else if (r.seen.roofChained) { claim.gasOnly[0]!++; if (r.fell) claim.gasOnly[1]!++; if (Math.abs(r.fell - r.seen.roof) <= 1) claim.gasOnly[2]!++; }
+    else if (r.seen.roofChained) {
+      // Split by what sets the gas off: the ball or the collapse, or only bricks falling on a bottle.
+      const c = r.seen.roofMasonry === r.seen.roofChained ? claim.bricks : claim.gasOnly;
+      c[0]!++; if (r.fell) c[1]!++; if (Math.abs(r.fell - r.seen.roof) <= 1) c[2]!++;
+    }
   }
   console.log(`\n== 3. the two tiers (all ${all.length} shots)`);
   console.log(`solid teal (structure alone) that fell:   ${pct(sF, sN)}`);
   console.log(`light teal (if the gas goes) that fell:   ${pct(cF, cN)}`);
   console.log(`roof claimed from the structure alone: ${claim.sure[0]} shots, some roof fell ${claim.sure[1]}, within one ${claim.sure[2]}`);
   console.log(`roof claimed only if the gas goes:     ${claim.gasOnly[0]} shots, some roof fell ${claim.gasOnly[1]}, within one ${claim.gasOnly[2]}`);
+  console.log(`  ...and only if falling bricks set it off: ${claim.bricks[0]} shots, some roof fell ${claim.bricks[1]}, within one ${claim.bricks[2]}`);
 
   // ---- 4. the caddie, house by house
   console.log('\n== 4. the caddie in its mode');

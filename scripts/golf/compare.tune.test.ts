@@ -17,6 +17,9 @@ import { Session } from '../../src/golf/sim/session';
 //              pull 85 to 100%), somewhere in the area it names where it explains, and where it only
 //              judges, lines up three shots at random and takes the one it rates best.
 //     (old)    the same follower with the caddie pointing on every house, as before the fade.
+//     heed     a follower who also does what the caddie's words ask: where it explains, sweeps the
+//              area it names with Inspect (3 x 3) and takes the most roof; where it judges, keeps
+//              lining up shots (up to 6) until the caddie says it would not change it.
 //     scan     no caddie: sweeps a 7 x 4 grid of the front wall with Inspect, takes the most roof.
 //     blind    no help at all: a random point on the same grid, pull 85 to 100%.
 // hint and novice aim at the caddie's own spot on every house: the forecast's ceiling, not a player.
@@ -84,7 +87,9 @@ test('compare', () => {
       fin.sort((a, b) => a - b);
       out.push(`novice ${wins}/${N} median sections ${fin[Math.floor(N / 2)]}`);
     }
-    for (const [name, mode] of [['follow', h.caddie], ['follow(old)', 'point'], ['scan', 'scan'], ['blind', 'blind']] as const) {
+    const players = [['follow', h.caddie], ['heed', h.caddie === 'point' ? 'point' : `heed-${h.caddie}`], ['follow(old)', 'point'], ['scan', 'scan'], ['blind', 'blind']] as const;
+    const only = process.env.PLAYERS?.split(',');
+    for (const [name, mode] of players.filter(([n]) => !only || only.includes(n))) {
       const runs = mode === 'scan' ? 1 : N;
       let wins = 0;
       let under = 0;
@@ -124,7 +129,7 @@ const read = (s: Session, t: { x: number; y: number; z: number }, pull: number) 
 };
 
 /** Where each kind of player shoots next. */
-function player(s: Session, mode: CaddieMode | 'scan' | 'blind', r: () => number): { x: number; y: number; z: number; pull: number } {
+function player(s: Session, mode: CaddieMode | 'heed-explain' | 'heed-judge' | 'scan' | 'blind', r: () => number): { x: number; y: number; z: number; pull: number } {
   const w = s.world;
   const g = grid(s);
   const pick = () => g[Math.floor(r() * g.length)]!;
@@ -153,6 +158,18 @@ function player(s: Session, mode: CaddieMode | 'scan' | 'blind', r: () => number
     return best;
   }
   const spot = reachableWeakPoints(w, 1, s.mods())[0];
+  if (mode === 'heed-judge') {
+    let best = { ...pick(), pull: pull() };
+    let score = -1;
+    for (let k = 0; k < 6; k++) {
+      const t = { ...pick(), pull: pull() };
+      const v = read(s, t, t.pull);
+      if (spot && spot.roof && v.roof >= spot.roof && v.roof - v.roofMasonry >= spot.roofSure) return t; // "I would not change it."
+      const sc = v.roof * 1000 + v.threatened.length;
+      if (sc > score) { score = sc; best = t; }
+    }
+    return best;
+  }
   if (!spot) {
     const b = bottle(s);
     return b ? { x: b.x, y: b.y, z: b.z, pull: 1 } : { ...pick(), pull: pull() };
@@ -163,6 +180,18 @@ function player(s: Session, mode: CaddieMode | 'scan' | 'blind', r: () => number
     return { x: p.x, y: p.y, z: p.z, pull: pull() };
   }
   const a = caddieArea(w, spot);
+  if (mode === 'heed-explain') {
+    let best = { x: a.x0, y: a.y0, z: a.z0, pull: 1 };
+    let score = -1;
+    for (const fy of [0.2, 0.5, 0.8]) for (const fa of [0.2, 0.5, 0.8]) {
+      const y = a.y0 + fy * (a.y1 - a.y0);
+      const t = a.wall === 'left' || a.wall === 'right' ? { x: a.x0, y, z: a.z0 + fa * (a.z1 - a.z0) } : { x: a.x0 + fa * (a.x1 - a.x0), y, z: a.z0 };
+      const v = read(s, t, 1);
+      const sc = v.roof * 1000 + v.threatened.length;
+      if (sc > score) { score = sc; best = { ...t, pull: 1 }; }
+    }
+    return best;
+  }
   const y = a.y0 + r() * (a.y1 - a.y0);
   return a.wall === 'left' || a.wall === 'right'
     ? { x: a.x0, y, z: a.z0 + r() * (a.z1 - a.z0), pull: pull() }
