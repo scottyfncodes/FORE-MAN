@@ -363,7 +363,7 @@ export class Session {
       case 'chain':
         return [this.maxChain, o.n];
       case 'collapse': {
-        if (o.what === 'roof') return [n((p) => p.kind === 'deck' && p.tags.includes('roof')), o.n];
+        if (o.what === 'roof') return [this.world.roofSections().down, o.n];
         if (o.what === 'porch') return [n((p) => p.tags.includes('porch-roof')), 1];
         if (o.what === 'floor') return [n((p) => p.kind === 'floor'), o.n];
         const total = all((p) => p.tags.includes('chimney'));
@@ -372,8 +372,6 @@ export class Session {
       }
       case 'destruction':
         return [Math.floor(this.world.destruction() * 100), o.pct];
-      case 'roof':
-        return [Math.floor(this.world.roofDown() * 100), o.pct];
       case 'wall': {
         const mine = (p: Part): boolean => p.wall === o.wall && (p.kind === 'brick' || p.kind === 'lintel') && !p.tags.includes('gable');
         return [Math.floor((n(mine) / Math.max(1, all(mine))) * 100), o.pct];

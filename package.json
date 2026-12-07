@@ -13,12 +13,12 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "icons": "node scripts/generate-icons.mjs",
-    "smoke": "node scripts/foreman/smoke.mjs && node scripts/golf-smoke.mjs && node scripts/smoke.mjs",
+    "smoke": "node scripts/golf-smoke.mjs && node scripts/golf/house-smoke.mjs",
     "tune": "vitest run --config scripts/vitest.tune.config.ts --disableConsoleIntercept scripts/tune",
     "check": "pnpm typecheck && pnpm test && pnpm build",
     "probe": "vitest run --config scripts/foreman/vitest.config.ts --disableConsoleIntercept scripts/foreman/probe",
-    "par": "vitest run --config scripts/golf/vitest.config.ts --disableConsoleIntercept",
-    "novice": "vitest run --config scripts/golf/vitest.config.ts --disableConsoleIntercept scripts/golf/novice"
+    "par": "vitest run --config scripts/golf/vitest.config.ts --disableConsoleIntercept scripts/golf/par",
+    "compare": "vitest run --config scripts/golf/vitest.config.ts --disableConsoleIntercept scripts/golf/compare"
   },
   "devDependencies": {
     "@playwright/test": "^1.56.1",

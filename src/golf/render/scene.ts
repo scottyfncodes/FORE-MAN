@@ -29,7 +29,8 @@ export interface ViewState {
   guideFull: boolean;
   guideShare: number;
   golfers: number;
-  peek: boolean;
+  /** The structural inspection view, when it is on. */
+  inspect?: Inspection | null;
   zoom: boolean;
   /** Parts to mark with a pin (objective targets). */
   pins: number[];
@@ -37,6 +38,41 @@ export interface ViewState {
   weak?: number[];
   /** The point the player is aiming at, marked while aiming. */
   target?: { x: number; y: number; z: number } | null;
+}
+
+/**
+ * The inspection view: the house coloured by the load each part carries
+ * against what it can take (from the solver), the roof sections by how much
+ * wall they have left under them, and the spot being aimed at with what rests
+ * on it.
+ */
+export interface Inspection {
+  /** Changes whenever the house or the spot changes, so the colours are worked out again. */
+  version: number;
+  /** What a ball knocks out at the aim spot. */
+  patch: number[];
+  /** What would lose its support with that patch gone. */
+  rests: number[];
+}
+
+/**
+ * Inspection colours. The house goes a plain concrete grey so the load reads as a drawing, not
+ * as brick: pale where a part carries little, orange as it works, deep red at its limit. Parts
+ * that carry nothing (glass, frames, the door) sit back in a darker grey. The spot being aimed at
+ * is ink; what rests on it is teal, a colour nothing else in the view uses.
+ */
+const LOAD_LOW = new THREE.Color(0xdcded8);
+const LOAD_MID = new THREE.Color(0xe5813b);
+const LOAD_HIGH = new THREE.Color(0x9e1b14);
+const INSPECT_PLAIN = 0xa9ada7;
+const INSPECT_PATCH = 0x231d17;
+const INSPECT_RESTS = 0x23978f;
+
+/** Load against capacity (0..1, 1 = at its limit) as a colour. Light work stays pale. */
+export function loadColor(t: number, out: THREE.Color): THREE.Color {
+  const k = Math.max(0, Math.min(1, t));
+  if (k < 0.25) return out.copy(LOAD_LOW);
+  return k < 0.65 ? out.copy(LOAD_LOW).lerp(LOAD_MID, (k - 0.25) / 0.4) : out.copy(LOAD_MID).lerp(LOAD_HIGH, (k - 0.65) / 0.35);
 }
 
 interface Inst {
@@ -52,7 +88,7 @@ const tmpS = new THREE.Vector3();
 const tmpC = new THREE.Color();
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const WHITE_HOT = new THREE.Color(0xfff6dc);
-const WEAK = new THREE.Color(0xffc21a);
+const WEAK = new THREE.Color(0xffd21f);
 
 function ballTexture(base: number, accent: number): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -117,6 +153,9 @@ export class GolfRenderer {
   private targetMark: THREE.Group;
   private reveals: Array<{ mesh: THREE.Mesh; t: number; x: number; y: number; z: number; r: number }> = [];
   private weakGlow = 0;
+  /** Inspection colour per part (-1: its own colour). */
+  private inspectHex: Int32Array = new Int32Array(0);
+  private inspectKey = -1;
   private sun: THREE.DirectionalLight;
   private range: Range | null = null;
   private time = 0;
@@ -271,6 +310,8 @@ export class GolfRenderer {
     this.finalDone.clear();
     this.ghost = 0;
     this.ghostHold = 0;
+    this.inspectHex = new Int32Array(world.parts.length).fill(-1);
+    this.inspectKey = -1;
     this.pathPts = [];
     this.lastPath.count = 0;
     this.camInit = false;
@@ -408,6 +449,23 @@ export class GolfRenderer {
     this.height = h;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
+    this.applyInset();
+  }
+
+  /** Screen width (CSS px) covered by a HUD column on the left: the view is centred on what is left. */
+  private insetLeft = 0;
+
+  setInsetLeft(px: number): void {
+    const v = Math.max(0, Math.round(px));
+    if (v === this.insetLeft) return;
+    this.insetLeft = v;
+    this.applyInset();
+  }
+
+  private applyInset(): void {
+    // Sliding the view window left moves the picture right, by half the column.
+    if (this.insetLeft > 0) this.camera.setViewOffset(this.width, this.height, -this.insetLeft / 2, 0, this.width, this.height);
+    else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
   }
 
@@ -529,13 +587,39 @@ export class GolfRenderer {
     const i = this.inst[p.id];
     if (!i) return;
     const base = this.baseColor[p.id] as number;
-    tmpC.setHex(p.kind === 'glass' ? 0xcbe9f5 : base);
+    const inspected = this.inspectHex[p.id] ?? -1;
+    if (inspected >= 0) tmpC.setHex(inspected);
+    else tmpC.setHex(p.kind === 'glass' ? 0xcbe9f5 : base);
     if (Number.isFinite(p.hp0) && p.hp < p.hp0) tmpC.multiplyScalar(0.62 + 0.38 * Math.max(0, p.hp / p.hp0));
     const f = this.flashes.get(p.id);
     if (f && f > 0) tmpC.lerp(WHITE_HOT, Math.min(1, f * 5));
-    if (this.weakGlow > 0 && this.weak.includes(p.id)) tmpC.lerp(WEAK, this.weakGlow * (0.3 + 0.25 * Math.sin(this.time * 3.2)));
+    // Strong enough to read on orange brick: it has to say "here" at a glance.
+    if (this.weakGlow > 0 && this.weak.includes(p.id)) tmpC.lerp(WEAK, this.weakGlow * (0.68 + 0.27 * Math.sin(this.time * 3.6)));
     i.mesh.setColorAt(i.index, tmpC);
     if (i.mesh.instanceColor) i.mesh.instanceColor.needsUpdate = true;
+  }
+
+  /** Works out every part's inspection colour (or clears them) and repaints the house. */
+  private paintInspection(ins: Inspection | null): void {
+    const P = this.world.parts;
+    const hex = this.inspectHex;
+    hex.fill(-1);
+    if (ins) {
+      const w = this.world;
+      const roofHeat = new Map<number, number>();
+      for (const r of w.roofMargins()) roofHeat.set(r.part, 1 - r.margin);
+      for (const p of P) {
+        if (p.state !== PartState.Intact || !p.house) continue;
+        let heat = -1;
+        if (p.capacity < 1e8) heat = (w.load[p.id] as number) / p.capacity;
+        else if (roofHeat.has(p.id)) heat = roofHeat.get(p.id) as number;
+        else if (p.kind === 'tile') heat = roofHeat.get(p.groups[0]?.[0] ?? -1) ?? -1;
+        hex[p.id] = heat >= 0 ? loadColor(heat, tmpC).getHex() : INSPECT_PLAIN;
+      }
+      for (const id of ins.rests) hex[id] = INSPECT_RESTS;
+      for (const id of ins.patch) hex[id] = INSPECT_PATCH;
+    }
+    for (const p of P) if (p.state === PartState.Intact) this.setTint(p);
   }
 
   private hide(p: Part): void {
@@ -605,7 +689,14 @@ export class GolfRenderer {
       if (p.state === PartState.Intact) this.setTint(p);
     }
 
-    // Weak points pulse a warm yellow while aiming, and fade when the shot is away.
+    const ins = view.inspect ?? null;
+    const insKey = ins ? ins.version : -1;
+    if (insKey !== this.inspectKey) {
+      this.inspectKey = insKey;
+      this.paintInspection(ins);
+    }
+
+    // The caddie's spot pulses a warm yellow while aiming, and fades when the shot is away.
     const aimingNow = view.phase === 'aim';
     const nextWeak = view.weak ?? [];
     if (nextWeak.join() !== this.weak.join()) {
@@ -654,7 +745,7 @@ export class GolfRenderer {
     // Cutaway: the front of the house fades while a ball is inside (or on request).
     if (anyInside) this.ghostHold = 1.4;
     else this.ghostHold = Math.max(0, this.ghostHold - dt);
-    const ghostTarget = view.peek || this.ghostHold > 0 ? 1 : 0;
+    const ghostTarget = this.ghostHold > 0 ? 1 : 0;
     this.ghost += (ghostTarget - this.ghost) * Math.min(1, dt * 6);
     const op = 1 - 0.9 * this.ghost;
     for (const gm of this.ghostMats) {

@@ -3,7 +3,7 @@ import { SaveStore, type SaveData } from './game/save';
 import { GolfStore } from './golf/save';
 import { clear, h, haptic } from './ui/dom';
 
-export type ScreenName = 'title' | 'classic-golf' | 'frames' | 'levels' | 'houses' | 'challenges' | 'golf' | 'golf-settings' | 'classic' | 'jobs' | 'brief' | 'play' | 'garage' | 'settings' | 'records';
+export type ScreenName = 'title' | 'classic-golf' | 'levels' | 'houses' | 'challenges' | 'golf' | 'golf-settings';
 
 export interface ScreenInstance {
   el: HTMLElement;
@@ -20,7 +20,7 @@ export class App {
   readonly root: HTMLElement;
   readonly store: SaveStore;
   readonly audio = audio;
-  /** Golf progress (separate from the crew-contracts save). */
+  /** Game progress. The settings (sound, vibration, motion) live in the older save above. */
   readonly golf: GolfStore;
   private screens = new Map<ScreenName, ScreenFactory>();
   private current?: ScreenInstance;
@@ -45,32 +45,7 @@ export class App {
     this.screens.set(name, factory);
   }
 
-  /**
-   * A screen whose code is fetched the first time it is opened. The side
-   * modes (Crew Contracts, Frame Jobs) load this way so the houses start fast.
-   */
-  registerLazy(name: ScreenName, load: () => Promise<ScreenFactory>): void {
-    this.lazy.set(name, load);
-  }
-
-  private lazy = new Map<ScreenName, () => Promise<ScreenFactory>>();
-  private navToken = 0;
-
   go(name: ScreenName, params: Record<string, string> = {}): void {
-    const token = ++this.navToken;
-    const load = this.screens.has(name) ? undefined : this.lazy.get(name);
-    if (load) {
-      this.root.setAttribute('aria-busy', 'true');
-      load()
-        .then((factory) => {
-          this.screens.set(name, factory);
-          // A later navigation wins over one still loading.
-          if (token === this.navToken) this.show(name, factory, params);
-        })
-        .catch(() => this.toast('Could not load that. Check the connection and try again.', 'bad'))
-        .finally(() => this.root.removeAttribute('aria-busy'));
-      return;
-    }
     const factory = this.screens.get(name);
     if (!factory) throw new Error(`No screen registered for ${name}`);
     this.show(name, factory, params);

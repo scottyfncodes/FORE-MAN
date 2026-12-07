@@ -6,7 +6,7 @@ import { PartState } from '../../src/golf/sim/parts';
 import { Session } from '../../src/golf/sim/session';
 
 // Greedy bot: each shot, tries a spread of targets on a copy of the house and keeps the one that
-// brings the most down. Prints the destruction after each shot. Used to set goals, par and budgets.
+// brings the most down. Prints the destruction after each shot. Used to set roof jobs (in sections), par and budgets.
 // HOUSE=h3 limits it to one house; SHOTS sets how many shots to play (default: the house's par).
 type Target = { x: number; y: number; z: number };
 
@@ -67,12 +67,14 @@ test('par', () => {
       }
       if (!best) break;
       chosen.push(best);
-      { const r = play(h.id, chosen); line.push(`roof ${(roofDown(r) * 100).toFixed(0)}/all ${(r.world.destruction() * 100).toFixed(0)}`); }
+      const r = play(h.id, chosen);
+      const sec = r.world.roofSections();
+      line.push(`sections ${sec.down}/${sec.total} all ${(r.world.destruction() * 100).toFixed(0)}%`);
       line.push(`${(bestPct * 100).toFixed(0)}%@(${best.x.toFixed(1)},${best.y.toFixed(1)},${best.z.toFixed(1)})`);
-      if (roofDown(play(h.id, chosen)) >= h.goal / 100 + 0.02) break;
+      if (sec.down >= h.roof) break;
     }
     record[h.id] = chosen.map((c) => [c.x, c.y, c.z]);
-    console.log(`${h.id} ${h.name} parts ${play(h.id, []).world.parts.length} goal ${h.goal}: ${line.join(' ')}  [${((Date.now() - t0) / 1000).toFixed(0)}s]`);
+    console.log(`${h.id} ${h.name} parts ${play(h.id, []).world.parts.length} goal ${h.roof} sections: ${line.join(' ')}  [${((Date.now() - t0) / 1000).toFixed(0)}s]`);
   }
   // WRITE=1 records the lines the par test replays.
   if (process.env.WRITE) {

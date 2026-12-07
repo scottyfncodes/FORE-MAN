@@ -1,4 +1,4 @@
-import { PALETTES, tankSpots, type HouseSpec } from '../sim/house';
+import { PALETTES, roofSectionCount, tankSpots, type HouseSpec } from '../sim/house';
 import { house, oldPatch, reinforced, yardBasic, yardParty, type LevelDef, type Objective } from '../sim/levels';
 import { Rng, hashString } from '../sim/math';
 import type { Part } from '../sim/parts';
@@ -6,7 +6,7 @@ import type { SpecialId } from './rewards';
 
 /**
  * The PLAY campaign: a street of houses, each bigger than the last. Every
- * house is a puzzle: bring a share of it down inside a shot budget. Par is what
+ * house is a puzzle: bring roof sections down inside a shot budget. Par is what
  * a careful bot manages; stars reward matching and beating it. Each attempt
  * starts on a fresh house.
  * Special balls are hidden inside bricks, found by breaking them.
@@ -20,8 +20,8 @@ export interface HouseDef {
   hint: string;
   spec: HouseSpec;
   yard: LevelDef['yard'];
-  /** Share of the roof (percent) that has to come down. The job is the roof on the ground. */
-  goal: number;
+  /** Roof sections that have to come down (a house has 6, or 8 once it is wider than 10 m). The job is the roof on the ground. */
+  roof: number;
   /** Shots allowed. Out of shots short of the goal is a fail, and a retry. */
   shots: number;
   /** Shots a good player needs: what a careful bot does with standard balls alone. */
@@ -54,7 +54,7 @@ export const HOUSES: HouseDef[] = [
     hint: 'Touch where to hit, pull back for power, let go. A roof sits on its walls. This one barely does.',
     spec: rigged(house({ storeys: 1, porch: false, chimney: false, palette: pal('honey'), zones: [oldPatch('front', -4.5, 4.5, 0.6, 3.3)] }), 2, 0.35),
     yard: yardBasic,
-    goal: 48,
+    roof: 3,
     shots: 4,
     par: 2,
     hidden: 3,
@@ -67,7 +67,7 @@ export const HOUSES: HouseDef[] = [
     hint: 'Two columns hold up the porch roof. The main roof needs its gable ends just as badly.',
     spec: rigged(house({ storeys: 1, chimney: false, palette: pal('rose') }), 3, 0.35),
     yard: yardBasic,
-    goal: 30,
+    roof: 2,
     shots: 5,
     par: 3,
     hidden: 3,
@@ -80,7 +80,7 @@ export const HOUSES: HouseDef[] = [
     hint: 'A second storey. The roof is a long way up, and what holds it is a long way down.',
     spec: rigged(house({ storeys: 2, porch: false, chimney: false, palette: pal('sand') }), 4, 0.6),
     yard: yardBasic,
-    goal: 95,
+    roof: 6,
     shots: 6,
     par: 4,
     hidden: 4,
@@ -93,7 +93,7 @@ export const HOUSES: HouseDef[] = [
     hint: 'The chimney is the tallest thing here. It has to land somewhere.',
     spec: rigged(house({ storeys: 2, palette: pal('honey'), teeX: 3 }), 4, 0.6),
     yard: { ...yardBasic, trees: [{ x: -8, z: 7, s: 1 }] },
-    goal: 95,
+    roof: 6,
     shots: 6,
     par: 4,
     hidden: 4,
@@ -106,7 +106,7 @@ export const HOUSES: HouseDef[] = [
     hint: 'Wide walls, long roof. Half of it will go before the other half thinks about it.',
     spec: rigged(house({ storeys: 2, chimney: false, width: 10.8, palette: pal('classic'), zones: [oldPatch('front', -5.4, 5.4, 0.6, 2.1)] }), 5, 0.5),
     yard: yardBasic,
-    goal: 48,
+    roof: 4,
     shots: 3,
     par: 1,
     hidden: 5,
@@ -119,7 +119,7 @@ export const HOUSES: HouseDef[] = [
     hint: 'Deeper rooms, more inside to break. The roof does not care about the furniture.',
     spec: rigged(house({ storeys: 2, width: 10.8, depth: 7.2, palette: pal('slate') }), 6, 0.6),
     yard: yardParty,
-    goal: 95,
+    roof: 8,
     shots: 4,
     par: 2,
     hidden: 5,
@@ -132,7 +132,7 @@ export const HOUSES: HouseDef[] = [
     hint: 'Three storeys. Bring the bottom down and the top follows.',
     spec: rigged(house({ storeys: 3, porch: false, chimney: false, width: 10.8, depth: 7.2, palette: pal('rose') }), 7, 0.95),
     yard: yardBasic,
-    goal: 95,
+    roof: 8,
     shots: 4,
     par: 2,
     hidden: 6,
@@ -145,7 +145,7 @@ export const HOUSES: HouseDef[] = [
     hint: 'The lower courses are reinforced. Break them with weight, or start higher up.',
     spec: rigged(house({ storeys: 3, chimney: false, width: 12.6, depth: 7.2, palette: pal('sand'), zones: [reinforced('front', -6.3, 6.3, 0.6, 1.5)] }), 7, 0.95),
     yard: yardParty,
-    goal: 95,
+    roof: 8,
     shots: 4,
     par: 2,
     hidden: 6,
@@ -158,7 +158,7 @@ export const HOUSES: HouseDef[] = [
     hint: 'The corners carry the most, and the old brick at the front corners is the weak spot.',
     spec: rigged(house({ storeys: 3, width: 12.6, depth: 7.2, palette: pal('classic'), zones: [oldPatch('front', -6.3, -4.2, 0.6, 9), oldPatch('front', 4.2, 6.3, 0.6, 9)] }), 8, 0.95),
     yard: yardParty,
-    goal: 95,
+    roof: 8,
     shots: 4,
     par: 2,
     hidden: 7,
@@ -171,7 +171,7 @@ export const HOUSES: HouseDef[] = [
     hint: 'The biggest house on the street, a breeze from the left, and every trick you have learned.',
     spec: rigged(house({ storeys: 3, width: 14.4, depth: 8.4, palette: pal('honey'), zones: [reinforced('front', -7.2, 7.2, 0.6, 1.2), oldPatch('left', -8.1, -0.3, 0.6, 9)] }), 9, 1.0),
     yard: yardParty,
-    goal: 95,
+    roof: 8,
     shots: 4,
     par: 2,
     hidden: 8,
@@ -184,13 +184,19 @@ export function getHouse(id: string): HouseDef | undefined {
   return HOUSES.find((h) => h.id === id);
 }
 
-/** The job in words: how much of the roof has to come down. */
-export function roofJob(goal: number): string {
-  return goal >= 90 ? 'Bring the roof down' : goal >= 40 ? 'Drop half the roof' : 'Drop a third of the roof';
+/** Roof sections the house is built with. */
+export function roofTotal(h: HouseDef): number {
+  return roofSectionCount(h.spec);
+}
+
+/** The job in words: how many roof sections have to come down. */
+export function roofJob(h: HouseDef): string {
+  const total = roofTotal(h);
+  return h.roof >= total ? `Drop all ${total} roof sections` : `Drop ${h.roof} of ${total} roof sections`;
 }
 
 export function houseObjective(h: HouseDef): Objective {
-  return { kind: 'roof', pct: h.goal };
+  return { kind: 'collapse', what: 'roof', n: h.roof };
 }
 
 /**

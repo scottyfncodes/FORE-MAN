@@ -167,6 +167,150 @@
   background: var(--dd-go);
 }
 
+/* The roof job: one segment per roof section. Outlined segments are the ones the job needs;
+   a section that is down fills in. Counting sections, not tiles, so it only moves when one goes. */
+.dd-roof-bar {
+  display: flex;
+  gap: 3px;
+  height: 8px;
+  margin-top: 6px;
+}
+
+.dd-roof-bar i {
+  flex: 1;
+  border-radius: 2px;
+  background: var(--dd-paper-2);
+  transition: background-color 0.3s ease;
+}
+
+.dd-roof-bar i.need {
+  box-shadow: inset 0 0 0 1.5px var(--dd-brick);
+}
+
+.dd-roof-bar i.down {
+  background: var(--dd-brick);
+}
+
+.dd-card.done .dd-roof-bar i.down {
+  background: var(--dd-go);
+  box-shadow: none;
+}
+
+/* Inspect and Caddie: labelled, because what they do is not obvious from a glyph alone. */
+.dd-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dd-tool {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  width: 54px;
+  height: 52px;
+  border-radius: 14px;
+  background: var(--dd-paper);
+  color: var(--dd-ink);
+  border: 1.5px solid var(--dd-ink);
+  box-shadow: var(--dd-card-shadow);
+}
+
+.dd-tool .icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.dd-tool-label {
+  font-family: var(--head);
+  font-weight: 800;
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.dd-tool:active {
+  transform: translateY(1px);
+}
+
+.dd-tool.on {
+  background: var(--dd-yellow);
+}
+
+.dd-tool:disabled {
+  opacity: 0.45;
+}
+
+/* The inspection key. The ramp is the same one the house is painted with. */
+.dd-legend {
+  width: 100%;
+  max-width: 380px;
+  padding: 7px 12px 8px;
+  border-radius: 14px;
+  background: var(--dd-paper);
+  border: 1.5px solid var(--dd-ink);
+  box-shadow: var(--dd-card-shadow);
+  font-size: 12.5px;
+  line-height: 1.3;
+}
+
+.dd-legend.hidden {
+  display: none;
+}
+
+.dd-legend-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--head);
+  font-weight: 800;
+  font-size: 11.5px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--dd-ink-2);
+}
+
+.dd-legend-row + .dd-legend-row {
+  margin-top: 5px;
+}
+
+.dd-legend-ramp {
+  flex: 1;
+  height: 9px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #dcded8 0%, #dcded8 25%, #e5813b 65%, #9e1b14 100%);
+  box-shadow: inset 0 0 0 1px var(--dd-line);
+}
+
+.dd-legend-key {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  flex: none;
+}
+
+.dd-legend-key.patch {
+  background: #231d17;
+}
+
+.dd-legend-key.rests {
+  background: #23978f;
+  margin-left: 8px;
+}
+
+.dd-legend-note {
+  margin-top: 6px;
+  color: var(--dd-ink);
+}
+
+/* While inspecting, the pieces that only report (score, hidden balls) step aside. */
+.golf-play.inspecting .dd-finds,
+.golf-play.inspecting .dd-score {
+  display: none;
+}
+
 .dd-hint {
   margin-top: 6px;
   font-size: 12.5px;
@@ -1134,8 +1278,9 @@
   font-weight: 600;
 }
 
-.dd-row.done .dd-row-status {
+.dd-row.done .dd-row-record {
   color: var(--dd-go);
+  font-weight: 600;
 }
 
 .dd-row-side {
@@ -1375,4 +1520,44 @@ html:has(.dd-title) body {
   0% { transform: translate(0, 0) rotate(0deg); opacity: 1; }
   85% { opacity: 1; }
   100% { transform: translate(var(--drift, 0), 105vh) rotate(var(--spin, 360deg)); opacity: 0; }
+}
+
+/* Phones on their side: the screen is short, so the HUD moves into a column on the left and
+   the house is framed in the space to its right (the renderer is told how wide the column is).
+   Nothing sits over the roof. */
+@media (orientation: landscape) and (max-height: 540px) {
+  .dd-card {
+    flex: 0 1 300px;
+    max-width: 300px;
+    margin: 0;
+  }
+
+  .dd-tools {
+    margin-left: auto;
+  }
+
+  .dd-hint {
+    max-height: 7.8em;
+  }
+
+  .dd-bottom {
+    right: auto;
+    left: calc(var(--sl) + 10px);
+    width: 356px;
+    max-width: calc(50% - 10px);
+    align-items: flex-start;
+    transform: none;
+  }
+
+  .dd-tray-row {
+    justify-content: flex-start;
+  }
+
+  .dd-caption {
+    text-align: left;
+  }
+}
+
+.dd-nowrap {
+  white-space: nowrap;
 }

@@ -148,34 +148,31 @@ export interface Contact {
   pz: number;
 }
 
+/** What losing some parts would bring down (World.projectLoss). */
+export interface Projection {
+  /** House parts that would go, not counting the ones removed. */
+  count: number;
+  weight: number;
+  /** Roof sections that would go. */
+  roof: number;
+  /** Parts the roof rests on (wall top, gable tops) that would go, the removed ones included. */
+  roofSupport: number;
+  /** Every part that would go, not counting the ones removed. */
+  parts: number[];
+}
+
+export interface WeakPoint {
+  part: number;
+  count: number;
+  /** Roof sections the projection takes with it. */
+  roof: number;
+}
+
 export interface SeamInfo {
   other: Part | null;
   /** Distance from the joint, m. */
   dist: number;
 }
-
-/**
- * A settled world, compact enough for localStorage: only what differs from a
- * freshly built house of the same spec. Numbers are flattened into arrays.
- */
-export interface WorldSnapshot {
-  v: 1;
-  /** Part count of the house it came from (a different house refuses it). */
-  n: number;
-  time: number;
-  rng: number;
-  ball: number;
-  /** [id, state, hp] for every part that is not a fresh, intact part. */
-  parts: number[];
-  /** [id, x, y, z, qx, qy, qz, qw, restOn] for every piece of rubble. */
-  rubble: number[];
-  /** [cell, height] for every raised cell of the rubble heightfield. */
-  heights: number[];
-}
-
-const SNAP_PART = 3;
-const SNAP_RUBBLE = 9;
-const round = (v: number, k: number): number => Math.round(v * k) / k;
 
 const CELL = 1;
 const key = (ix: number, iy: number, iz: number): number => ((ix + 64) * 128 + (iy + 8)) * 128 + (iz + 64);
@@ -629,7 +626,7 @@ export class World {
       broke = allBroke;
       // A ball with punch takes the pieces around the one it hit, fading with distance: a hole, not a chip.
       if (this.punch > 1) {
-        const r = 0.46 * this.punch;
+        const r = PUNCH_REACH * this.punch;
         this.splash.length = 0;
         this.query(c.px - r, c.py - r, c.pz - r, c.px + r, c.py + r, c.pz + r, this.splash);
         for (const q of this.splash) {
@@ -797,53 +794,8 @@ export class World {
     const cost = this.standCost();
     const isUp = (i: number): boolean => (P[i] as Part).state === PartState.Intact && (cost[i] as number) <= (P[i] as Part).span;
 
-    // Loads: each standing part passes its weight (plus what it carries) to whatever holds it up.
-    const parents: number[][] = new Array(N);
-    const indeg = new Int32Array(N);
-    for (let i = 0; i < N; i++) {
-      if (!isUp(i)) continue;
-      const p = P[i] as Part;
-      if (p.groups.length === 0) {
-        parents[i] = [];
-        continue;
-      }
-      let vertical = true;
-      const ps: number[] = [];
-      p.groups.forEach((g, gi) => {
-        if (g.filter(isUp).length < Math.max(1, p.need?.[gi] ?? 1)) vertical = false;
-      });
-      if (vertical) for (const g of p.groups) for (const m of g) if (isUp(m)) ps.push(m);
-      else {
-        let best = -1;
-        for (const m of p.lateral) if (isUp(m) && (best < 0 || (cost[m] as number) < (cost[best] as number))) best = m;
-        if (best >= 0) ps.push(best);
-      }
-      parents[i] = ps;
-    }
-    for (let i = 0; i < N; i++) for (const m of parents[i] ?? []) indeg[m] = (indeg[m] as number) + 1;
     const load = this.load;
-    load.fill(0);
-    const order: number[] = [];
-    for (let i = 0; i < N; i++) if (parents[i] && indeg[i] === 0) order.push(i);
-    for (let oi = 0; oi < order.length; oi++) {
-      const i = order[oi] as number;
-      const p = P[i] as Part;
-      load[i] = (load[i] as number) + p.weight;
-      const ps = parents[i] as number[];
-      if (!ps.length) continue;
-      const vertical = p.groups.length && p.groups.every((g, gi) => g.filter(isUp).length >= Math.max(1, p.need?.[gi] ?? 1));
-      if (vertical) {
-        const share = (load[i] as number) / p.groups.length;
-        for (const g of p.groups) {
-          const up = g.filter(isUp);
-          for (const m of up) load[m] = (load[m] as number) + share / up.length;
-        }
-      } else load[ps[0] as number] = (load[ps[0] as number] as number) + (load[i] as number);
-      for (const m of ps) {
-        indeg[m] = (indeg[m] as number) - 1;
-        if (indeg[m] === 0) order.push(m);
-      }
-    }
+    this.computeLoads(cost, load);
 
     // Overloaded parts creak, then give way, worst first.
     const over: Array<[number, number]> = [];
@@ -901,12 +853,67 @@ export class World {
       sx += p.x;
       sy += p.y;
       sz += p.z;
-      if (p.kind === 'deck' && p.tags.includes('roof')) roof++;
+      if (isRoofSection(p)) roof++;
       if (p.kind === 'floor') floor++;
     }
     if (fallen.length >= 8 || roof || floor) {
       const n = fallen.length;
       this.events.push({ t: 'collapse', count: n, x: sx / n, y: sy / n, z: sz / n, roof, floor });
+    }
+  }
+
+  /**
+   * Loads: each standing part passes its weight (plus what it carries) to whatever holds it up.
+   * Pure: reads the parts and the stand costs, writes only into load.
+   */
+  private computeLoads(cost: Int32Array, load: Float64Array): void {
+    const P = this.parts;
+    const N = P.length;
+    const isUp = (i: number): boolean => (P[i] as Part).state === PartState.Intact && (cost[i] as number) <= (P[i] as Part).span;
+    const parents: number[][] = new Array(N);
+    const indeg = new Int32Array(N);
+    for (let i = 0; i < N; i++) {
+      if (!isUp(i)) continue;
+      const p = P[i] as Part;
+      if (p.groups.length === 0) {
+        parents[i] = [];
+        continue;
+      }
+      let vertical = true;
+      const ps: number[] = [];
+      p.groups.forEach((g, gi) => {
+        if (g.filter(isUp).length < Math.max(1, p.need?.[gi] ?? 1)) vertical = false;
+      });
+      if (vertical) for (const g of p.groups) for (const m of g) if (isUp(m)) ps.push(m);
+      else {
+        let best = -1;
+        for (const m of p.lateral) if (isUp(m) && (best < 0 || (cost[m] as number) < (cost[best] as number))) best = m;
+        if (best >= 0) ps.push(best);
+      }
+      parents[i] = ps;
+    }
+    for (let i = 0; i < N; i++) for (const m of parents[i] ?? []) indeg[m] = (indeg[m] as number) + 1;
+    load.fill(0);
+    const order: number[] = [];
+    for (let i = 0; i < N; i++) if (parents[i] && indeg[i] === 0) order.push(i);
+    for (let oi = 0; oi < order.length; oi++) {
+      const i = order[oi] as number;
+      const p = P[i] as Part;
+      load[i] = (load[i] as number) + p.weight;
+      const ps = parents[i] as number[];
+      if (!ps.length) continue;
+      const vertical = p.groups.length && p.groups.every((g, gi) => g.filter(isUp).length >= Math.max(1, p.need?.[gi] ?? 1));
+      if (vertical) {
+        const share = (load[i] as number) / p.groups.length;
+        for (const g of p.groups) {
+          const up = g.filter(isUp);
+          for (const m of up) load[m] = (load[m] as number) + share / up.length;
+        }
+      } else load[ps[0] as number] = (load[ps[0] as number] as number) + (load[i] as number);
+      for (const m of ps) {
+        indeg[m] = (indeg[m] as number) - 1;
+        if (indeg[m] === 0) order.push(m);
+      }
     }
   }
 
@@ -1249,73 +1256,6 @@ export class World {
     }
   }
 
-  // ----------------------------------------------------------- save/load
-
-  /** Captures a settled world. Anything still moving is put to rest first. */
-  snapshot(): WorldSnapshot {
-    if (!this.settled) this.runUntilSettled(8);
-    const parts: number[] = [];
-    const rubble: number[] = [];
-    for (const p of this.parts) {
-      const fresh = p.state === PartState.Intact && (p.hp === p.hp0 || !Number.isFinite(p.hp0));
-      if (fresh) continue;
-      const state = p.state === PartState.Falling ? PartState.Rubble : p.state;
-      parts.push(p.id, state, Number.isFinite(p.hp) ? round(p.hp, 1000) : -1);
-      if (state !== PartState.Rubble) continue;
-      const d = this.debrisIndex.get(p.id);
-      if (!d) continue;
-      rubble.push(p.id, round(d.x, 1000), round(d.y, 1000), round(d.z, 1000), round(d.qx, 10000), round(d.qy, 10000), round(d.qz, 10000), round(d.qw, 10000), d.restOn);
-    }
-    const heights: number[] = [];
-    for (let i = 0; i < this.heights.length; i++) {
-      const v = this.heights[i] as number;
-      if (v > 0) heights.push(i, round(v, 1000));
-    }
-    return { v: 1, n: this.parts.length, time: round(this.time, 1000), rng: this.rng.state >>> 0, ball: this.nextBall, parts, rubble, heights };
-  }
-
-  /**
-   * Puts a snapshot back on a freshly built world of the same house. Returns
-   * false (and leaves the world fresh) if the snapshot does not fit it.
-   */
-  restore(snap: WorldSnapshot): boolean {
-    if (!validSnapshot(snap, this.parts.length)) return false;
-    for (let i = 0; i < snap.parts.length; i += SNAP_PART) {
-      const p = this.parts[snap.parts[i] as number] as Part;
-      const state = snap.parts[i + 1] as number;
-      const hp = snap.parts[i + 2] as number;
-      p.state = state as PartState;
-      if (Number.isFinite(p.hp0)) p.hp = state === PartState.Intact ? Math.min(p.hp0, Math.max(0.001, hp)) : Math.min(p.hp0, Math.max(0, hp));
-    }
-    for (let i = 0; i < snap.rubble.length; i += SNAP_RUBBLE) {
-      const id = snap.rubble[i] as number;
-      const p = this.parts[id] as Part;
-      if (p.state !== PartState.Rubble) continue;
-      const r = (k: number): number => snap.rubble[i + k] as number;
-      const ql = Math.hypot(r(4), r(5), r(6), r(7)) || 1;
-      const d: Debris = { part: id, x: r(1), y: r(2), z: r(3), vx: 0, vy: 0, vz: 0, qx: r(4) / ql, qy: r(5) / ql, qz: r(6) / ql, qw: r(7) / ql, wx: 0, wy: 0, wz: 0, mass: Math.max(0.2, p.weight), age: 0, still: 0, ex: p.hx, ey: p.hy, ez: p.hz, restOn: r(8), asleep: true };
-      this.updateExtents(d);
-      this.debris.push(d);
-      this.debrisIndex.set(id, d);
-      if (d.restOn >= 0) {
-        let list = this.resting.get(d.restOn);
-        if (!list) this.resting.set(d.restOn, (list = []));
-        list.push(id);
-      }
-    }
-    // Rubble without a pose (should not happen) is treated as cleared away.
-    for (const p of this.parts) if (p.state === PartState.Rubble && !this.debrisIndex.has(p.id)) p.state = PartState.Gone;
-    for (let i = 0; i < snap.heights.length; i += 2) this.heights[snap.heights[i] as number] = snap.heights[i + 1] as number;
-    this.time = snap.time;
-    this.rng.state = snap.rng;
-    this.nextBall = Math.max(1, snap.ball);
-    this.solve(true);
-    this.pending.clear();
-    for (const d of this.debris) if (!d.asleep) this.sleep(d);
-    this.events = [];
-    return true;
-  }
-
   // ------------------------------------------------------------ weak points
 
   /**
@@ -1323,23 +1263,72 @@ export class World {
    * went, without changing anything. Used to point out weak points.
    */
   fallIfRemoved(ids: number[]): { count: number; weight: number } {
-    const P = this.parts;
-    const saved = ids.map((id) => (P[id] as Part).state);
-    for (const id of ids) (P[id] as Part).state = PartState.Gone;
-    const cost = this.standCost();
-    for (let k = 0; k < ids.length; k++) (P[ids[k] as number] as Part).state = saved[k] as PartState;
-    let count = 0;
-    let weight = 0;
-    for (let i = 0; i < P.length; i++) {
-      const p = P[i] as Part;
-      if (p.state !== PartState.Intact || !p.house || ids.includes(i)) continue;
-      if ((cost[i] as number) >= STAND_INF) {
-        count++;
-        weight += scoreWeight(p);
-      }
-    }
-    return { count, weight };
+    const f = this.projectLoss(ids, 0);
+    return { count: f.count, weight: f.weight };
   }
+
+  /**
+   * What losing these parts would bring down, read from the structure alone and
+   * leaving the world exactly as it was. First everything left with nothing
+   * under it; then, for up to `rounds` rounds, whatever the load that moves
+   * onto the parts still standing pushes past what they can carry, and what
+   * rests on those. Falling debris and gas bottles are not counted, so this is
+   * a floor on what a shot does, not a forecast.
+   */
+  projectLoss(ids: number[], rounds = 3): Projection {
+    const P = this.parts;
+    const touched: number[] = [];
+    const take = (i: number): void => {
+      const p = P[i] as Part;
+      if (p.state !== PartState.Intact) return;
+      touched.push(i);
+      p.state = PartState.Gone;
+    };
+    for (const id of ids) take(id);
+    const removed = new Set(touched);
+    const load = new Float64Array(P.length);
+    for (let r = 0; ; r++) {
+      const cost = this.standCost();
+      for (let i = 0; i < P.length; i++) if ((P[i] as Part).state === PartState.Intact && (cost[i] as number) >= STAND_INF) take(i);
+      if (r >= rounds) break;
+      // What just went had nothing under it, so it held nothing up: the costs still hold.
+      this.computeLoads(cost, load);
+      let over = false;
+      for (let i = 0; i < P.length; i++) {
+        const p = P[i] as Part;
+        if (p.state === PartState.Intact && (load[i] as number) > p.capacity) {
+          take(i);
+          over = true;
+        }
+      }
+      if (!over) break;
+    }
+    const out: Projection = { count: 0, weight: 0, roof: 0, roofSupport: 0, parts: [] };
+    const roofSupport = this.roofSupportIds();
+    for (const i of touched) {
+      const p = P[i] as Part;
+      p.state = PartState.Intact;
+      if (removed.has(i)) continue;
+      out.parts.push(i);
+      if (isRoofSection(p)) out.roof++;
+      if (roofSupport.has(i)) out.roofSupport++;
+      if (!p.house) continue;
+      out.count++;
+      out.weight += scoreWeight(p);
+    }
+    for (const i of removed) if (roofSupport.has(i)) out.roofSupport++;
+    return out;
+  }
+
+  /** Parts a roof section or the ridge rests on: the top course of the walls and the gable tops. */
+  private roofSupportIds(): Set<number> {
+    if (this.roofSupportCache) return this.roofSupportCache;
+    const out = new Set<number>();
+    for (const p of this.parts) if (isRoofSection(p) || p.kind === 'ridge') for (const g of p.groups) for (const m of g) if (!isRoofSection(this.parts[m] as Part) && (this.parts[m] as Part).kind !== 'ridge') out.add(m);
+    return (this.roofSupportCache = out);
+  }
+
+  private roofSupportCache: Set<number> | null = null;
 
   /**
    * The standing pieces a ball's punch takes out around a part: the part alone
@@ -1348,17 +1337,44 @@ export class World {
   punchPatch(id: number): number[] {
     const p = this.parts[id];
     if (!p) return [];
-    const r = this.punch > 1 ? 0.46 * this.punch * 0.55 : 0;
+    const r = this.punch > 1 ? PUNCH_REACH * this.punch * 0.55 : 0;
     if (!r) return [id];
     const near = this.query(p.x - r, p.y - r, p.z - r, p.x + r, p.y + r, p.z + r, []);
     return near.filter((q) => q.state === PartState.Intact && q.solid && Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z) < r).map((q) => q.id);
   }
 
   /**
-   * Standing parts whose loss would bring the most down: supports, chimney
-   * footings, and the bricks at the edge of holes. Strongest first.
+   * What a ball arriving at this contact with this velocity knocks out, without
+   * changing anything: the part it hits if the blow beats what it has left and,
+   * with punch, each piece around it whose share of the blow does. The rule
+   * resolveHit applies, seam splits aside. A glancing blow takes little.
    */
-  weakPoints(max = 3, minFall = 6, minWeight = 4): Array<{ part: number; count: number }> {
+  impactPatch(c: Contact, vx: number, vy: number, vz: number, def: BallDef, damage = 1): number[] {
+    const vn = -(vx * c.nx + vy * c.ny + vz * c.nz);
+    if (vn <= 1.5) return [];
+    const raw = 0.5 * def.mass * vn * vn * DAMAGE_K * def.damage * damage;
+    const p = c.part;
+    const out: number[] = [];
+    if (p.state === PartState.Intact && Number.isFinite(p.hp) && p.hp <= raw) out.push(p.id);
+    if (this.punch > 1) {
+      const r = PUNCH_REACH * this.punch;
+      for (const q of this.query(c.px - r, c.py - r, c.pz - r, c.px + r, c.py + r, c.pz + r, [])) {
+        if (q === p || q.state !== PartState.Intact || !q.solid || !Number.isFinite(q.hp)) continue;
+        const d = Math.hypot(q.x - c.px, q.y - c.py, q.z - c.pz);
+        if (d < r && raw * (1 - d / r) * 1.1 >= q.hp) out.push(q.id);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Standing parts whose loss would do the most for the roof: supports, chimney
+   * footings, the bricks at the edge of holes and (with punch) the walls the tee
+   * sees, each judged by projectLoss on the patch a ball knocks out there.
+   * Ranked by roof sections taken, then by how much of what the roof rests on
+   * goes, then by weight.
+   */
+  weakPoints(max = 3, minFall = 6, minWeight = 4): WeakPoint[] {
     const job = this.weakPointsSteps(max, minFall, minWeight);
     for (;;) {
       const r = job.next();
@@ -1371,7 +1387,7 @@ export class World {
    * over several frames instead of stalling the aim. The house must not change
    * between steps (each step leaves it exactly as it found it).
    */
-  *weakPointsSteps(max = 3, minFall = 6, minWeight = 4): Generator<void, Array<{ part: number; count: number }>, void> {
+  *weakPointsSteps(max = 3, minFall = 6, minWeight = 4): Generator<void, WeakPoint[], void> {
     const P = this.parts;
     const cands: Part[] = [];
     const seen = new Set<number>();
@@ -1407,15 +1423,17 @@ export class World {
       }
     }
     const around = (p: Part): number[] => this.punchPatch(p.id);
-    const out: Array<{ part: number; count: number; weight: number }> = [];
+    const out: Array<WeakPoint & { weight: number; roofSupport: number }> = [];
     for (const p of cands) {
-      const f = this.fallIfRemoved(around(p));
-      // Many pieces, or a few heavy ones (a porch roof, a floor).
-      if (f.count >= minFall || f.weight >= minWeight) out.push({ part: p.id, count: f.count, weight: f.weight });
+      const f = this.projectLoss(around(p));
+      // The roof is the job: anything that takes roof, or what the roof stands on, counts.
+      // Otherwise many pieces, or a few heavy ones (a porch roof, a floor).
+      if (f.roof > 0 || f.roofSupport > 0 || f.count >= minFall || f.weight >= minWeight) out.push({ part: p.id, count: f.count, roof: f.roof, weight: f.weight, roofSupport: f.roofSupport });
       yield;
     }
-    out.sort((a, b) => b.weight - a.weight || a.part - b.part);
-    return out.slice(0, max).map(({ part, count }) => ({ part, count }));
+    // Roof sections first, then how much of what holds the roof goes, then sheer weight.
+    out.sort((a, b) => b.roof - a.roof || b.roofSupport - a.roofSupport || b.weight - a.weight || a.part - b.part);
+    return out.slice(0, max).map(({ part, count, roof }) => ({ part, count, roof }));
   }
 
   /** A falling piece breaks up where it is. */
@@ -1435,16 +1453,40 @@ export class World {
     return this.houseWeight > 0 ? lost / this.houseWeight : 0;
   }
 
-  /** Share of the roof (tiles, decks and ridge) that is no longer up, 0..1. */
-  roofDown(): number {
-    let all = 0;
-    let gone = 0;
+  /** Roof sections (the decks the tiles sit on) no longer up, out of all of them. The porch roof is not one. */
+  roofSections(): { down: number; total: number } {
+    let total = 0;
+    let down = 0;
     for (const p of this.parts) {
-      if (p.kind !== 'tile' && p.kind !== 'deck' && p.kind !== 'ridge') continue;
-      all++;
-      if (p.state !== PartState.Intact) gone++;
+      if (!isRoofSection(p)) continue;
+      total++;
+      if (p.state !== PartState.Intact) down++;
     }
-    return all ? gone / all : 0;
+    return { down, total };
+  }
+
+  /** Share of the roof sections no longer up, 0..1. */
+  roofDown(): number {
+    const { down, total } = this.roofSections();
+    return total ? down / total : 0;
+  }
+
+  /**
+   * How much each standing roof section has left to lose: the share of the
+   * wall top under it that can still go before it drops (0 = it is down to the
+   * last of what it needs).
+   */
+  roofMargins(): Array<{ part: number; margin: number }> {
+    const P = this.parts;
+    const out: Array<{ part: number; margin: number }> = [];
+    for (const p of P) {
+      if (!isRoofSection(p) || p.state !== PartState.Intact) continue;
+      const wall = p.groups[0] ?? [];
+      const need = p.need?.[0] ?? 1;
+      const up = wall.filter((m) => (P[m] as Part).state === PartState.Intact).length;
+      out.push({ part: p.id, margin: wall.length > need ? clamp((up - need) / (wall.length - need), 0, 1) : 1 });
+    }
+    return out;
   }
 
   /** A box that holds every part still standing and every piece of rubble. */
@@ -1493,6 +1535,8 @@ function supportOrder(parts: Part[]): number[] {
 }
 
 const STAND_INF = 1 << 20;
+/** A ball's punch reaches this far (m) per unit of the house's punch. */
+const PUNCH_REACH = 0.46;
 /** Seconds between a gas bottle breaking and going off. */
 const TANK_FUSE = 0.16;
 /** Gas bottle blast strength against the Charge ball's (1). */
@@ -1503,30 +1547,11 @@ const SHOCK_MASS = 2.5;
 const SHOCK_SHARE = 0.2;
 /** Landing speed (m/s) that splinters a roof section or floor. */
 const PANEL_BREAK = 3;
+/** A section of the main roof: one of the decks the tiles sit on (not the porch roof). */
+export const isRoofSection = (p: Part): boolean => p.kind === 'deck' && p.tags.includes('roof');
 /** Big flat pieces: roof sections, the porch roof and floors. */
 const isPanel = (p: Part): boolean => p.kind === 'deck' || p.kind === 'floor';
 
-function validSnapshot(s: WorldSnapshot, n: number): boolean {
-  if (!s || typeof s !== 'object' || s.v !== 1 || s.n !== n) return false;
-  const nums = (a: unknown, stride: number): a is number[] => Array.isArray(a) && a.length % stride === 0 && a.every((x) => typeof x === 'number' && Number.isFinite(x));
-  if (!nums(s.parts, SNAP_PART) || !nums(s.rubble, SNAP_RUBBLE) || !nums(s.heights, 2)) return false;
-  if (![s.time, s.rng, s.ball].every((x) => typeof x === 'number' && Number.isFinite(x))) return false;
-  for (let i = 0; i < s.parts.length; i += SNAP_PART) {
-    const id = s.parts[i] as number;
-    const st = s.parts[i + 1] as number;
-    if (!Number.isInteger(id) || id < 0 || id >= n || ![0, 2, 3].includes(st)) return false;
-  }
-  for (let i = 0; i < s.rubble.length; i += SNAP_RUBBLE) {
-    const id = s.rubble[i] as number;
-    const on = s.rubble[i + 8] as number;
-    if (!Number.isInteger(id) || id < 0 || id >= n || !Number.isInteger(on) || on < -1 || on >= n) return false;
-  }
-  for (let i = 0; i < s.heights.length; i += 2) {
-    const k = s.heights[i] as number;
-    if (!Number.isInteger(k) || k < 0 || k >= HF_NX * HF_NZ) return false;
-  }
-  return true;
-}
 
 /** Fresh read of a part's state (calls in between can change it). */
 const gone = (p: Part): boolean => p.state === PartState.Gone;
