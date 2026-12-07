@@ -120,7 +120,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   let weak: number[] = [];
   /** How much the caddie gives away here: the house sets it (points, explains, or judges); elsewhere it points. */
   const caddieMode: CaddieMode = houseDef?.caddie ?? 'point';
-  /** The caddie's search of the house as it stands (World.structureKey), done in the background once it is still, so an answer is ready when asked. */
+  /** The caddie's search of the house as it stands (caddieKey), done in the background once it is still, so an answer is ready when asked. */
   let caddieFound: { key: string; spots: CaddieSpot[] } | null = null;
   let caddieSearch: { key: string; job: Generator<void, CaddieSpot[], void> } | null = null;
   /**
@@ -352,6 +352,9 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     }
   };
 
+  /** What the caddie's search depends on: the house as it stands and the power-ups armed for the shot (they change its reach and punch). */
+  const caddieKey = (): string => `${session.world.structureKey()}|${JSON.stringify(session.mods())}`;
+
   /**
    * Asking the caddie. Where it points (the first houses) it lights one spot
    * until the next shot; where it explains, it says where to look and what to
@@ -370,7 +373,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     caddieAsked = { judge: judging ? inspectSteps(w, impactView(w, prediction, BALLS[ball], session.mods().damage)) : null, view: null };
     askedAt = performance.now();
     caddieBtn.classList.add('on');
-    if (caddieFound?.key !== w.structureKey() || judging) say(caddieMode === 'judge' ? 'Let me see.' : 'Let me look at it.', 1800);
+    if (caddieFound?.key !== caddieKey() || judging) say(caddieMode === 'judge' ? 'Let me see.' : 'Let me look at it.', 1800);
   };
 
   /** The caddie has what it needs: says it (and, where it points, lights the spot or a gas bottle). */
@@ -420,7 +423,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       }
     }
     if (caddieAsked && caddieMode === 'judge' && !caddieAsked.view) return caddieSays(caddieFound?.spots ?? [], null);
-    const key = w.structureKey();
+    const key = caddieKey();
     if (caddieFound?.key !== key) {
       if (caddieSearch?.key !== key) {
         caddieSearch = { key, job: reachableWeakPointsSteps(w, 1, session.mods()) };
@@ -1377,7 +1380,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     inspect: (on: boolean) => toggleInspect(on),
     askCaddie,
     get caddie() {
-      return { weak, searching: !!caddieAsked, mode: caddieMode, ready: caddieFound?.key === session.world.structureKey() };
+      return { weak, searching: !!caddieAsked, mode: caddieMode, ready: caddieFound?.key === caddieKey() };
     },
     get inspection() {
       return inspection;
