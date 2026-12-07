@@ -6,7 +6,7 @@ import { isCancel, pullFrom } from '../game/controls';
 import { getHouse, hiddenBalls, houseLevel, houseStars, roofJob, type HouseDef } from '../game/houses';
 import { TAG_LABEL, TAG_ORDER, type ShotTag, type Tier } from '../game/quality';
 import { SPECIALS, stash, type SpecialId } from '../game/rewards';
-import { EXPLAIN_NOTHING, explainLine, judgeLine, pointLine, pointLit, type CaddieMode } from '../game/caddie';
+import { EXPLAIN_NOTHING, explainLine, judgeLine, pointLine, pointLit, type CaddieMode, type Judged } from '../game/caddie';
 import { impactView, inspectNote, inspectSteps, pickTarget, reachableWeakPointsSteps, shotAt, type AimedShot, type CaddieSpot, type InspectView } from '../game/solve';
 import { GolfRenderer, type Inspection, type ViewState } from '../render/scene';
 import { predict, type Prediction } from '../sim/aim';
@@ -36,6 +36,19 @@ const CHAIN_SHOW = 5;
 const SETTLE_MS = 100;
 /** The slice of each frame the forecast and the caddie's search may use, so aiming stays smooth. */
 const FRAME_SLICE_MS = 6;
+/** A pull at least this hard counts as all the way, for the judging caddie's full-pull aside. */
+const FULL_PULL = 0.97;
+
+/** A shot the player has lined up, as the judging caddie reads it: where, how hard, which ball, which power-ups, on which house. */
+interface Proposal {
+  x: number;
+  y: number;
+  z: number;
+  pull: number;
+  ball: BallId;
+  rev: number;
+  mods: ShotMods;
+}
 
 function levelFor(id: string): LevelDef {
   if (id === 'sandbox') {
@@ -132,8 +145,10 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   let inspectRun = { start: 0, work: 0, frames: 0 };
   let searchRun = { start: 0, work: 0, frames: 0 };
   let askedAt = 0;
-  /** The player asked and is waiting; when judging, with the reading of the shot being judged. */
-  let caddieAsked: { judge: Generator<void, InspectView, void> | null; view: InspectView | null } | null = null;
+  /** The player asked and is waiting; when judging, with the shot being judged and the reading so far. */
+  let caddieAsked: { shot: Proposal | null; judge: Generator<void, Judged, void> | null; view: Judged | null } | null = null;
+  /** The shot the caddie's last verdict was about, while it is on screen: moving off it takes the verdict down. */
+  let verdictFor: { shot: Proposal; text: string } | null = null;
   /** Keyboard aiming shows the guide without a thumb on the glass. */
   let keyAim = false;
   /** The player has picked a target at least once (until then no mark is shown). */
@@ -357,6 +372,32 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     !!k && k.rev === rev && k.mods.damage === m.damage && k.mods.speed === m.speed && k.mods.bounceBonus === m.bounceBonus && k.mods.bounceHits === m.bounceHits && k.mods.golfers === m.golfers;
   const caddieReady = (): boolean => searchedFor(caddieFound, session.world.structureRevision(), session.mods());
 
+  /** The shot lined up right now, as a judging caddie reads it, or null when none is (no aiming guide on screen). */
+  const proposal = (): Proposal | null =>
+    (keyAim || drag) && aimedOnce ? { x: aim.target.x, y: aim.target.y, z: aim.target.z, pull: aim.pull, ball, rev: session.world.structureRevision(), mods: session.mods() } : null;
+  /** The shot is still the one lined up, on the same house. */
+  const fresh = (p: Proposal): boolean => sameShot(p, proposal());
+  const sameShot = (a: Proposal | null, b: Proposal | null): boolean =>
+    !!a && !!b && a.x === b.x && a.y === b.y && a.z === b.z && a.pull === b.pull && a.ball === b.ball && searchedFor(a, b.rev, b.mods);
+
+  /**
+   * The judge's reading of a lined-up shot, read fresh from the aim (never from
+   * the last frame's guide): at its pull, and pulled all the way too when the
+   * pull is short of that, since a tapped spot keeps the last pull set.
+   */
+  function* judgeSteps(p: Proposal): Generator<void, Judged, void> {
+    const w = session.world;
+    const read = function* (pull: number): Generator<void, { view: InspectView; reach: boolean }, void> {
+      const aimed = shotAt(w, p.ball, p, pull, p.mods);
+      yield;
+      const pr = predict(w, aimed.shot, p.mods, 4);
+      return { view: yield* inspectSteps(w, impactView(w, pr, BALLS[p.ball], p.mods.damage)), reach: aimed.reach };
+    };
+    const at = yield* read(p.pull);
+    const full = p.pull < FULL_PULL ? (yield* read(1)).view : null;
+    return { at: at.view, reach: at.reach, pull: p.pull, full };
+  }
+
   /**
    * Asking the caddie. Where it points (the first houses) it lights one spot
    * until the next shot; where it explains, it says where to look and what to
@@ -370,23 +411,26 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       say('Still that one. The yellow.', 2600);
       return;
     }
-    const w = session.world;
-    const judging = caddieMode === 'judge' && !!prediction;
-    caddieAsked = { judge: judging ? inspectSteps(w, impactView(w, prediction, BALLS[ball], session.mods().damage)) : null, view: null };
+    const shot = caddieMode === 'judge' ? proposal() : null;
+    const judging = !!shot;
+    caddieAsked = { shot, judge: shot ? judgeSteps(shot) : null, view: null };
     askedAt = performance.now();
     caddieBtn.classList.add('on');
     if (!caddieReady() || judging) say(caddieMode === 'judge' ? 'Let me see.' : 'Let me look at it.', 1800);
   };
 
   /** The caddie has what it needs: says it (and, where it points, lights the spot or a gas bottle). */
-  const caddieSays = (spots: CaddieSpot[], judged: InspectView | null): void => {
+  const caddieSays = (spots: CaddieSpot[], judged: Judged | null): void => {
     const w = session.world;
     const best = spots[0];
+    const shot = caddieAsked?.shot ?? null;
     caddieAsked = null;
     perf.askToAnswer = performance.now() - askedAt;
     caddieBtn.classList.remove('on');
     if (caddieMode === 'judge') {
-      say(judgeLine(judged, best), 5200);
+      const text = judgeLine(judged, best);
+      say(text, 6500);
+      verdictFor = judged && shot ? { shot, text } : null;
       return;
     }
     if (caddieMode === 'explain') {
@@ -413,6 +457,15 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
    */
   const stepCaddie = (until: number): void => {
     const w = session.world;
+    // The player moved before the answer came: judge the shot lined up now, not the one asked about.
+    if (caddieAsked?.shot) {
+      const now = proposal();
+      if (!sameShot(caddieAsked.shot, now)) {
+        caddieAsked.shot = now;
+        caddieAsked.judge = now ? judgeSteps(now) : null;
+        caddieAsked.view = null;
+      }
+    }
     if (caddieAsked?.judge) {
       for (;;) {
         const r = caddieAsked.judge.next();
@@ -1313,6 +1366,11 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       if (inspecting) updateInspection(performance.now(), sliceEnd);
       if (kind !== 'challenge') stepCaddie(sliceEnd);
     }
+    // A verdict is about one shot: once that shot is no longer lined up, it comes down.
+    if (verdictFor && !(fresh(verdictFor.shot) && caption.textContent === verdictFor.text)) {
+      if (caption.textContent === verdictFor.text) caption.classList.remove('show');
+      verdictFor = null;
+    }
     if (session.phase === 'done') finishRun();
     const view: ViewState = {
       phase: session.phase,
@@ -1338,7 +1396,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   renderAll();
   if (kind === 'challenge') openIntro();
   if (houseDef) {
-    const caddieNote = houseDef.caddie === 'explain' ? ' The caddie only says where to look now.' : houseDef.caddie === 'judge' ? ' The caddie only judges your shot now.' : '';
+    const caddieNote = houseDef.caddie === 'explain' ? ' The caddie only says where to look now.' : houseDef.caddie === 'judge' ? ' The caddie only judges your shot now: tap the spot you would hit, then ask.' : '';
     hint.textContent = `${houseDef.hint} Red gas bottles set each other off, and ${hidden.size} special balls hide in its bricks.${caddieNote}`;
     renderFinds();
   } else if (kind === 'daily') hint.textContent = level.blurb;

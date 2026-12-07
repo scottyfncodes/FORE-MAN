@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import PAR from './golf-par.json';
-import { areaWords, caddieArea, explainLine, judgeLine, pointLine, pointLit } from '../src/golf/game/caddie';
+import { JUDGE_NOTHING, areaWords, caddieArea, explainLine, judgeLine, pointLine, pointLit } from '../src/golf/game/caddie';
 import { HOUSES, houseLevel } from '../src/golf/game/houses';
 import { inspectShot, reachableWeakPoints, shotAt } from '../src/golf/game/solve';
 import { predict } from '../src/golf/sim/aim';
@@ -40,7 +40,8 @@ describe('caddie progression', () => {
         return;
       }
       // Judge: it has nothing to say until a shot is lined up, then judges that shot.
-      expect(judgeLine(null, spot)).toMatch(/Line one up/);
+      expect(judgeLine(null, spot)).toBe(JUDGE_NOTHING);
+      expect(JUDGE_NOTHING).toMatch(/^Tap the spot you would hit, then ask me\./);
       const m = s.mods();
       const atBest = inspectShot(w, predict(w, shotAt(w, 'standard', w.parts[spot.part]!, 1, m).shot, m), BALLS.standard, m.damage);
       expect(judgeLine(atBest, spot)).toMatch(/I would not change it\.$/);
@@ -100,4 +101,28 @@ describe('caddie progression', () => {
       expect(s.world.roofSections().down - before).toBeGreaterThanOrEqual(spot.roof);
     });
   }
+
+  it('judging a tapped spot at a soft pull says what a full pull there does', () => {
+    // A tap keeps whatever pull was last set. At 30% the caddie's best spot on H9 only glances off;
+    // judged at that alone, the player would be told nothing comes down. A full pull there is the shot.
+    const h = HOUSES.find((q) => q.id === 'h9')!;
+    const s = new Session(houseLevel(h), 7);
+    const w = s.world;
+    const m = s.mods();
+    const spot = reachableWeakPoints(w, 1, m)[0]!;
+    const t = w.parts[spot.part]!;
+    const at = (pull: number) => {
+      const a = shotAt(w, 'standard', t, pull, m);
+      return { view: inspectShot(w, predict(w, a.shot, m, 4), BALLS.standard, m.damage), reach: a.reach };
+    };
+    const soft = at(0.3);
+    const full = at(1).view;
+    expect(full.roof).toBeGreaterThan(soft.view.roof);
+    expect(soft.view.patch).toEqual([]);
+    const line = judgeLine({ at: soft.view, reach: soft.reach, pull: 0.3, full }, spot);
+    expect(line).toMatch(/^At this pull it glances off\. Pulled all the way, /);
+    expect(line).toMatch(/I would not change it\.$/);
+    // At full pull there is no aside.
+    expect(judgeLine({ at: full, reach: true, pull: 1, full: null }, spot)).not.toMatch(/Pulled all the way/);
+  });
 });

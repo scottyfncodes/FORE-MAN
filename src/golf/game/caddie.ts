@@ -98,14 +98,48 @@ export function explainLine(world: World, spot: CaddieSpot): string {
 /** Explain mode with nothing worth naming. */
 export const EXPLAIN_NOTHING = 'Nothing up there is close to giving. A gas bottle could shake something loose. Inspect will show you what it does.';
 
+/** What the judge read for a lined-up shot: at the pull it is set to, whether that reaches, and the same spot pulled all the way when the pull is short of it. */
+export interface Judged {
+  at: InspectView;
+  reach: boolean;
+  pull: number;
+  full: InspectView | null;
+}
+
+/** The first line a judging caddie gives when nothing is lined up: how to line one up. */
+export const JUDGE_NOTHING = 'Tap the spot you would hit, then ask me. I judge shots, I do not pick them.';
+
+/** What a reading does, in a few words ("brings down 2 roof sections"), for the full-pull aside. */
+const does = (v: InspectView): string => {
+  const sure = v.roof - v.roofChained;
+  if (sure) return `it brings down ${sections(sure)}`;
+  if (v.roofChained) return `the gas could take ${sections(v.roofChained)}`;
+  return v.sure.length ? 'it brings some of the wall down' : 'it knocks a hole in it';
+};
+
 /**
  * Judge mode (the later houses): what the caddie thinks of the shot you have
  * lined up, from the same reading Inspect gives, set against the best it can
- * find on the house, without saying where that is.
+ * find on the house, without saying where that is. When the pull is short of
+ * full and a full pull at the same spot does more, it says so: a tapped spot
+ * keeps whatever pull was last set, and the player should know it matters.
  */
-export function judgeLine(v: InspectView | null, best: CaddieSpot | undefined): string {
-  if (!v || v.hit === 'none') return 'Line one up and ask me. I judge shots, I do not pick them.';
-  if (!v.patch.length) return v.hit === 'house' && !v.label ? 'That glances off. Nothing comes down.' : `That hits the ${v.hit === 'gas' ? 'gas bottle' : v.label} and glances off.`;
+export function judgeLine(input: InspectView | Judged | null, best: CaddieSpot | undefined): string {
+  const j: Judged | null = !input ? null : 'reach' in input ? input : { at: input, reach: true, pull: 1, full: null };
+  if (!j) return JUDGE_NOTHING;
+  const v = j.at;
+  const full = j.full && (j.full.roof > v.roof || (!v.patch.length && j.full.patch.length)) ? j.full : null;
+  const aside = full ? ` Pulled all the way, ${does(full)}.` : '';
+  const rated = Math.max(v.roof, full?.roof ?? 0);
+  const compare = !best || !best.roof ? ''
+    : rated >= best.roof ? ' I would not change it.'
+    : rated ? ' There is more roof to be had on this house.'
+    : ' Look for what the roof stands on.';
+  if (v.hit === 'none') return `${j.reach ? 'That line does not hit anything.' : 'At this pull it drops short.'}${aside}${full ? compare : ''}`;
+  if (!v.patch.length) {
+    const glance = v.hit === 'house' && !v.label ? (full ? 'At this pull it glances off.' : 'That glances off. Nothing comes down.') : `That hits the ${v.hit === 'gas' ? 'gas bottle' : v.label} and glances off.`;
+    return `${glance}${aside}${full ? compare : ''}`;
+  }
   const sure = v.roof - v.roofChained;
   const hits = v.hit === 'object' ? `That hits the ${v.label} first. ` : v.hit === 'gas' ? 'Straight at the gas. ' : '';
   const verdict = sure
@@ -115,9 +149,5 @@ export function judgeLine(v: InspectView | null, best: CaddieSpot | undefined): 
       : v.sure.length
         ? 'That brings some of it down, but the roof will not notice.'
         : 'That knocks a hole in it. Nothing follows. The roof will not notice.';
-  const compare = !best || !best.roof ? ''
-    : v.roof >= best.roof ? ' I would not change it.'
-    : v.roof ? ' There is more roof to be had on this house.'
-    : ' Look for what the roof stands on.';
-  return `${hits}${verdict}${compare}`;
+  return `${hits}${verdict}${aside}${compare}`;
 }
