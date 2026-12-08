@@ -6,7 +6,7 @@ import { isCancel, pullFrom } from '../game/controls';
 import { getHouse, hiddenBalls, houseLevel, houseStars, roofJob, type HouseDef } from '../game/houses';
 import { TAG_LABEL, TAG_ORDER, type ShotTag, type Tier } from '../game/quality';
 import { SPECIALS, stash, type SpecialId } from '../game/rewards';
-import { ESCALATE_AFTER, EXPLAIN_NOTHING, caddieArea, explainLine, judgeLine, lean, pointLine, pointLit, surest, type CaddieMode, type Judged } from '../game/caddie';
+import { ESCALATE_AFTER, EXPLAIN_NOTHING, aimFace, caddieArea, explainLine, judgeLine, lean, pointLine, pointLit, surest, type CaddieMode, type Judged } from '../game/caddie';
 import { impactView, inspectNote, inspectSteps, pickTarget, reachableWeakPointsSteps, shotAt, type AimedShot, type CaddieSpot, type InspectView } from '../game/solve';
 import { GolfRenderer, type Inspection, type ViewState } from '../render/scene';
 import { predict, type Prediction } from '../sim/aim';
@@ -17,7 +17,7 @@ import { PartState, type Part } from '../sim/parts';
 import { Session, type ShotReport } from '../sim/session';
 import { DT, World, type ShotMods, type SimEvent } from '../sim/world';
 import { GICON, ballSwatch } from './icons';
-import { at, playtestFlags, playtestLog } from './playtest';
+import { at, playtestFlags, playtestLog, summarize, type HouseSummary } from './playtest';
 
 /**
  * The play screen for every mode: a campaign house (PLAY), the Daily Demo,
@@ -438,7 +438,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     if (blocked() || kind === 'challenge') return;
     app.play('tap');
     ptAsks++;
-    pt?.add('ask', { house: id, attempt: ptAttempt, shot: session.shotsUsed + 1, ask: ptAsks, aim: aimedOnce ? at(aim.target) : null, pull: aim.pull, ball });
+    pt?.add('ask', { house: id, attempt: ptAttempt, shot: session.shotsUsed + 1, ask: ptAsks, aim: aimedOnce ? at(aim.target) : null, face: aimedOnce ? aimFace(session.world, aim.target) : null, pull: aim.pull, ball });
     if (caddieMode === 'point' && weak.length) {
       say('Still that one. The yellow.', 2600);
       askedAt = performance.now();
@@ -476,6 +476,8 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
         // The lean the verdict was worked out with, and whether the words carried it (not under ?judge=plain, nor on a shot it keeps).
         lean: toward,
         leanSaid: text !== judgeLine(judged, best, null),
+        // Whether the words would carry it with the lean on: under ?judge=plain, what the plain condition is scored against.
+        leanWould: judgeLine(judged, best, toward) !== judgeLine(judged, best, null),
       });
       verdictFor = judged && shot ? { shot, text } : null;
       return;
@@ -781,7 +783,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       app.play('error');
       return;
     }
-    ptFired = { aim: at(aim.target), pull: aim.pull, ball, asks: ptAsks };
+    ptFired = { aim: at(aim.target), face: aimFace(session.world, aim.target), pull: aim.pull, ball, asks: ptAsks };
     ptAsks = 0;
     app.play(ball === 'standard' ? 'thwack' : 'special', shot.power);
     app.buzz(8);
@@ -1290,9 +1292,55 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       if (kind === 'challenge') actions.append(h('button', { class: 'btn ghost', text: 'Challenges', onClick: () => (s.close(), app.go('challenges')) }));
     }
     actions.append(h('button', { class: 'btn ghost', text: 'Home', onClick: () => (s.close(), app.go('classic-golf')) }));
-    // ?playtest only: the session's record, downloaded as a file (playtest.ts).
-    if (ptLog) actions.append(h('button', { class: 'btn ghost', text: `Save playtest log (${ptLog.entries.length})`, onClick: () => ptLog.download() }));
+    // ?playtest only: the scores and the record, on screen. Never a file (playtest.ts).
+    if (ptLog) actions.append(h('button', { class: 'btn ghost', text: `Playtest summary (${ptLog.entries.length})`, onClick: () => (s.close(), showPlaytest()) }));
     const body = h('div', { class: 'sheet-body dd dd-sheet' }, h('h2', { text: 'Paused' }), h('p', { class: 'dd-lede', text: houseDef ? `${houseDef.number} · ${houseDef.name}` : level.title }), toggle('Sound', 'sound'), toggle('Vibration', 'haptics'), toggle('Reduce motion', 'reducedMotion'), actions);
+    const s = sheet(body, () => {
+      paused = false;
+    });
+  };
+
+  /**
+   * ?playtest: what the facilitator copies onto the observation sheet, worked out from the record
+   * in this page, and the record itself to look through. Nothing is saved or sent: closing the
+   * tab discards it all.
+   */
+  const showPlaytest = (): void => {
+    if (!ptLog) return;
+    paused = true;
+    const pct = (n: number, d: number): string => (d ? `${n} of ${d} (${Math.round((100 * n) / d)}%)` : '0 of 0');
+    const row = (k: string, v: string): HTMLElement => h('div', { class: 'pt-row' }, h('span', { text: k }), h('b', { text: v }));
+    const house = (x: HouseSummary): HTMLElement => {
+      const def = getHouse(x.house);
+      const results = x.results.map((r) => `${r.attempt}: ${r.cleared === null ? 'left' : r.cleared ? 'cleared' : 'not cleared'}, ${r.shots} shots, ${r.roof} roof down`).join('; ');
+      const corner = x.corner.map((c) => `t ${c.t} (attempt ${c.attempt}): moved toward ${c.toward === null ? 'n/a' : c.toward ? 'yes' : 'no'}; reached ${c.reached === null ? 'n/a' : c.reached ? 'yes' : 'no'}${c.stillHigh ? ', still too high' : c.stillLow ? ', still too low' : ''}`);
+      return h(
+        'section',
+        { class: 'pt-house' },
+        h('h3', { text: def ? `${def.number} · ${def.name}` : x.house }),
+        row('Lean answers followed by an aim', String(x.eligible)),
+        row('Aim moved the way it said', pct(x.followed, x.eligible)),
+        row('Of those, next reading better', pct(x.followedImproved, x.followedRead)),
+        row('All followed by an aim, next reading better', pct(x.eligibleImproved, x.eligibleRead)),
+        row('No aim after it (behaviour only)', String(x.noNextAim)),
+        row('Named no direction (not scored)', String(x.noDirection)),
+        row('Next action R / U / S / A / none', `${x.next.R} / ${x.next.U} / ${x.next.S} / ${x.next.A} / ${x.next.none}`),
+        row('Asks per shot (median)', x.asksPerShot === null ? 'no shots' : String(x.asksPerShot)),
+        row('Corner answers', String(x.corner.length)),
+        ...corner.map((c) => h('p', { class: 'pt-note', text: c })),
+        row('Attempts', results || 'not finished'),
+      );
+    };
+    const judged = summarize(ptLog.entries).filter((x) => ptLog.entries.some((e) => e.house === x.house && e.type === 'start' && e.caddie === 'judge'));
+    const body = h(
+      'div',
+      { class: 'sheet-body dd dd-sheet pt-summary' },
+      h('h2', { text: 'Playtest summary' }),
+      h('p', { class: 'dd-lede', text: `Condition: ${ptLog.judge}. ${ptLog.entries.length} entries, kept on this page only. Nothing is saved or sent; closing this tab discards it.` }),
+      ...(judged.length ? judged.map(house) : [h('p', { class: 'dd-note', text: 'No judge house played on this page yet.' })]),
+      h('details', { class: 'pt-record' }, h('summary', { text: 'The record' }), h('pre', { text: ptLog.json() })),
+      h('div', { class: 'sheet-actions stack' }, h('button', { class: 'btn primary', text: 'Back to the game', onClick: () => s.close() })),
+    );
     const s = sheet(body, () => {
       paused = false;
     });

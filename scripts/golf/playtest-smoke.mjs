@@ -1,11 +1,10 @@
 /* Playtest smoke: ?playtest and ?judge=plain stay out of normal play, and the record never leaves the page.
- *   Without them: no record, no "Save playtest log" in the pause menu, nothing new in storage, the lean on.
+ *   Without them: no record, no "Playtest summary" in the pause menu, nothing new in storage, the lean on.
  *   With ?playtest: a thumb taps, asks and shoots on house 6; the record has the start, the ask, the
- *   answer and the shot; the pause menu saves it as a JSON download; storage holds nothing of it, no
- *   request carries it or goes out when it is saved, and a reload starts a fresh, empty record.
+ *   answer and the shot; the pause menu shows the summary and the record on screen, with no file
+ *   download and no request; storage holds nothing of it, and a reload starts a fresh, empty record.
  *   With ?judge=plain as well: the same tap gets the verdict without the lean, and the record says so.
  * Requires `pnpm preview` (or SMOKE_URL). */
-import { readFileSync } from 'node:fs';
 import { chromium, devices } from '@playwright/test';
 
 const BASE = process.env.SMOKE_URL ?? 'http://localhost:4173/FOREMAN/';
@@ -98,15 +97,31 @@ let leanVerdict = '';
   const after = await g.storage();
   if (JSON.stringify(after.session) !== JSON.stringify(before.session) || /playtest|"answer"|"entries"/i.test(JSON.stringify(after))) fail('?playtest wrote to storage');
   const buttons = await g.pauseButtons();
-  const save = buttons.find((b) => /^Save playtest log/.test(b));
-  if (!save) fail(`?playtest pause menu: ${buttons.join(', ')}`);
+  if (buttons.some((b) => /save|download/i.test(b))) fail(`?playtest pause menu still offers a file: ${buttons.join(', ')}`);
+  if (!buttons.some((b) => /^Playtest summary \(\d+\)$/.test(b))) fail(`?playtest pause menu: ${buttons.join(', ')}`);
   const sent = g.requests.length;
-  const [download] = await Promise.all([g.page.waitForEvent('download'), g.page.getByRole('button', { name: /^Save playtest log/ }).tap()]);
-  const file = JSON.parse(readFileSync(await download.path(), 'utf8'));
-  if (file.format !== 'foreman-golf-playtest/1' || file.entries.length !== log.entries.length) fail(`saved file: ${JSON.stringify(file).slice(0, 200)}`);
-  if (!/^foreman-playtest-.*\.json$/.test(download.suggestedFilename())) fail(`saved as ${download.suggestedFilename()}`);
-  const out = g.requests.slice(sent).filter((u) => !u.startsWith('blob:'));
-  if (out.length) fail(`saving sent requests: ${out.join(', ')}`);
+  let downloads = 0;
+  g.page.on('download', () => downloads++);
+  await g.page.getByRole('button', { name: /^Playtest summary/ }).tap();
+  await g.page.waitForTimeout(400);
+  const summary = await g.page.locator('.pt-summary').innerText();
+  for (const want of ['Playtest summary', 'Condition: lean', 'Lean answers followed by an aim', 'Aim moved the way it said', 'Next action R / U / S / A / none', 'Asks per shot (median)', 'Nothing is saved or sent']) {
+    if (!summary.toLowerCase().includes(want.toLowerCase())) fail(`summary lacks "${want}": ${summary.slice(0, 300)}`);
+  }
+  await g.page.locator('.pt-record summary').tap();
+  const record = JSON.parse(await g.page.locator('.pt-record pre').innerText());
+  if (record.format !== 'foreman-golf-playtest/2' || record.entries.length !== log.entries.length) fail(`record on screen: ${JSON.stringify(record).slice(0, 200)}`);
+  const ans = record.entries.find((e) => e.type === 'answer');
+  const ask0 = record.entries.find((e) => e.type === 'ask');
+  if (ans?.leanWould !== ans?.leanSaid || ask0?.face !== 'front' || !record.entries.find((e) => e.type === 'shot')?.face) fail(`record fields: ${JSON.stringify({ ans, ask0 })}`);
+  if (process.env.SHOT) await g.page.screenshot({ path: process.env.SHOT, fullPage: false });
+  await g.page.getByRole('button', { name: 'Back to the game' }).tap();
+  await g.page.waitForTimeout(300);
+  if (await g.page.locator('.pt-summary').count()) fail('the summary did not close');
+  if (downloads) fail(`the summary downloaded ${downloads} file(s)`);
+  const out = g.requests.slice(sent).filter((u) => !u.startsWith('blob:') && !u.startsWith('data:'));
+  if (out.length) fail(`showing the summary sent requests: ${out.join(', ')}`);
+  if (/playtest|"answer"|"entries"/i.test(JSON.stringify(await g.storage()))) fail('showing the summary wrote to storage');
   // The only thing fetched from elsewhere is the site's analytics script (index.html; it stays quiet under automation).
   const offsite = g.requests.filter((u) => !u.startsWith(new URL(BASE).origin) && !u.startsWith('blob:') && !u.startsWith('data:') && u !== PULSE);
   if (offsite.length) fail(`requests off the site: ${offsite.join(', ')}`);
@@ -117,7 +132,7 @@ let leanVerdict = '';
   await g.start();
   const fresh = await g.page.evaluate(() => window.__golf.playtest.entries.map((e) => e.type).join(','));
   if (fresh !== 'start') fail(`after a reload the record holds ${fresh}`);
-  console.log(`  ?playtest: ${log?.entries.length} entries, saved as ${download.suggestedFilename()} (${file.entries.length}), no storage, no requests; reload: ${fresh}`);
+  console.log(`  ?playtest: ${log?.entries.length} entries, summary and record on screen (${record.entries.length}), no file, no storage, no requests; reload: ${fresh}`);
   if (g.errors.length) fail(`page errors: ${g.errors.join('; ')}`);
   await g.ctx.close();
 }
@@ -130,7 +145,7 @@ let leanVerdict = '';
   if (LEAN.test(said)) fail(`?judge=plain still leans: "${said}"`);
   if (!leanVerdict.startsWith(said)) fail(`?judge=plain verdict "${said}" is not the leaning one without its lean ("${leanVerdict}")`);
   const answer = await g.page.evaluate(() => window.__golf.playtest.entries.find((e) => e.type === 'answer'));
-  if (answer?.leanSaid !== false || !answer?.lean) fail(`plain record: ${JSON.stringify(answer)}`);
+  if (answer?.leanSaid !== false || !answer?.lean || answer.leanWould !== LEAN.test(leanVerdict)) fail(`plain record: ${JSON.stringify(answer)}`);
   const start = await g.page.evaluate(() => window.__golf.playtest.entries[0]);
   if (start.judge !== 'plain') fail(`plain record's start: ${JSON.stringify(start)}`);
   console.log(`  ?judge=plain: "${said}"`);

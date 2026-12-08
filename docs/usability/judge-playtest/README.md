@@ -1,6 +1,6 @@
 # Playtest: the judging caddie on a phone
 
-**Status: measures locked, targets provisional, awaiting review before the first session. Nothing here has been run with people yet.** The three measures and how each is scored are fixed. The two thresholds are provisional usability targets: approved for this playtest, not established or validated criteria. The other bars are still proposals (see [Scoring](#scoring-measures-locked-targets-provisional)).
+**Status: measures locked, targets provisional. Not yet run with people; a facilitator dry run on a real iPhone comes first (see [Before the first session](#before-the-first-session)).** The three measures and how each is scored are fixed. The two thresholds, 80% comprehension and 70% actionability, are approved provisional usability targets, not established or validated criteria. Every other number is reported with no bar (see [Scoring](#scoring-measures-locked-targets-provisional)).
 
 Record each session on the [observation sheet](observation-sheet.md).
 
@@ -24,26 +24,28 @@ Two address switches, both off by default:
 
 | Address | What it does |
 |---|---|
-| `?playtest` | Keeps a record of the session in the page's memory and adds **Save playtest log** to the pause menu, which downloads it as a JSON file. |
-| `?judge=plain` | The judging caddie gives its verdict without the lean. Use it with `?playtest` for comparison sessions. |
+| `?playtest` | Keeps a record of the session in the page's memory and adds **Playtest summary** to the pause menu. It shows the scores worked out from the record, house by house, and the record itself (JSON) under **The record**. |
+| `?judge=plain` | The judging caddie gives its verdict without the lean. Works with or without `?playtest`. |
 
-The record is never written to storage and never sent anywhere. Closing or reloading the page discards it, so **save the log before closing the tab, reloading or switching `?judge`**. `pnpm smoke` (`scripts/golf/playtest-smoke.mjs`) checks all of this: without the switches there is no record and no button; with them, storage holds nothing of the record, no request carries it, and a reload starts empty.
+The record is never written to storage, never saved as a file and never sent anywhere. Closing or reloading the page discards it, so **copy the summary onto the observation sheet before closing the tab, reloading or switching `?judge`**. `pnpm smoke` (`scripts/golf/playtest-smoke.mjs`) checks this on an emulated iPhone 13: without the switches there is no record and no button; with them, the summary and the record open on screen, no file is downloaded, storage holds nothing of the record, no request carries it, and a reload starts empty.
+
+**Why there is no file.** The record used to download as a JSON file. On an iPhone, Safari saves downloads to the Downloads folder in iCloud Drive unless Settings > Safari > Downloads says otherwise, so a saved log could be uploaded to the participant's iCloud. A file deleted in the Files app also stays in Recently Deleted for 30 days unless it is deleted there too. Both break the rule that logs stay on the phone and are not kept. So the record is read on screen, in the page, and never becomes a file.
 
 The site's analytics script (Pulse, `index.html`) still loads on these pages. It never sees the record, but its page view includes the address, so without an opt-out it records that a `?playtest` page was opened. **Every facilitated session adds `&pulse=ignore`.** Pulse's own script reads that switch, sends nothing, and keeps a `pulse:ignore` flag in that browser's local storage, which a private tab discards when it closes. Nothing identifies the participant and no log leaves the phone.
 
 ### What the record holds
 
-Format `foreman-golf-playtest/1`: `started`, `saved`, `judge` (`lean` or `plain`), the screen size, and `entries`. Each entry has `t` (milliseconds since the page opened) and `type`:
+Format `foreman-golf-playtest/2`: `started`, `shown` (when the summary was opened), `judge` (`lean` or `plain`), the screen size, and `entries`. Each entry has `t` (milliseconds since the page opened) and `type`:
 
 | type | fields |
 |---|---|
 | `start` | `house`, `attempt`, `caddie` (point, explain or judge), `judge` |
-| `ask` | `house`, `attempt`, `shot` (the shot being lined up), `ask` (its number since the last shot), `aim` [x, y, z] or null, `pull`, `ball` |
-| `answer` | the same keys, `said` (the caddie's words), `wait` (ms from ask to answer), `stuck`; on judge houses `reach`, `read` {roof, sure}, `best` {part, roof, sure, wall}, `lean` {wall, on, across, up, and `corner` when the spot is on a side wall and the shot on the front} as worked out, and `leanSaid` (whether the words carried it) |
-| `shot` | `house`, `attempt`, `shot`, `aim`, `pull`, `ball`, `asks` before it, `roof` [before, after, total], `gain`, `stuck`, `left` |
+| `ask` | `house`, `attempt`, `shot` (the shot being lined up), `ask` (its number since the last shot), `aim` [x, y, z] or null, `face` (the face of the house the aim is on) or null, `pull`, `ball` |
+| `answer` | the same keys, `said` (the caddie's words), `wait` (ms from ask to answer), `stuck`; on judge houses `reach`, `read` {roof, sure}, `best` {part, roof, sure, wall}, `lean` {wall, on, across, up, and `corner` when the spot is on a side wall and the shot on the front} as worked out, `leanSaid` (whether the words carried it) and `leanWould` (whether they would with the lean on) |
+| `shot` | `house`, `attempt`, `shot`, `aim`, `face`, `pull`, `ball`, `asks` before it, `roof` [before, after, total], `gain`, `stuck`, `left` |
 | `end` / `leave` | `house`, `attempt`, `shots`, `roof`; `end` has `cleared` |
 
-Under `?judge=plain` the record still holds the lean the caddie would have given (`lean`, with `leanSaid: false`), so the two conditions can be scored the same way.
+Under `?judge=plain` the record still holds the lean the caddie would have given (`lean`, with `leanSaid: false` and `leanWould` saying whether the words would have carried it), so the two conditions are scored the same way. `face` and `leanWould` were added so that the summary can score on the phone what used to need the file.
 
 ## What the caddie says when the best spot is on a side wall
 
@@ -63,16 +65,39 @@ In the log a corner lean is `lean.corner` ("left" or "right"). `across` and `up`
 
 ## Procedure (proposed)
 
-5 or 6 participants who have not played or seen FOREMAN, each on their own phone, about 25 minutes. Reuse the Phase 1 [moderator script](../phase1/moderator-script.md) for recruiting, consent, the intro and the moderator rules.
+5 or 6 participants who have not played or seen FOREMAN, each on their own iPhone, about 25 minutes. Reuse the Phase 1 [moderator script](../phase1/moderator-script.md) for recruiting, the intro and the moderator rules, with two changes: **no screen or voice recording** (skip setup step 3 and leave the recording question out of the intro), and the consent below in place of its recording consent.
+
+### Consent and the record
+
+Read this aloud before the first house, and tick the answer on the sheet:
+
+> While you play, the game keeps a note of what you tap, what the caddie says and how each shot goes. It is kept only in this browser tab on your phone. It is not saved as a file, not uploaded and not sent to me or anyone else, and it disappears when we close the tab at the end. With your permission, when we switch settings and at the end, I would like to open a summary of it on your phone and copy some numbers onto my paper sheet: counts like how many times the aim moved the way the caddie said. I will not copy, photograph or keep the note itself. You can say no, now or at any time, and that is completely fine: we play the same way and I just take notes by hand. Is it OK for me to look at the summary on your phone?
+
+- Ask once, and accept the first answer. Do not explain why it helps or ask again.
+- **If they say no:** open the game without `?playtest` (`?pulse=ignore`, or `?judge=plain&pulse=ignore` on the plain house). Nothing is recorded at all. Their comprehension probes and observations are scored as usual; their actionability and log rows are marked "declined" and they are left out of the 70% denominator.
+- **If they withdraw later:** close the tab at once without opening the summary, and strike out anything already copied from it.
+
+### Reading the record on the phone
+
+The summary is read on the participant's phone, with them there, and nothing leaves it.
+
+1. Tap **Pause** (top left), then **Playtest summary (n)**. The summary opens over the game.
+2. Copy each judge house's rows into the sheet's *Log evidence* table, and corner answers into the corner table (their `t` is in the summary).
+3. To check an entry, tap **The record**: the JSON opens below and scrolls. Read it there; do not select, copy, share, screenshot or photograph it.
+4. Tap **Back to the game** to carry on.
+
+**When it is deleted:** the record exists only in the open page. Changing the address to switch condition reloads the page and discards it, so copy the summary first. At the end of the session close the private tab: in Safari, tap the tabs button, then close it (swipe it away or tap its ×). That discards the last record, the tab's game progress and Pulse's `pulse:ignore` flag. There is no file to delete and nothing in Recently Deleted. Do not reload to "check" before copying: a reload empties the record.
+
+### Steps
 
 1. Open the game in a private tab with `?playtest&pulse=ignore` (or `?playtest&judge=plain&pulse=ignore`, see the design below).
 2. House 1 as a warm-up (the caddie points there). Then houses 6, 8 and 10, unlocked for the session.
 3. Up to two attempts per house, or 5 minutes, whichever comes first.
 4. Comprehension probe: after the first two verdicts on each judge house that carry a lean, ask "What is the caddie telling you to do?" Write down their words. Do not correct them.
 5. After each judge house: "How much did the caddie help, 1 to 5?" and "What did you do with what it said?"
-6. Save the log from the pause menu before the participant leaves, and before any reload.
+6. With consent, open **Playtest summary** and copy the numbers onto the sheet before the participant leaves and before any reload; then close the tab.
 
-**Design:** within participants, the lean on two of the three judge houses and plain on the third, rotated so each house is played plain by about a third of the participants. Switching means saving the log and reopening the page with the other address, keeping `&pulse=ignore`.
+**Design:** within participants, the lean on two of the three judge houses and plain on the third, rotated so each house is played plain by about a third of the participants. Switching means copying the summary, then editing the address in the same private tab to the other condition, keeping `&pulse=ignore`. The reload discards the record; the tab keeps the game's progress.
 
 ### Corner verdicts: what to watch
 
@@ -86,33 +111,47 @@ A corner verdict ("Try the right corner." or "Try the right corner, and lower.")
 
 Do not explain the corner or show where it is. Hesitation, a question to the facilitator, or a tap on the side wall itself is a finding; write it down.
 
-These come from the log as well: an `answer` with `lean.corner` and `leanSaid: true`, then the next `answer` or `shot`. A move toward the corner is a change in the aim's x toward that side. Reaching it is a next `lean` with the same `corner` and `across: 0`. Still too high is that, with `up: -1`.
+The summary lists each corner answer with its `t`: whether the next aim moved 0.3 m or more toward the corner, whether the next reading was at the corner (the same `corner` with `across: 0`), and whether it was still too high (`up: -1`) or too low there.
 
 ## Scoring: measures locked, targets provisional
 
-Three kinds of bar, kept apart:
+Two kinds of number, kept apart:
 
-- **Provisional target:** approved for this playtest as a usability target. It is not an established or validated criterion, and meeting it does not show the lean works.
-- **Proposed:** written before the sessions, not yet approved. Report the result against it; do not treat it as a target until it is approved.
+- **Provisional target:** approved for this playtest as a usability target. It is not an established or validated criterion, and meeting it does not show the lean works. There are two: 80% comprehension and 70% actionability.
 - **Reported, no bar:** described, never passed or failed.
 
 | Measure | What is scored | Source | Bar | Status |
 |---|---|---|---|---|
-| Comprehension | Scheduled probes paraphrased correctly (direction or wall; pull first when the shot falls short). Only **C** on the sheet counts as correct, as in Phase 1; **P** and **W** are reported. | observation sheet | at least 80% of probes | provisional target |
-| Comprehension | Probes correct per participant | observation sheet | no participant below 50% | proposed |
-| Comprehension | Players who believe the caddie aims or shoots for them | observation sheet | none | proposed |
-| Actionability | Answers with a lean followed by an aim that moves the way it said (0.3 m or more along each axis named, or onto the named wall) | log | at least 70% | provisional target |
-| Actionability | Of those, the next reading has more roof, or the caddie would keep it | log | more often than after plain verdicts by the same players | proposed |
-| Behaviour | What the player did next after a verdict: re-aimed, changed the pull, shot as lined up, or asked again; lean against plain | log, observation sheet | reported, no bar | reported |
-| Behaviour | Asks per shot on judge houses | log | median 4 or fewer | proposed |
+| Comprehension | Scheduled probes paraphrased correctly (direction or wall; pull first when the shot falls short). Only **C** counts as correct; **P** and **W** are reported but do not count. | observation sheet | at least 80% of probes | provisional target |
+| Comprehension | Probes correct per participant | observation sheet | reported, no bar | reported |
+| Comprehension | Players who believe the caddie aims or shoots for them | observation sheet | reported, no bar | reported |
+| Actionability | Lean answers followed by another aim, whose next aim moves the way it said (definition below) | log, read in the summary | at least 70% | provisional target |
+| Actionability | Of those, the next reading has more roof, or the caddie would keep it; lean against plain | log | reported, no bar | reported |
+| Behaviour | What the player did next after a lean answer: re-aimed, changed only the pull, shot as lined up, asked again, or nothing more on that attempt; lean against plain | log, observation sheet | reported, no bar | reported |
+| Behaviour | Asks per shot on judge houses (median) | log | reported, no bar | reported |
 | Behaviour | Helpfulness rating and "What did you do with what it said?", lean against plain | observation sheet | reported, no bar | reported |
 | Performance | Houses cleared, shots per clear, roof sections per shot, lean against plain | log | reported, no bar | reported |
 
 The 80% target measures comprehension only: whether the player can say what the instruction means. The 70% target measures actionability only: whether the next aim moves the way it said. Neither says whether the change helped, and neither is a behaviour or performance result.
 
+**The 70% actionability score.** The log is authoritative; the sheet's *Follow* column is the facilitator's observation only.
+
+- **Denominator:** lean answers followed by another aim on the same attempt. A lean answer is one whose words carry a lean (`leanSaid`; under plain, `leanWould`) and name a direction: another wall, or across, or higher or lower. The next aim is the next ask with an aim, or the shot.
+- **Numerator:** those where the next aim moves at least 0.3 m in the instructed direction along each axis named, or, for "Wrong wall", is on the named wall. Across is left and right on the front and back and toward a corner, and front and back along a side wall. On a short shot the words name no height, so height is not scored.
+- **Left out, reported separately:** lean answers with no aim after them on that attempt (the house ended or they left), reported as behaviour; and "You are close.", which carries a lean but names no direction to follow.
+- **Plain comparison:** under `?judge=plain` the same score is worked out against the lean the caddie would have given, where its words would have carried it. The plain rate is a baseline for moving that way unprompted, not a target.
+- **Next reading and next action:** the next reading is the caddie's next answer on that attempt before a shot. Re-aimed means the aim changed at all; changed the pull means the aim stayed and the pull changed.
+
 If comprehension falls short of its target, actionability, behaviour and performance results are not evidence about the lean.
 
 Corner verdicts count toward these bars like any other lean: a scheduled probe paraphrased correctly says "go to the right corner" (and lower or higher when named); following means moving 0.3 m or more toward the corner along each axis named. They are also reported on their own, as counts with the participants' words, with no bar of their own: there may be very few of them. The extra probe of a first corner verdict (see above) is reported there and does not count toward the 80% target.
+
+## Before the first session
+
+- **Dry run on a real iPhone.** The summary has been checked only in an emulated iPhone 13 (Chromium), not in Safari on an iPhone. Before the first participant, a facilitator runs the whole session on their own iPhone in a private Safari tab: `&pulse=ignore`, one lean house and the plain house, Pause > **Playtest summary**, **The record** scrolls and is readable, copying each row onto the sheet, **Back to the game**, and closing the private tab. Confirm that nothing appears in Files > Downloads (both On My iPhone and iCloud Drive) and that no download prompt ever appears.
+  Also confirm that after editing the address to switch condition, the houses played so far are still open in that tab.
+- **Open: how houses 6, 8 and 10 are opened in a fresh private tab.** Step 2 says they are unlocked for the session, but nothing in the game does that: a new private tab starts at house 1, and each house opens only when the one before it is cleared (house 6 after houses 1 to 5; 8 and 10 after 7 and 9). This predates the changes here and needs a decision before the first session.
+- Print the [observation sheet](observation-sheet.md), one per participant, and fill in the rotation (which house is plain).
 
 ## Bot results these depend on
 
