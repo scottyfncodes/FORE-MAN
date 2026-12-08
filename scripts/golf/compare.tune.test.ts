@@ -3,7 +3,7 @@ import { test } from 'vitest';
 import { HOUSES, houseLevel } from '../../src/golf/game/houses';
 import { reachableWeakPoints, shotAt } from '../../src/golf/game/solve';
 import { Session } from '../../src/golf/sim/session';
-import { bottle, play, rng, sections, settle } from './players';
+import { TAPS, bottle, play, rng, sections, settle, tap } from './players';
 
 // Before/after numbers for the structural-readability work (`pnpm compare`):
 //   par:     the recorded par line replayed; per shot, roof sections down / total and the roof share.
@@ -28,6 +28,8 @@ import { bottle, play, rng, sections, settle } from './players';
 //     blind    no help at all: a random point on the same grid, pull 85 to 100%.
 //   TRACE=1 prints each run's roof gains per shot.
 // hint and novice aim at the caddie's own spot on every house: the forecast's ceiling, not a player.
+// Every aim but par's is tapped: the screen point that shows it, through the game's own camera and
+// ray (players.ts, tap). NOTAP=1 aims at the world points themselves, as before.
 // Written to run against older versions too (the pointed-at spot was a bare part id there).
 /** The spot the game points at first, as a part id. */
 const spot = (s: Session): number | undefined => {
@@ -58,8 +60,8 @@ test('compare', () => {
     {
       const s = new Session(houseLevel(h), 7, { fastResolve: true });
       while (s.shotsLeft > 0 && !s.completed) {
-        const t = s.world.parts[spot(s) ?? 0]!;
-        s.fire(shotAt(s.world, 'standard', t, 1, s.mods()).shot);
+        const p = s.world.parts[spot(s) ?? 0]!;
+        s.fire(shotAt(s.world, 'standard', tap(s, { x: p.x, y: p.y, z: p.z }), 1, s.mods()).shot);
         settle(s);
       }
       const [d, a] = sections(s);
@@ -74,7 +76,7 @@ test('compare', () => {
         const w = s.world;
         while (s.shotsLeft > 0 && !s.completed) {
           const p = w.parts[spot(s) ?? 0]!;
-          s.fire(shotAt(w, 'standard', { x: p.x + (r() - 0.5) * 0.8, y: p.y + (r() - 0.5) * 0.6, z: p.z }, 0.6 + r() * 0.4, s.mods()).shot);
+          s.fire(shotAt(w, 'standard', tap(s, { x: p.x + (r() - 0.5) * 0.8, y: p.y + (r() - 0.5) * 0.6, z: p.z }), 0.6 + r() * 0.4, s.mods()).shot);
           settle(s);
         }
         if (s.completed) wins++;
@@ -110,5 +112,6 @@ test('compare', () => {
     }
     console.log(`${id}: ${out.join(' | ')}`);
   }
+  console.log(`taps ${TAPS.n}, ${TAPS.edge} pulled in from off the screen, ${TAPS.none} met nothing${process.env.NOTAP ? ' (NOTAP: aims are world points)' : ''}`);
   console.log(`players, all houses: ${Object.entries(totals).map(([k, [w, n, u]]) => `${k} ${w}/${n} cleared, ${u} under par`).join(' | ')}`);
 }, 3_600_000);

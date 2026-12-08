@@ -4,7 +4,7 @@ import { HOUSES, houseLevel } from '../../src/golf/game/houses';
 import { caddieArea } from '../../src/golf/game/caddie';
 import { reachableWeakPoints, shotAt } from '../../src/golf/game/solve';
 import { Session } from '../../src/golf/sim/session';
-import { ASKS, CONFIGS, grid, play, read, rng, sections, settle } from './players';
+import { ASKS, CONFIGS, TAPS, grid, play, read, rng, sections, settle } from './players';
 
 // Shot-level study of the judging caddie (`pnpm judge-study`): every shot of every player, as JSON
 // lines in OUT, on the same seeds as `pnpm compare`. Per shot: the house before it (roof down, shots
@@ -59,4 +59,5 @@ test('judge-study', () => {
       }
     }
   }
+  console.log(`taps ${TAPS.n}, ${TAPS.edge} off the screen, ${TAPS.none} met nothing`);
 }, 7_200_000);

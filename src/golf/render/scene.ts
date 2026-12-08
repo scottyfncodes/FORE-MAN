@@ -10,6 +10,7 @@ import { buildRange, type Range } from '../../foreman/render/range';
 import { buildEnv, type Env } from './env';
 import { Fx } from './fx';
 import { buildBird, buildCat, buildGolfer, buildModel, buildSquirrel } from './models';
+import { aimPose } from './pose';
 import { patchSurface, surfaceAttribute } from './surface';
 
 /**
@@ -1026,25 +1027,10 @@ export class GolfRenderer {
 
   // ---------------------------------------------------------------- camera
 
-  /** The aiming view: behind the tee, the whole house in frame at any aspect ratio. */
+  /** The aiming view (pose.ts): behind the tee, the whole house in frame at any aspect ratio. */
   aimPose(zoom: boolean): { pos: THREE.Vector3; look: THREE.Vector3; fov: number } {
-    const info = this.world.info;
-    const aspect = this.width / Math.max(1, this.height);
-    // Over the golfer's shoulder, the whole house across the screen. Zoom moves up to the front wall.
-    const portrait = aspect < 0.9;
-    const tx = info.tee.x * 0.7;
-    const pos = zoom ? new THREE.Vector3(0.8 + tx * 0.5, 3.1, 10.5) : new THREE.Vector3((portrait ? 0.2 : 1.0) + tx, portrait ? 3.9 : 3.4, info.tee.z + (portrait ? 6.9 : 6));
-    // Tilted down a little so the golfer and the tee sit in the foreground, the house above them.
-    // Taller houses tilt the view up a little, wider ones widen it.
-    const tall0 = Math.max(0, info.ridgeY - 8.35);
-    const look = zoom ? new THREE.Vector3(0.3 + tx * 0.3, 2.6, 0) : new THREE.Vector3(0.3 + tx * 0.4, portrait ? 1.0 + tall0 * 0.45 : info.ridgeY * 0.42, -2);
-    const halfW = (zoom ? 4.9 : 6.4) * Math.max(1, (info.W + 1.6) / 10.6);
-    const dist = pos.distanceTo(look);
-    const hfov = 2 * Math.atan(halfW / dist);
-    // Also keep the house's height in frame (it matters on wide screens).
-    const tall = (2 * Math.atan(((info.ridgeY + 1.6) * (zoom ? 0.5 : 0.9)) / dist)) / DEG;
-    const fov = Math.max(zoom ? 24 : tall, Math.min(zoom ? 70 : 64, (2 * Math.atan(Math.tan(hfov / 2) / aspect)) / DEG));
-    return { pos, look, fov };
+    const p = aimPose(this.world.info, this.width / Math.max(1, this.height), zoom);
+    return { pos: new THREE.Vector3(p.pos.x, p.pos.y, p.pos.z), look: new THREE.Vector3(p.look.x, p.look.y, p.look.z), fov: p.fov };
   }
 
   private updateCamera(dt: number, view: ViewState, focus: THREE.Vector3 | null, inside: boolean): void {

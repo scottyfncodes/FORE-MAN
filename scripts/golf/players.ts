@@ -1,5 +1,7 @@
 import { ESCALATE_AFTER, caddieArea, lean, pointLit, surest, type CaddieArea, type CaddieMode } from '../../src/golf/game/caddie';
-import { inspectShot, reachableWeakPoints, shotAt, type CaddieSpot } from '../../src/golf/game/solve';
+import * as THREE from 'three';
+import { inspectShot, pickTarget, reachableWeakPoints, shotAt, type CaddieSpot } from '../../src/golf/game/solve';
+import { aimPose } from '../../src/golf/render/pose';
 import { predict } from '../../src/golf/sim/aim';
 import { BALLS } from '../../src/golf/sim/balls';
 import { PartState } from '../../src/golf/sim/parts';
@@ -27,11 +29,55 @@ export const grid = (s: Session): Array<{ x: number; y: number; z: number }> => 
   return out;
 };
 
-/** What Inspect reads for a shot at t. */
+// ---------------------------------------------------------------- the screen
+
+/** The phone the bots hold: an iPhone 13 in portrait, the game's own aiming view (render/pose.ts). */
+const ASPECT = 390 / 664;
+/** NOTAP=1: aim at the world point itself, as the bots did before they tapped (old numbers). */
+const NOTAP = !!process.env.NOTAP;
+/** Taps the bots made, how many the screen had to pull in from off its edge, and how many met nothing. */
+export const TAPS = { n: 0, edge: 0, none: 0 };
+const cams = new WeakMap<Session['world'], THREE.PerspectiveCamera>();
+const camera = (s: Session): THREE.PerspectiveCamera => {
+  let c = cams.get(s.world);
+  if (!c) {
+    const p = aimPose(s.world.info, ASPECT, false);
+    c = new THREE.PerspectiveCamera(p.fov, ASPECT, 0.1, 400);
+    c.position.set(p.pos.x, p.pos.y, p.pos.z);
+    c.lookAt(p.look.x, p.look.y, p.look.z);
+    c.updateMatrixWorld();
+    c.updateProjectionMatrix();
+    cams.set(s.world, c);
+  }
+  return c;
+};
+const v3 = new THREE.Vector3();
+
+/**
+ * Where a tap on the screen point that shows t actually aims (pickTarget, the game's own ray, from
+ * the game's own camera): the face in front of it, a window as the window, a side wall the camera
+ * cannot see as whatever covers it on screen. A point off the screen is tapped at its edge. A tap
+ * that meets nothing leaves the aim where it was, as in the game.
+ */
+export function tap<T extends { x: number; y: number; z: number }>(s: Session, t: T, prev: { x: number; y: number; z: number } = t): T {
+  if (NOTAP) return t;
+  const c = camera(s);
+  v3.set(t.x, t.y, t.z).project(c);
+  TAPS.n++;
+  const e = 0.98;
+  if (Math.abs(v3.x) > e || Math.abs(v3.y) > e || v3.z > 1) TAPS.edge++;
+  v3.set(Math.max(-e, Math.min(e, v3.x)), Math.max(-e, Math.min(e, v3.y)), 0.5).unproject(c).sub(c.position).normalize();
+  const o = c.position;
+  const at = pickTarget(s.world, { ox: o.x, oy: o.y, oz: o.z, dx: v3.x, dy: v3.y, dz: v3.z });
+  if (!at) { TAPS.none++; return { ...t, x: prev.x, y: prev.y, z: prev.z }; }
+  return { ...t, x: at.x, y: at.y, z: at.z };
+}
+
+/** What Inspect reads for a shot at t (tapped: what the player lines up by tapping where t shows). */
 export const read = (s: Session, t: { x: number; y: number; z: number }, pull: number) => {
   const w = s.world;
   const m = s.mods();
-  return inspectShot(w, predict(w, shotAt(w, 'standard', t, pull, m).shot, m, 4), BALLS.standard, m.damage);
+  return inspectShot(w, predict(w, shotAt(w, 'standard', tap(s, t), pull, m).shot, m, 4), BALLS.standard, m.damage);
 };
 
 /** Where each kind of player shoots next. */
@@ -183,8 +229,8 @@ export const CONFIGS: Record<string, PlayerConfig> = {
 /** The next shot of a named player (CONFIGS), with its running stuck count. */
 export function play(s: Session, h: HouseDef, name: string, r: () => number, state: { stuck: number }): { x: number; y: number; z: number; pull: number } {
   const c = CONFIGS[name]!;
-  if (c.lean && h.caddie === 'judge' && !(c.lean.area && state.stuck >= c.after)) return leaning(s, h, r, { asks: c.lean.heed ? 6 : 3, ...c.lean });
-  return player(s, c.mode(h), r, state.stuck >= c.after);
+  if (c.lean && h.caddie === 'judge' && !(c.lean.area && state.stuck >= c.after)) return tap(s, leaning(s, h, r, { asks: c.lean.heed ? 6 : 3, ...c.lean }));
+  return tap(s, player(s, c.mode(h), r, state.stuck >= c.after));
 }
 
 // ---------------------------------------------------------------- the leaning judge
@@ -215,6 +261,8 @@ export function leaning(s: Session, h: HouseDef, r: () => number, o: Leaning & {
   let score = -1;
   const pace = Math.ceil((h.roof - sections(s)[0]) / s.shotsLeft);
   for (let k = 0; k < o.asks; k++) {
+    // The shot as tapped: the judge reads it, and the next move starts from it.
+    t = tap(s, t, k ? pick : t);
     const v = read(s, t, t.pull);
     ASKS.n = k + 1;
     if (keeps(v, best)) return t;
