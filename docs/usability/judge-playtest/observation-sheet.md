@@ -1,0 +1,154 @@
+# Observation sheet: the judging caddie
+
+One copy per participant. Use with the [playtest README](README.md) (procedure, scoring) and the Phase 1 [moderator script](../phase1/moderator-script.md) (consent, intro, moderator rules). Times are mm:ss from the moment the phone is handed over.
+
+Write a participant code only (P1, P2, ...). No names, contact details or account names on this sheet or in log file names.
+
+**Comprehension key:** **C** correct, **P** partly correct, **W** wrong, **–** no answer. Only **C** counts toward the comprehension target.
+
+**Next-action key:** **R** re-aimed, **U** changed the pull, **S** shot as lined up, **A** asked again with nothing changed, **X** other (say what).
+
+**Follow key:** **Y** the next aim moved the way it said, **N** it did not, **E** it moved somewhere else (say where). This is the facilitator's live view; the actionability target is scored from the log.
+
+Fill the parts marked *live* during the session. Fill the parts marked *from the log* afterwards, from the saved JSON files.
+
+---
+
+## Participant P__
+
+| | |
+|---|---|
+| Date, facilitator | |
+| Phone model, OS version | |
+| Plays phone games (never / sometimes / often) | |
+| Plain house this session (6, 8 or 10, from the rotation) | |
+| Address checked before each house: `?playtest&pulse=ignore`, plus `&judge=plain` on the plain house (y/n) | |
+| Logs saved (file names, one per page opened) | |
+
+### Warm-up, house 1 (live)
+
+| | |
+|---|---|
+| Time to first shot | |
+| Anything about the caddie said or asked | |
+
+### Judge houses (live)
+
+One block per house, in the order played. Up to two attempts (the trial) or 5 minutes.
+
+#### House __, lean / plain
+
+| | |
+|---|---|
+| Attempts used (1 or 2), cleared (y/n), shots | |
+| Time started, time ended | |
+
+**Comprehension probes.** Lean houses only: the first two verdicts that carry a lean. Ask "What is the caddie telling you to do?" Do not correct them.
+
+| Probe | Trial | Time | What the caddie said | In their words | C / P / W / – | Next action (R/U/S/A/X) | Follow (Y/N/E) |
+|---|---|---|---|---|---|---|---|
+| 1 | | | | | | | |
+| 2 | | | | | | | |
+
+**After the house.**
+
+| | |
+|---|---|
+| "How much did the caddie help, 1 to 5?" | |
+| "What did you do with what it said?" | |
+
+#### House __, lean / plain
+
+| | |
+|---|---|
+| Attempts used (1 or 2), cleared (y/n), shots | |
+| Time started, time ended | |
+
+| Probe | Trial | Time | What the caddie said | In their words | C / P / W / – | Next action (R/U/S/A/X) | Follow (Y/N/E) |
+|---|---|---|---|---|---|---|---|
+| 1 | | | | | | | |
+| 2 | | | | | | | |
+
+| | |
+|---|---|
+| "How much did the caddie help, 1 to 5?" | |
+| "What did you do with what it said?" | |
+
+#### House __, lean / plain
+
+| | |
+|---|---|
+| Attempts used (1 or 2), cleared (y/n), shots | |
+| Time started, time ended | |
+
+| Probe | Trial | Time | What the caddie said | In their words | C / P / W / – | Next action (R/U/S/A/X) | Follow (Y/N/E) |
+|---|---|---|---|---|---|---|---|
+| 1 | | | | | | | |
+| 2 | | | | | | | |
+
+| | |
+|---|---|
+| "How much did the caddie help, 1 to 5?" | |
+| "What did you do with what it said?" | |
+
+### Corner verdicts (live)
+
+Every "Try the left/right corner." or "Try the left/right corner, and lower/higher." heard on a lean house. There may be none. Do not explain the corner or show where it is. If the first one is not a scheduled probe, ask "What is the caddie telling you to do?" and mark the row **extra probe**: it is reported here and does not count toward the 80% target.
+
+| House, trial | Time | Words heard | Extra probe? In their words, C / P / W / – | Where they looked or pointed | Next aim: toward the corner, or elsewhere (side wall, roof, other side) | Height changed too, when named (y/n/–) | Reached the corner but still too high or low (y/n) | Acted on the follow-up "Try lower." or "Try higher." (y/n/–) | Next action (R/U/S/A/X) | Log `t` (from the log) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | | | |
+| | | | | | | | | | | |
+| | | | | | | | | | | |
+
+### Facilitator observations (live)
+
+Hesitation, a question to the facilitator, a tap on a side wall itself, or anything said about what the caddie is doing.
+
+| Time | House, trial | What they were looking at | What they said or did | Resolved how |
+|---|---|---|---|---|
+| | | | | |
+| | | | | |
+| | | | | |
+| | | | | |
+
+| | |
+|---|---|
+| Said or implied the caddie aims or shoots for them (y/n, quote) | |
+
+### Debrief quotes
+
+1. How they used what the caddie said:
+2. Anything it said that they could not act on:
+3. What they would change:
+
+### Log evidence (from the log)
+
+One row per judge house. In the lean condition, count `answer` entries with `leanSaid: true` that are followed by another aim. In the plain condition, count `answer` entries that have a `lean`, using the lean the caddie would have given.
+
+| House | Condition | Lean answers followed by an aim | Aim moved the way it said (0.3 m or more along each axis named, or onto the named wall) | Of those, next reading has more roof or would be kept | Asks per shot (median) | Next action after a verdict (R / U / S / A counts) | Corner answers (`lean.corner`) | Cleared, shots, roof sections per shot |
+|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | |
+| | | | | | | | | |
+| | | | | | | | | |
+
+---
+
+## Summary matrix (fill in after all sessions)
+
+**Status:** a provisional target is approved for this playtest but is not an established or validated criterion. A proposed bar is not yet approved. Reported rows have no bar.
+
+| Measure | Row | P1 | P2 | P3 | P4 | P5 | P6 | Bar | Status | Met? |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Comprehension | Scheduled probes correct (C) | | | | | | | at least 80% of probes | provisional target | |
+| Comprehension | Probes correct per participant | | | | | | | none below 50% | proposed | |
+| Comprehension | Believes the caddie aims or shoots for them | | | | | | | none | proposed | |
+| Actionability | Lean answers followed by an aim that moves the way it said | | | | | | | at least 70% | provisional target | |
+| Actionability | Of those, next reading improved; lean against plain | | | | | | | more often than after plain | proposed | |
+| Behaviour | Next action after a verdict (R / U / S / A), lean against plain | | | | | | | none | reported | |
+| Behaviour | Asks per shot on judge houses (median) | | | | | | | 4 or fewer | proposed | |
+| Behaviour | Helpfulness rating, lean against plain | | | | | | | none | reported | |
+| Corner | Corner verdicts heard; extra probes C / P / W; moved toward the corner; reached it but still too high or low | | | | | | | none | reported | |
+| Performance | Houses cleared, shots per clear, roof sections per shot, lean against plain | | | | | | | none | reported | |
+
+If comprehension falls short of its target, the actionability, behaviour and performance rows are not evidence about the lean.

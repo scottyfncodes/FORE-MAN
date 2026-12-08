@@ -1,20 +1,22 @@
 # Playtest: the judging caddie on a phone
 
-**Status: draft. The criteria below are proposals and are not locked. Nothing here has been run with people yet.**
+**Status: measures locked, targets provisional, awaiting review before the first session. Nothing here has been run with people yet.** The three measures and how each is scored are fixed. The two thresholds are provisional usability targets: approved for this playtest, not established or validated criteria. The other bars are still proposals (see [Scoring](#scoring-measures-locked-targets-provisional)).
+
+Record each session on the [observation sheet](observation-sheet.md).
 
 **Question:** do real players, holding their own phones, benefit from the judging caddie saying which way the better shot lies? The aim is to find out, not to prove that it works.
 
 The bot comparison (`pnpm compare`, `pnpm judge-study`) says a player who follows the lean clears more judge houses than one who only hears the verdict. Bots read every word perfectly and tap exactly where they mean to. The playtest asks what bots cannot: whether people understand the lean, whether they act on it, and whether acting on it helps.
 
-## Three questions, scored separately
+## Three measures, scored separately, and game performance
 
 A result on one does not stand in for another.
 
-1. **Understanding.** After a verdict, can the player say what the caddie told them to do?
-2. **Usefulness.** Does the next shot they line up move the way the caddie said? When it does, does the caddie's next reading of it improve?
-3. **Game performance.** Do they clear houses 6, 8 and 10, and in how many shots?
+1. **Comprehension.** Does the player understand the instruction? After a verdict, can they say what the caddie told them to do?
+2. **Actionability.** Can the player identify and carry out the suggested action? Does the next aim they line up move the way the caddie said, and when it does, does the caddie's next reading of it improve?
+3. **Actual player behaviour.** Does the instruction change their next shot or decision: re-aim, change the pull, shoot as lined up, or ask again?
 
-Performance is descriptive. Five or six people cannot show a difference in clear rates, so no performance number is a pass or fail on its own.
+**Game performance** (do they clear houses 6, 8 and 10, and in how many shots) is reported on its own, with no pass or fail. Five or six people cannot show a difference in clear rates.
 
 ## Instrumentation
 
@@ -66,7 +68,7 @@ In the log a corner lean is `lean.corner` ("left" or "right"). `across` and `up`
 1. Open the game in a private tab with `?playtest&pulse=ignore` (or `?playtest&judge=plain&pulse=ignore`, see the design below).
 2. House 1 as a warm-up (the caddie points there). Then houses 6, 8 and 10, unlocked for the session.
 3. Up to two attempts per house, or 5 minutes, whichever comes first.
-4. Understanding probe: after the first two verdicts on each judge house that carry a lean, ask "What is the caddie telling you to do?" Write down their words. Do not correct them.
+4. Comprehension probe: after the first two verdicts on each judge house that carry a lean, ask "What is the caddie telling you to do?" Write down their words. Do not correct them.
 5. After each judge house: "How much did the caddie help, 1 to 5?" and "What did you do with what it said?"
 6. Save the log from the pause menu before the participant leaves, and before any reload.
 
@@ -76,31 +78,41 @@ In the log a corner lean is `lean.corner` ("left" or "right"). `across` and `up`
 
 A corner verdict ("Try the right corner." or "Try the right corner, and lower.") comes up only when the best spot is on a side wall, so a participant may hear none. When one comes up under the lean, write down:
 
-1. **Understanding of "Try the right corner."** Where do they look or point? If this is the first corner verdict they hear and it is not one of the scheduled probes in step 4, also ask "What is the caddie telling you to do?" and write down their words.
-2. **Movement toward the corner.** Does the next aim move toward the named corner, or somewhere else (the side wall itself, the roof, the other side)?
-3. **Understanding of "…, and lower."** (or "and higher"). Do they change the height as well as moving across, or only one of the two?
-4. **At the corner but still too high (or low).** Do they reach the corner and stop there, and does the follow-up "Try lower." get acted on?
-5. **Effect on the decision.** Does the instruction change their next shot, or what they decide to do: shoot as lined up, re-aim, change the pull, or ask again?
+1. **Comprehension of "Try the right corner."** Where do they look or point? If this is the first corner verdict they hear and it is not one of the scheduled probes in step 4, also ask "What is the caddie telling you to do?" and write down their words.
+2. **Movement toward the corner** (actionability). Does the next aim move toward the named corner, or somewhere else (the side wall itself, the roof, the other side)?
+3. **Comprehension of "…, and lower."** (or "and higher"). Do they change the height as well as moving across, or only one of the two?
+4. **At the corner but still too high (or low)** (actionability). Do they reach the corner and stop there, and does the follow-up "Try lower." get acted on?
+5. **Effect on the decision** (behaviour). Does the instruction change their next shot, or what they decide to do: shoot as lined up, re-aim, change the pull, or ask again?
 
 Do not explain the corner or show where it is. Hesitation, a question to the facilitator, or a tap on the side wall itself is a finding; write it down.
 
 These come from the log as well: an `answer` with `lean.corner` and `leanSaid: true`, then the next `answer` or `shot`. A move toward the corner is a change in the aim's x toward that side. Reaching it is a next `lean` with the same `corner` and `across: 0`. Still too high is that, with `up: -1`.
 
-## Criteria (draft, to be locked before the first session)
+## Scoring: measures locked, targets provisional
 
-| Question | Measure | Source | Proposed bar |
-|---|---|---|---|
-| Understanding | Probed verdicts paraphrased correctly (direction or wall; pull first when the shot falls short) | moderator notes | at least 80% of probes, and no participant below 50% |
-| Understanding | Players who believe the caddie aims or shoots for them | moderator notes | none |
-| Usefulness | Answers with a lean followed by an aim that moves the way it said (0.3 m or more along each axis named, or onto the named wall) | log | at least 70% |
-| Usefulness | Of those, the next reading has more roof, or the caddie would keep it | log | more often than after plain verdicts by the same players |
-| Usefulness | Asks per shot on judge houses | log | median 4 or fewer |
-| Usefulness | Helpfulness rating, lean against plain | self-report | reported, no bar |
-| Performance | Houses cleared, shots per clear, roof sections per shot, lean against plain | log | reported, no bar |
+Three kinds of bar, kept apart:
 
-If understanding fails, usefulness and performance results are not evidence about the lean.
+- **Provisional target:** approved for this playtest as a usability target. It is not an established or validated criterion, and meeting it does not show the lean works.
+- **Proposed:** written before the sessions, not yet approved. Report the result against it; do not treat it as a target until it is approved.
+- **Reported, no bar:** described, never passed or failed.
 
-Corner verdicts count toward these bars like any other lean: a scheduled probe paraphrased correctly says "go to the right corner" (and lower or higher when named); following means moving 0.3 m or more toward the corner along each axis named. They are also reported on their own, as counts with the participants' words, with no bar of their own: there may be very few of them. The extra probe of a first corner verdict (see above) is reported there and does not count toward the 80% bar.
+| Measure | What is scored | Source | Bar | Status |
+|---|---|---|---|---|
+| Comprehension | Scheduled probes paraphrased correctly (direction or wall; pull first when the shot falls short). Only **C** on the sheet counts as correct, as in Phase 1; **P** and **W** are reported. | observation sheet | at least 80% of probes | provisional target |
+| Comprehension | Probes correct per participant | observation sheet | no participant below 50% | proposed |
+| Comprehension | Players who believe the caddie aims or shoots for them | observation sheet | none | proposed |
+| Actionability | Answers with a lean followed by an aim that moves the way it said (0.3 m or more along each axis named, or onto the named wall) | log | at least 70% | provisional target |
+| Actionability | Of those, the next reading has more roof, or the caddie would keep it | log | more often than after plain verdicts by the same players | proposed |
+| Behaviour | What the player did next after a verdict: re-aimed, changed the pull, shot as lined up, or asked again; lean against plain | log, observation sheet | reported, no bar | reported |
+| Behaviour | Asks per shot on judge houses | log | median 4 or fewer | proposed |
+| Behaviour | Helpfulness rating and "What did you do with what it said?", lean against plain | observation sheet | reported, no bar | reported |
+| Performance | Houses cleared, shots per clear, roof sections per shot, lean against plain | log | reported, no bar | reported |
+
+The 80% target measures comprehension only: whether the player can say what the instruction means. The 70% target measures actionability only: whether the next aim moves the way it said. Neither says whether the change helped, and neither is a behaviour or performance result.
+
+If comprehension falls short of its target, actionability, behaviour and performance results are not evidence about the lean.
+
+Corner verdicts count toward these bars like any other lean: a scheduled probe paraphrased correctly says "go to the right corner" (and lower or higher when named); following means moving 0.3 m or more toward the corner along each axis named. They are also reported on their own, as counts with the participants' words, with no bar of their own: there may be very few of them. The extra probe of a first corner verdict (see above) is reported there and does not count toward the 80% target.
 
 ## Bot results these depend on
 
