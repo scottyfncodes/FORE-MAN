@@ -72,4 +72,20 @@ If understanding fails, usefulness and performance results are not evidence abou
 
 ## Bot results these depend on
 
-Filled in once the tapped bot comparison is reported. Earlier bot numbers came from bots that aimed at world points directly, and are not evidence for this study if the tapped comparison differs.
+Every bot aim now goes through the screen, the way a thumb does: the bot taps the point on an iPhone 13 screen that shows its target, through the game's own camera and `pickTarget` (`scripts/golf/players.ts`, `tap`). `NOTAP=1` reproduces the old bots for comparison. Same seeds throughout; paired sign tests on the runs only one of the two clears.
+
+Houses 6 to 10, 24 seeds each, 120 paired runs per player (`pnpm judge-study`, `NOGRID=1`):
+
+| Player | judge only | area after 2 misses | area after 1 miss | lean (the game now) | lean, area after 1 miss | old pointing caddie |
+|---|---|---|---|---|---|---|
+| loose follower, tapped | 40 | 52 | 74 | 88 | 88 | 113 |
+| loose follower, untapped | 44 | 51 | 72 | 92 | 90 | 114 |
+| heeding player, tapped | 64 | 71 | 90 | 100 | 113 | |
+| heeding player, untapped | 67 | 71 | 93 | 108 | 112 | |
+
+- **Direction still beats judge-only on the phone.** Tapped, the lean against judge-only: loose 88 against 40 (p = 4.5e-9), heeding 100 against 64 (p = 7.3e-7).
+- **Tapping changes no player significantly** (every tapped-against-untapped pair p 0.12 or more). The largest drop is the heeding player with the lean, 108 to 100 (p = 0.12).
+- **One-miss escalation still matters without the lean** (area after one miss against two: loose p = 0.002, heeding p = 0.0002). **With the lean it is mixed:** adding it does nothing for the loose follower (18 runs each way, p = 1) and helps the heeding player (113 against 100, p = 0.004). Untapped, it helped neither significantly. The old pointing caddie still clears the most.
+- **Side walls.** The caddie's best spot is on a side wall in 13% of judge-house states (97 of 733). The camera cannot see the side walls, so a tap cannot reach them: aims below the wall top deeper than the front wall fell from 25 to 36 per player untapped to 0 to 5 tapped. Of the 14 heeding runs tapping lost, 9 had a side-wall best spot. In those states the lean says "Wrong wall. Try the right one.", which a player holding the phone cannot do.
+
+Earlier bot numbers came from untapped bots. They are close to the tapped ones but are not used as evidence here.
