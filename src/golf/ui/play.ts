@@ -1312,7 +1312,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     const row = (k: string, v: string): HTMLElement => h('div', { class: 'pt-row' }, h('span', { text: k }), h('b', { text: v }));
     const house = (x: HouseSummary): HTMLElement => {
       const def = getHouse(x.house);
-      const results = x.results.map((r) => `${r.attempt}: ${r.cleared === null ? 'left' : r.cleared ? 'cleared' : 'not cleared'}, ${r.shots} shots, ${r.roof} roof down`).join('; ');
+      const results = x.results.map((r) => `${r.attempt}: ${r.open ? 'in progress' : r.cleared === null ? 'left' : r.cleared ? 'cleared' : 'not cleared'}, ${r.shots} shot${r.shots === 1 ? '' : 's'}, ${r.roof} roof down`).join('; ');
       const corner = x.corner.map((c) => `t ${c.t} (attempt ${c.attempt}): moved toward ${c.toward === null ? 'n/a' : c.toward ? 'yes' : 'no'}; reached ${c.reached === null ? 'n/a' : c.reached ? 'yes' : 'no'}${c.stillHigh ? ', still too high' : c.stillLow ? ', still too low' : ''}`);
       return h(
         'section',

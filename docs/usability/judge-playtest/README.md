@@ -1,6 +1,6 @@
 # Playtest: the judging caddie on a phone
 
-**Status: measures locked, targets provisional. Not yet run with people; a facilitator dry run on a real iPhone comes first (see [Before the first session](#before-the-first-session)).** The three measures and how each is scored are fixed. The two thresholds, 80% comprehension and 70% actionability, are approved provisional usability targets, not established or validated criteria. Every other number is reported with no bar (see [Scoring](#scoring-measures-locked-targets-provisional)).
+**Status: measures locked, targets provisional. Not yet run with people. No participant session until a facilitator dry run on a real iPhone in Safari has passed (the acceptance gate in [Before the first session](#before-the-first-session)).** The three measures and how each is scored are fixed. The two thresholds, 80% comprehension and 70% actionability, are approved provisional usability targets, not established or validated criteria. Every other number is reported with no bar (see [Scoring](#scoring-measures-locked-targets-provisional)).
 
 Record each session on the [observation sheet](observation-sheet.md).
 
@@ -24,10 +24,13 @@ Two address switches, both off by default:
 
 | Address | What it does |
 |---|---|
-| `?playtest` | Keeps a record of the session in the page's memory and adds **Playtest summary** to the pause menu. It shows the scores worked out from the record, house by house, and the record itself (JSON) under **The record**. |
+| `?playtest` | Opens houses 6, 8 and 10 on this page (see below), keeps a record of the session in the page's memory and adds **Playtest summary** to the pause menu. It shows the scores worked out from the record, house by house, and the record itself (JSON) under **The record**. |
+| `?playtest=norecord` | Opens the same houses, with no record and no summary. For a participant who declines (see consent). |
 | `?judge=plain` | The judging caddie gives its verdict without the lean. Works with or without `?playtest`. |
 
-The record is never written to storage, never saved as a file and never sent anywhere. Closing or reloading the page discards it, so **copy the summary onto the observation sheet before closing the tab, reloading or switching `?judge`**. `pnpm smoke` (`scripts/golf/playtest-smoke.mjs`) checks this on an emulated iPhone 13: without the switches there is no record and no button; with them, the summary and the record open on screen, no file is downloaded, storage holds nothing of the record, no request carries it, and a reload starts empty.
+**Opening the houses.** In normal play a house opens only when the one before it is cleared, so a fresh private tab has only house 1. Under `?playtest` (either form), houses 6, 8 and 10 are open as well, on that page only: the saved progress is not changed, so the same tab without `?playtest` is back to house 1, and normal play never sees them open. Editing the address to switch `?judge` keeps them open and the title screen goes back to the house being played. Clearing a house moves the campaign on as in normal play: clearing house 6 opens 1 to 7. That changes nothing in the procedure; the participant plays houses 1, 6, 8 and 10, picked from **All houses** on the title screen.
+
+The record is never written to storage, never saved as a file and never sent anywhere. Closing or reloading the page discards it, so **copy the summary onto the observation sheet before closing the tab, reloading or switching `?judge`**. `pnpm smoke` (`scripts/golf/playtest-smoke.mjs`) checks this on an emulated iPhone 13: without the switches there is no record and no button; with them, the summary and the record open on screen, no file is downloaded, storage holds nothing of the record, no request carries it, and a reload starts empty. It also opens a fresh tab and checks the houses: `?playtest` opens 1, 6, 8 and 10; they stay open after switching to plain and back; `?playtest=norecord` opens them with no record or summary; without `?playtest` only house 1 is open, and the save is untouched. `tests/golf-playtest-access.test.ts` covers the same rules in the unit tests.
 
 **Why there is no file.** The record used to download as a JSON file. On an iPhone, Safari saves downloads to the Downloads folder in iCloud Drive unless Settings > Safari > Downloads says otherwise, so a saved log could be uploaded to the participant's iCloud. A file deleted in the Files app also stays in Recently Deleted for 30 days unless it is deleted there too. Both break the rule that logs stay on the phone and are not kept. So the record is read on screen, in the page, and never becomes a file.
 
@@ -74,7 +77,7 @@ Read this aloud before the first house, and tick the answer on the sheet:
 > While you play, the game keeps a note of what you tap, what the caddie says and how each shot goes. It is kept only in this browser tab on your phone. It is not saved as a file, not uploaded and not sent to me or anyone else, and it disappears when we close the tab at the end. With your permission, when we switch settings and at the end, I would like to open a summary of it on your phone and copy some numbers onto my paper sheet: counts like how many times the aim moved the way the caddie said. I will not copy, photograph or keep the note itself. You can say no, now or at any time, and that is completely fine: we play the same way and I just take notes by hand. Is it OK for me to look at the summary on your phone?
 
 - Ask once, and accept the first answer. Do not explain why it helps or ask again.
-- **If they say no:** open the game without `?playtest` (`?pulse=ignore`, or `?judge=plain&pulse=ignore` on the plain house). Nothing is recorded at all. Their comprehension probes and observations are scored as usual; their actionability and log rows are marked "declined" and they are left out of the 70% denominator.
+- **If they say no:** open the game with `?playtest=norecord&pulse=ignore` (add `&judge=plain` on the plain house). The same houses open; nothing is recorded at all and there is no summary to open. Their comprehension probes and observations are scored as usual; their actionability and log rows are marked "declined" and they are left out of the 70% denominator.
 - **If they withdraw later:** close the tab at once without opening the summary, and strike out anything already copied from it.
 
 ### Reading the record on the phone
@@ -82,7 +85,7 @@ Read this aloud before the first house, and tick the answer on the sheet:
 The summary is read on the participant's phone, with them there, and nothing leaves it.
 
 1. Tap **Pause** (top left), then **Playtest summary (n)**. The summary opens over the game.
-2. Copy each judge house's rows into the sheet's *Log evidence* table, and corner answers into the corner table (their `t` is in the summary).
+2. Copy each judge house's rows into the sheet's *Log evidence* table exactly as shown, as "n of d" rather than only the percentage (the 70% is added up across houses from the counts). Copy corner answers into the corner table, in order (their `t` is in the summary). An attempt stopped by the time limit shows as "in progress" with its shots and roof down so far.
 3. To check an entry, tap **The record**: the JSON opens below and scrolls. Read it there; do not select, copy, share, screenshot or photograph it.
 4. Tap **Back to the game** to carry on.
 
@@ -91,7 +94,7 @@ The summary is read on the participant's phone, with them there, and nothing lea
 ### Steps
 
 1. Open the game in a private tab with `?playtest&pulse=ignore` (or `?playtest&judge=plain&pulse=ignore`, see the design below).
-2. House 1 as a warm-up (the caddie points there). Then houses 6, 8 and 10, unlocked for the session.
+2. House 1 as a warm-up (the caddie points there). Then houses 6, 8 and 10, which `?playtest` opens: tap **All houses** on the title screen, or **Pause > All houses** in a house.
 3. Up to two attempts per house, or 5 minutes, whichever comes first.
 4. Comprehension probe: after the first two verdicts on each judge house that carry a lean, ask "What is the caddie telling you to do?" Write down their words. Do not correct them.
 5. After each judge house: "How much did the caddie help, 1 to 5?" and "What did you do with what it said?"
@@ -111,7 +114,7 @@ A corner verdict ("Try the right corner." or "Try the right corner, and lower.")
 
 Do not explain the corner or show where it is. Hesitation, a question to the facilitator, or a tap on the side wall itself is a finding; write it down.
 
-The summary lists each corner answer with its `t`: whether the next aim moved 0.3 m or more toward the corner, whether the next reading was at the corner (the same `corner` with `across: 0`), and whether it was still too high (`up: -1`) or too low there.
+The summary lists each corner answer with its `t`: whether the next aim moved 0.3 m or more toward the corner (side to side only; height is not part of it, even when the verdict named one), whether the next reading was at the corner (the same `corner` with `across: 0`), and whether it was still too high (`up: -1`) or too low there.
 
 ## Scoring: measures locked, targets provisional
 
@@ -140,7 +143,9 @@ The 80% target measures comprehension only: whether the player can say what the 
 - **Numerator:** those where the next aim moves at least 0.3 m in the instructed direction along each axis named, or, for "Wrong wall", is on the named wall. Across is left and right on the front and back and toward a corner, and front and back along a side wall. On a short shot the words name no height, so height is not scored.
 - **Left out, reported separately:** lean answers with no aim after them on that attempt (the house ended or they left), reported as behaviour; and "You are close.", which carries a lean but names no direction to follow.
 - **Plain comparison:** under `?judge=plain` the same score is worked out against the lean the caddie would have given, where its words would have carried it. The plain rate is a baseline for moving that way unprompted, not a target.
-- **Next reading and next action:** the next reading is the caddie's next answer on that attempt before a shot. Re-aimed means the aim changed at all; changed the pull means the aim stayed and the pull changed.
+- **Next reading and next action:** the next reading is the caddie's next answer on that attempt before the next shot; a reading after the shot, or on another attempt, does not count. Re-aimed means the aim changed at all (by any amount, in any direction, with or without the pull); changed the pull means the aim stayed and the pull changed.
+
+These four rules (no direction named, any aim change, reading before the shot, corner side to side) are pinned by `tests/golf-playtest-summary.test.ts`, including a check of every lean the caddie can give against the words it says.
 
 If comprehension falls short of its target, actionability, behaviour and performance results are not evidence about the lean.
 
@@ -148,9 +153,22 @@ Corner verdicts count toward these bars like any other lean: a scheduled probe p
 
 ## Before the first session
 
-- **Dry run on a real iPhone.** The summary has been checked only in an emulated iPhone 13 (Chromium), not in Safari on an iPhone. Before the first participant, a facilitator runs the whole session on their own iPhone in a private Safari tab: `&pulse=ignore`, one lean house and the plain house, Pause > **Playtest summary**, **The record** scrolls and is readable, copying each row onto the sheet, **Back to the game**, and closing the private tab. Confirm that nothing appears in Files > Downloads (both On My iPhone and iCloud Drive) and that no download prompt ever appears.
-  Also confirm that after editing the address to switch condition, the houses played so far are still open in that tab.
-- **Open: how houses 6, 8 and 10 are opened in a fresh private tab.** Step 2 says they are unlocked for the session, but nothing in the game does that: a new private tab starts at house 1, and each house opens only when the one before it is cleared (house 6 after houses 1 to 5; 8 and 10 after 7 and 9). This predates the changes here and needs a decision before the first session.
+### Acceptance gate: real-iPhone Safari dry run
+
+Everything automated has been checked on an emulated iPhone 13 in Chromium only, not in Safari on an iPhone. **No participant session is run until this dry run has passed.** It is run by a facilitator or independent tester, not by a participant and not by the product owner, on a physical iPhone in a private Safari tab against the address the sessions will use. Record the iPhone model, iOS version, date, tester and the result of each step; any failure blocks the playtest until it is fixed and the dry run is repeated.
+
+1. Open `?playtest&pulse=ignore` in a new private tab. **All houses** shows 1, 6, 8 and 10 open and the rest locked.
+2. Play house 6: line up a shot, ask the caddie, shoot. Pause shows **Playtest summary (n)** and no save or download button.
+3. Open the summary: the rows are readable at phone size, numbers show as "n of d (%)", an unfinished attempt shows "in progress".
+4. Tap **The record**: the JSON opens and scrolls inside the page. Tap **Back to the game**: the game carries on.
+5. Copy the rows onto a printed sheet. Every *Log evidence* column can be filled from the summary alone.
+6. Edit the address to `?playtest&judge=plain&pulse=ignore` in the same tab. The title is on house 6; **All houses** still shows 6, 8 and 10 open. Play house 8 and ask: the verdict carries no "Try ..." lean; the summary says "Condition: plain."
+7. Edit the address to `?playtest=norecord&pulse=ignore`. Houses 6, 8 and 10 are open; the pause menu has no **Playtest summary**.
+8. Close the private tab from the tabs view. Open Files: nothing new in Downloads, in On My iPhone or iCloud Drive, nor in Recently Deleted. At no point did a download prompt appear.
+9. Open the plain address (no `?playtest`) in a new private tab: only house 1 is open.
+
+### Also before the first session
+
 - Print the [observation sheet](observation-sheet.md), one per participant, and fill in the rotation (which house is plain).
 
 ## Bot results these depend on

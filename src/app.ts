@@ -1,6 +1,7 @@
 import { audio, type Cue, type Variant } from './audio/audio';
 import { SaveStore, type SaveData } from './game/save';
 import { GolfStore } from './golf/save';
+import { PLAYTEST_HOUSES, playtestFlags } from './golf/ui/playtest';
 import { clear, h, haptic } from './ui/dom';
 
 export type ScreenName = 'title' | 'classic-golf' | 'levels' | 'houses' | 'challenges' | 'golf' | 'golf-settings';
@@ -30,7 +31,8 @@ export class App {
   constructor(root: HTMLElement, store = new SaveStore()) {
     this.root = root;
     this.store = store;
-    this.golf = new GolfStore();
+    // ?playtest opens the houses a session plays, on this page only; the saved progress is untouched.
+    this.golf = new GolfStore(undefined, playtestFlags(location.search).houses ? PLAYTEST_HOUSES : []);
     this.applySettings();
     const unlock = (): void => this.audio.unlock();
     window.addEventListener('pointerdown', unlock, { passive: true });

@@ -131,9 +131,12 @@ export function normalizeGolfSave(raw: unknown): GolfSave | null {
 export class GolfStore {
   data: GolfSave;
   private storage: StorageLike;
+  /** Houses open on this page whatever the campaign has reached (a ?playtest session's). Never saved. */
+  private readonly alsoOpen: ReadonlySet<string>;
 
-  constructor(storage: StorageLike = pickStorage()) {
+  constructor(storage: StorageLike = pickStorage(), alsoOpen: readonly string[] = []) {
     this.storage = storage;
+    this.alsoOpen = new Set(alsoOpen);
     let parsed: GolfSave | null = null;
     try {
       const text = storage.getItem(GOLF_SAVE_KEY);
@@ -142,6 +145,14 @@ export class GolfStore {
       parsed = null;
     }
     this.data = parsed ?? defaultGolfSave();
+    // A house opened only for this page is dropped as the one to go back to when the save is read
+    // (it is past what the campaign reached): keep it, so a reload lands where the player was.
+    try {
+      const was = (JSON.parse(storage.getItem(GOLF_SAVE_KEY) ?? 'null') as { campaign?: { current?: unknown } } | null)?.campaign?.current;
+      if (typeof was === 'string' && this.alsoOpen.has(was) && this.houseIndex(was) >= 0) this.data.campaign.current = was;
+    } catch {
+      // Nothing to keep.
+    }
     this.clearLegacyHouses();
   }
 
@@ -183,7 +194,7 @@ export class GolfStore {
 
   houseOpen(id: string): boolean {
     const i = this.houseIndex(id);
-    return i >= 0 && i <= this.data.campaign.reached;
+    return i >= 0 && (i <= this.data.campaign.reached || this.alsoOpen.has(id));
   }
 
   get currentHouse(): HouseDef {

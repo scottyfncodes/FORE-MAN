@@ -7,19 +7,30 @@
  *                 on screen. The record lives in this page's memory only: it is never written to
  *                 storage, never saved as a file and never sent anywhere, so closing or reloading
  *                 the page discards it. (It used to download as a file; on an iPhone Safari saves
- *                 downloads to iCloud Drive by default, which a playtest must not do.)
+ *                 downloads to iCloud Drive by default, which a playtest must not do.) It also
+ *                 opens PLAYTEST_HOUSES on this page, whatever the campaign has reached, so a
+ *                 fresh private tab can play them; the saved progress is not changed by it.
+ *   ?playtest=norecord  the same houses, but no record and no summary: for a participant who
+ *                 declines having the record read.
  *   ?judge=plain  the judging caddie gives its verdict without the lean (which way to move), for
  *                 sessions that compare the two. The record notes which one a session played.
  */
 
+/** The judge houses a playtest plays (6, 8 and 10), open under ?playtest from the start. */
+export const PLAYTEST_HOUSES: readonly string[] = ['h6', 'h8', 'h10'];
+
 export interface PlaytestFlags {
+  /** PLAYTEST_HOUSES are open on this page. */
+  houses: boolean;
+  /** The session is recorded (and the pause menu shows the summary). */
   log: boolean;
   judge: 'lean' | 'plain';
 }
 
 export function playtestFlags(search: string): PlaytestFlags {
   const q = new URLSearchParams(search);
-  return { log: q.has('playtest'), judge: q.get('judge') === 'plain' ? 'plain' : 'lean' };
+  const on = q.has('playtest');
+  return { houses: on, log: on && q.get('playtest') !== 'norecord', judge: q.get('judge') === 'plain' ? 'plain' : 'lean' };
 }
 
 type Entry = { t: number; type: string } & Record<string, unknown>;
@@ -115,8 +126,8 @@ export interface HouseSummary {
   asksPerShot: number | null;
   shots: number;
   corner: CornerSummary[];
-  /** Per attempt: cleared, shots used, roof sections down. */
-  results: Array<{ attempt: number; cleared: boolean | null; shots: number; roof: number }>;
+  /** Per attempt: cleared (null: left, or still going), shots used, roof sections down; open while the attempt is still going. */
+  results: Array<{ attempt: number; cleared: boolean | null; shots: number; roof: number; open: boolean }>;
 }
 
 export interface CornerSummary {
@@ -163,9 +174,21 @@ export function summarize(entries: readonly Entry[]): HouseSummary[] {
     const s = of(house);
     const attempt = Number(e.attempt);
     const sameAttempt = (x: Entry): boolean => x.house === e.house && x.attempt === e.attempt;
-    if (e.type === 'start') s.attempts++;
-    if (e.type === 'end' || e.type === 'leave') s.results.push({ attempt, cleared: e.type === 'end' ? !!e.cleared : null, shots: Number(e.shots), roof: Number(e.roof) });
+    // An attempt shows from its start, so one stopped by the time limit is there with its shots so far.
+    const result = (): HouseSummary['results'][number] | undefined => s.results.find((r) => r.attempt === attempt);
+    if (e.type === 'start') {
+      s.attempts++;
+      if (!result()) s.results.push({ attempt, cleared: null, shots: 0, roof: 0, open: true });
+    }
+    if (e.type === 'end' || e.type === 'leave') {
+      const r = result();
+      const done = { attempt, cleared: e.type === 'end' ? !!e.cleared : null, shots: Number(e.shots), roof: Number(e.roof), open: false };
+      if (r) Object.assign(r, done);
+      else s.results.push(done);
+    }
     if (e.type === 'shot') {
+      const r = result();
+      if (r?.open) Object.assign(r, { shots: Number(e.shot), roof: Number((e.roof as number[] | undefined)?.[1] ?? r.roof) });
       s.shots++;
       asks.set(house, [...(asks.get(house) ?? []), Number(e.asks)]);
     }

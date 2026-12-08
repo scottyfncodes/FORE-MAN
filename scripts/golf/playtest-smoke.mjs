@@ -4,6 +4,10 @@
  *   answer and the shot; the pause menu shows the summary and the record on screen, with no file
  *   download and no request; storage holds nothing of it, and a reload starts a fresh, empty record.
  *   With ?judge=plain as well: the same tap gets the verdict without the lean, and the record says so.
+ *   In a fresh tab (no save): ?playtest opens houses 6, 8 and 10 straight away and nothing else past
+ *   house 1; switching ?judge by editing the address keeps them open and lands back on the house
+ *   being played; ?playtest=norecord opens them with no record and no summary; the same tab
+ *   without ?playtest is back to the campaign order (house 1 only).
  * Requires `pnpm preview` (or SMOKE_URL). */
 import { chromium, devices } from '@playwright/test';
 
@@ -105,7 +109,7 @@ let leanVerdict = '';
   await g.page.getByRole('button', { name: /^Playtest summary/ }).tap();
   await g.page.waitForTimeout(400);
   const summary = await g.page.locator('.pt-summary').innerText();
-  for (const want of ['Playtest summary', 'Condition: lean', 'Lean answers followed by an aim', 'Aim moved the way it said', 'Next action R / U / S / A / none', 'Asks per shot (median)', 'Nothing is saved or sent']) {
+  for (const want of ['Playtest summary', 'Condition: lean', 'Lean answers followed by an aim', 'Aim moved the way it said', 'Next action R / U / S / A / none', 'Asks per shot (median)', '1: in progress, 1 shot,', 'Nothing is saved or sent']) {
     if (!summary.toLowerCase().includes(want.toLowerCase())) fail(`summary lacks "${want}": ${summary.slice(0, 300)}`);
   }
   await g.page.locator('.pt-record summary').tap();
@@ -151,6 +155,53 @@ let leanVerdict = '';
   console.log(`  ?judge=plain: "${said}"`);
   if (g.errors.length) fail(`page errors: ${g.errors.join('; ')}`);
   await g.ctx.close();
+}
+
+// ---- house access in a fresh private tab
+{
+  const ctx = await browser.newContext({ ...devices['iPhone 13'], deviceScaleFactor: 1 });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  const houses = async (query) => {
+    await page.goto(`${BASE}${query}`, { waitUntil: 'networkidle' });
+    await page.getByRole('button', { name: 'All houses' }).tap();
+    await page.waitForSelector('.dd-rows');
+    const rows = await page.locator('.dd-rows button').evaluateAll((b) => b.map((x) => (x.disabled ? '-' : x.querySelector('.dd-row-no').textContent)));
+    return rows.filter((r) => r !== '-').join(',');
+  };
+  const want = '01,06,08,10';
+  const lean = await houses('?playtest&pulse=ignore');
+  if (lean !== want) fail(`?playtest in a fresh tab opens ${lean}, not ${want}`);
+  await page.getByRole('button', { name: /^House 06/ }).tap();
+  await page.waitForFunction(() => window.__golf && window.__golf.playtest && window.__golf.playtest.entries.length > 0, null, { timeout: 120_000 });
+  const started = await page.evaluate(() => window.__golf.playtest.entries[0]);
+  if (started.house !== 'h6' || started.caddie !== 'judge') fail(`House 06 under ?playtest started ${JSON.stringify(started)}`);
+  // Switch condition by editing the address in the same tab.
+  await page.goto(`${BASE}?playtest&judge=plain&pulse=ignore`, { waitUntil: 'networkidle' });
+  const kicker = await page.locator('.dd-kicker').first().textContent();
+  if (kicker !== 'House 06 of 10') fail(`after switching to plain the title is on "${kicker}"`);
+  const plain = await houses('?playtest&judge=plain&pulse=ignore');
+  if (plain !== want) fail(`after switching to plain, open: ${plain}`);
+  const back = await houses('?playtest&pulse=ignore');
+  if (back !== want) fail(`after switching back to lean, open: ${back}`);
+  // A participant who declines: the same houses, no record, no summary.
+  const declined = await houses('?playtest=norecord&pulse=ignore');
+  if (declined !== want) fail(`?playtest=norecord opens ${declined}`);
+  await page.getByRole('button', { name: /^House 08/ }).tap();
+  await page.waitForFunction(() => window.__golf && window.__golf.caddie, null, { timeout: 120_000 });
+  if (await page.evaluate(() => window.__golf.playtest) !== null) fail('?playtest=norecord keeps a record');
+  await page.getByRole('button', { name: 'Pause' }).tap();
+  await page.waitForTimeout(300);
+  const pause = await page.locator('.sheet-actions button').allTextContents();
+  if (pause.some((b) => /playtest/i.test(b))) fail(`?playtest=norecord pause menu: ${pause.join(', ')}`);
+  const normal = await houses('');
+  if (normal !== '01') fail(`without ?playtest the same tab opens ${normal}`);
+  const save = await page.evaluate(() => JSON.parse(localStorage.getItem('demo-day:golf')).campaign);
+  if (save.reached !== 0) fail(`?playtest wrote its houses into the save: ${JSON.stringify(save)}`);
+  console.log(`  fresh tab: ?playtest opens ${lean}; plain ${plain}; back ${back}; norecord ${declined}, no record or summary; without ?playtest ${normal}; saved reached ${save.reached}`);
+  if (errors.length) fail(`page errors: ${errors.join('; ')}`);
+  await ctx.close();
 }
 
 await browser.close();

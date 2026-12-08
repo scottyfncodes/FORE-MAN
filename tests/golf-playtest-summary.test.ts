@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { leanWords, type Lean } from '../src/golf/game/caddie';
 import { summarize } from '../src/golf/ui/playtest';
 
 type E = { t: number; type: string } & Record<string, unknown>;
@@ -108,6 +109,93 @@ describe('playtest summary: behaviour and the rest', () => {
 
   it('gives the median asks per shot and each attempt\'s result', () => {
     const s = one([shot([0, 1, 0], 1), shot([0, 1, 0], 4), shot([0, 1, 0], 2), shot([0, 1, 0], 6), { type: 'end', shots: 4, roof: 7, cleared: true }]);
-    expect(s).toMatchObject({ shots: 4, asksPerShot: 3, results: [{ attempt: 1, cleared: true, shots: 4, roof: 7 }] });
+    expect(s).toMatchObject({ shots: 4, asksPerShot: 3, results: [{ attempt: 1, cleared: true, shots: 4, roof: 7, open: false }] });
+  });
+
+  it('shows an attempt stopped by the time limit, still going, with its shots and roof so far', () => {
+    const e = record('lean', [shot([0, 1, 0]), { type: 'end', shots: 1, roof: 2, cleared: false }]);
+    e.push({ t: 50, type: 'start', house: 'h6', attempt: 2 }, { t: 51, type: 'shot', house: 'h6', attempt: 2, shot: 1, aim: [0, 1, 0], asks: 0, roof: [0, 3, 12] }, { t: 52, type: 'shot', house: 'h6', attempt: 2, shot: 2, aim: [0, 1, 0], asks: 2, roof: [3, 5, 12] });
+    expect(summarize(e)[0]!.results).toEqual([
+      { attempt: 1, cleared: false, shots: 1, roof: 2, open: false },
+      { attempt: 2, cleared: null, shots: 2, roof: 5, open: true },
+    ]);
+    // Left for the houses list: no longer in progress.
+    e.push({ t: 53, type: 'leave', house: 'h6', attempt: 2, shots: 2, roof: 5 });
+    expect(summarize(e)[0]!.results[1]).toEqual({ attempt: 2, cleared: null, shots: 2, roof: 5, open: false });
+  });
+});
+
+/** The four scoring rules approved for the 70% (docs/usability/judge-playtest/README.md, Scoring). */
+describe('playtest summary: the approved scoring rules', () => {
+  const dirs = [-1, 0, 1] as const;
+
+  it('rule 1: exactly the answers that say "You are close." are left out of the 70% denominator', () => {
+    // Every lean the caddie can give, in the words it would say them (judgeLine: a short shot drops
+    // the height, and says nothing when only the height was left).
+    for (const wall of [null, 'front', 'left'] as const)
+      for (const on of ['front', 'right'] as const)
+        for (const corner of [undefined, 'right'] as const)
+          for (const across of dirs)
+            for (const up of dirs)
+              for (const reach of [true, false]) {
+                if (corner && on !== 'front') continue;
+                const l = { wall, on, across, up, ...(corner ? { corner } : {}) } as Lean;
+                const spoken = reach ? l : { ...l, up: 0 as const };
+                const carried = reach || !!l.wall || !!l.across;
+                const words = carried ? leanWords(spoken) : '';
+                for (const judge of ['lean', 'plain'] as const) {
+                  const said = judge === 'lean' ? { leanSaid: carried, leanWould: carried } : { leanSaid: false, leanWould: carried };
+                  const s = one([answer([0, 1, 0], { ...l }, { reach, said: `A verdict. ${words}`, ...said }), ask([1, 2, 1], 0.85, 'back')], judge);
+                  const tag = `${JSON.stringify(l)} reach ${reach} ${judge}`;
+                  expect(s.leanAnswers, tag).toBe(carried ? 1 : 0);
+                  expect(s.noDirection, tag).toBe(words === 'You are close.' ? 1 : 0);
+                  expect(s.eligible, tag).toBe(carried && words !== 'You are close.' ? 1 : 0);
+                }
+              }
+  });
+
+  it('rule 1: "You are close." stays out of the plain condition\'s 70% as well', () => {
+    expect(one([answer([0, 1, 0], front(0, 0), { leanSaid: false, leanWould: true }), ask([1, 1, 0])], 'plain')).toMatchObject({ leanAnswers: 1, noDirection: 1, eligible: 0 });
+  });
+
+  it('rule 2: any aim change is a re-aim, however small, whichever way, and with the pull changed too', () => {
+    const next = (to: number[], o: { pull?: number; shoot?: boolean } = {}) => one([answer([0, 1, 0], front(1, 0)), o.shoot ? shot(to, 1, o.pull) : ask(to, o.pull)]).next;
+    expect(next([0.01, 1, 0])).toMatchObject({ R: 1 });
+    expect(next([0, 1, 0.01])).toMatchObject({ R: 1 });
+    expect(next([-2, 1, 0])).toMatchObject({ R: 1 });
+    expect(next([0.5, 1, 0], { pull: 1 })).toMatchObject({ R: 1, U: 0 });
+    expect(next([0.5, 1, 0], { shoot: true })).toMatchObject({ R: 1, S: 0 });
+    // A re-aim that does not follow the lean is still a re-aim; following is scored separately.
+    const s = one([answer([0, 1, 0], front(1, 0)), ask([0.1, 1, 0])]);
+    expect(s).toMatchObject({ next: { R: 1 }, eligible: 1, followed: 0 });
+  });
+
+  it('rule 3: the next reading has to come before the next shot', () => {
+    const later = { leanSaid: false, leanWould: false, read: { roof: 9, sure: 0 } };
+    // Re-aimed and shot without asking: no next reading, even with one later on the attempt.
+    expect(one([answer([0, 1, 0], front(1, 0)), shot([0.5, 1, 0]), ask([0.5, 1, 0]), answer([0.5, 1, 0], null, later)])).toMatchObject({ followed: 1, eligibleRead: 0, followedRead: 0 });
+    // Asked on the new aim, then shot: that reading counts, and the one after the shot does not.
+    const s = one([answer([0, 1, 0], front(1, 0)), ask([0.5, 1, 0]), answer([0.5, 1, 0], null, { leanSaid: false, leanWould: false, read: { roof: 0, sure: 0 } }), shot([0.5, 1, 0]), ask([0.5, 1, 0]), answer([0.5, 1, 0], null, later)]);
+    expect(s).toMatchObject({ followed: 1, followedRead: 1, followedImproved: 0, eligibleRead: 1, eligibleImproved: 0 });
+    // A reading on the next attempt is not this one's.
+    const e = record('lean', [answer([0, 1, 0], front(1, 0)), ask([0.5, 1, 0]), { type: 'leave', shots: 1, roof: 0 }]);
+    e.push({ t: 99, type: 'start', house: 'h6', attempt: 2 }, { t: 100, house: 'h6', attempt: 2, ...answer([0.5, 1, 0], null, later) });
+    expect(summarize(e)[0]).toMatchObject({ eligible: 1, eligibleRead: 0 });
+  });
+
+  it('rule 4: moving toward a corner is measured side to side only', () => {
+    const corner = (across: number, up: number) => front(across, up, { corner: 'right' });
+    const said = { said: 'Try the right corner, and lower.' };
+    const go = (to: number[]) => one([answer([-2, 1, 0], corner(1, -1), said), ask(to)]);
+    // Across only: toward the corner, though not followed for the 70% (it also said lower).
+    expect(go([-1.5, 1, 0])).toMatchObject({ corner: [{ toward: true }], followed: 0 });
+    // Down only, or toward the front or back: not toward it.
+    expect(go([-2, 0.2, 0])).toMatchObject({ corner: [{ toward: false }], followed: 0 });
+    expect(go([-2, 1, -2])).toMatchObject({ corner: [{ toward: false }] });
+    // Across and down: toward it, and followed.
+    expect(go([-1.5, 0.6, 0])).toMatchObject({ corner: [{ toward: true }], followed: 1 });
+    // The left corner is the other way, and short of 0.3 m across is not toward it.
+    const left = one([answer([2, 1, 0], front(-1, 0, { corner: 'left' }), { said: 'Try the left corner.' }), ask([1.75, 1, 0])]);
+    expect(left.corner[0]).toMatchObject({ toward: false });
   });
 });
