@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import PAR from './golf-par.json';
-import { JUDGE_NOTHING, LEAN_NEAR, areaWords, caddieArea, explainLine, judgeLine, lean, leanWords, pointLine, pointLit, surest } from '../src/golf/game/caddie';
+import { CORNER_IN, JUDGE_NOTHING, LEAN_NEAR, areaWords, caddieArea, explainLine, judgeLine, lean, leanWords, pointLine, pointLit, surest } from '../src/golf/game/caddie';
 import type { CaddieSpot } from '../src/golf/game/solve';
 import { HOUSES, houseLevel } from '../src/golf/game/houses';
 import { inspectNote, inspectShot, reachableWeakPoints, shotAt } from '../src/golf/game/solve';
@@ -257,6 +257,9 @@ describe('judge leans', () => {
         expect(l.wall).toBeNull();
         expect(l.across).toBe(Math.sign(p.x - t.x));
         expect(l.up).toBe(Math.sign(p.y - t.y));
+        // A front-wall spot never sends anyone to a corner.
+        expect(l.corner).toBeUndefined();
+        expect(leanWords(l)).not.toMatch(/corner/);
       }
       expect(lean(w, { x: p.x + LEAN_NEAR / 2, y: p.y - LEAN_NEAR / 2, z: p.z }, best)).toMatchObject({ across: 0, up: 0 });
       // On another wall: it says which.
@@ -273,6 +276,13 @@ describe('judge leans', () => {
     expect(leanWords({ wall: null, on: 'right', across: -1, up: 0 })).toBe('Try nearer the front.');
     expect(leanWords({ wall: null, on: 'front', across: 0, up: 0 })).toBe('You are close.');
     expect(leanWords({ wall: 'left', on: 'front', across: 0, up: 0 })).toBe('Wrong wall. Try the left one.');
+    expect(leanWords({ wall: 'front', on: 'right', across: 0, up: 0 })).toBe('Wrong wall. Try the front one.');
+    // A side-wall spot, the shot on the front: the corner while away from it, then the height alone.
+    expect(leanWords({ wall: null, on: 'front', corner: 'right', across: 1, up: 0 })).toBe('Try the right corner.');
+    expect(leanWords({ wall: null, on: 'front', corner: 'left', across: -1, up: -1 })).toBe('Try the left corner, and lower.');
+    expect(leanWords({ wall: null, on: 'front', corner: 'right', across: 1, up: 1 })).toBe('Try the right corner, and higher.');
+    expect(leanWords({ wall: null, on: 'front', corner: 'right', across: 0, up: -1 })).toBe('Try lower.');
+    expect(leanWords({ wall: null, on: 'front', corner: 'right', across: 0, up: 0 })).toBe('You are close.');
     const h = HOUSES.find((q) => q.id === 'h9')!;
     const s = new Session(houseLevel(h), 7);
     const w = s.world;
@@ -331,5 +341,43 @@ describe('judge leans', () => {
     expect(judgeLine({ at, reach: false, pull: 0.05, full }, best, upOnly)).toBe(judgeLine({ at, reach: false, pull: 0.05, full }, best));
     // Reaching, the same lean keeps its higher or lower.
     expect(judgeLine({ at: full, reach: true, pull: 1, full: null }, best, l)).toMatch(/Try lower/);
+  });
+
+  it('a spot at the front end of a side wall: the lean names the front corner on that side, where a tap reaches it', () => {
+    // H6 after one shot low on the left: the best spot is on the right wall, 0.3 m back from the corner.
+    // From the tee that wall barely shows; "Wrong wall. Try the right one." did not say where to tap.
+    const h = HOUSES.find((q) => q.id === 'h6')!;
+    const s = new Session(houseLevel(h), 7, { fastResolve: true });
+    s.fire(shotAt(s.world, 'standard', { x: -3.91, y: 0.75, z: -0.02 }, 0.9, s.mods()).shot);
+    for (let i = 0; i < 8000 && s.phase !== 'aim'; i++) s.step();
+    const w = s.world;
+    const m = s.mods();
+    const best = reachableWeakPoints(w, 12, m)[0]!;
+    const p = w.parts[best.part]!;
+    expect(caddieArea(w, best).wall).toBe('right');
+    const read = (t: { x: number; y: number; z: number }, pull = 1) => inspectShot(w, predict(w, shotAt(w, 'standard', t, pull, m).shot, m, 4), BALLS.standard, m.damage);
+    const corner = { x: w.info.W / 2 - CORNER_IN, y: p.y, z: 0 };
+    // Away to the left: the right corner, and the height when it is off.
+    expect(lean(w, { x: -2, y: p.y, z: 0 }, best)).toEqual({ wall: null, on: 'front', corner: 'right', across: 1, up: 0 });
+    expect(lean(w, { x: -2, y: p.y + 2, z: 0 }, best)).toMatchObject({ corner: 'right', across: 1, up: -1 });
+    const far = { x: -2, y: p.y + 2, z: 0 };
+    expect(judgeLine(read(far), best, lean(w, far, best))).toMatch(/ Try the right corner, and lower\.$/);
+    // At the corner, too high: the height alone.
+    const high = { ...corner, y: p.y + 2 };
+    expect(judgeLine(read(high), best, lean(w, high, best))).toMatch(/ Try lower\.$/);
+    // At the corner, at the spot's height: a shot the judge keeps, so no lean at all.
+    expect(lean(w, corner, best)).toMatchObject({ corner: 'right', across: 0, up: 0 });
+    expect(judgeLine(read(corner), best, lean(w, corner, best))).toMatch(/I would not change it\.$/);
+    // Short at this pull: pull first, then the corner, no height.
+    const short = shotAt(w, 'standard', far, 0.05, m);
+    expect(short.reach).toBe(false);
+    const line = judgeLine({ at: read(far, 0.05), reach: false, pull: 0.05, full: read(far) }, best, lean(w, far, best));
+    expect(line).toMatch(/^At this pull it drops short\..* Try the right corner\.$/);
+    expect(line).not.toMatch(/higher|lower|Wrong wall/);
+    // A shot on that side wall itself (only off the screen, as a bot): along the wall, as before.
+    const side = w.parts.find((q) => q.house && q.wall === 'right' && q.y < w.info.wallTop && q.z < w.info.interior.maxZ - 1.5 && q.z > w.info.interior.minZ + 1.5)!;
+    const l = lean(w, side, best);
+    expect(l).toMatchObject({ wall: null, on: 'right' });
+    expect(l.corner).toBeUndefined();
   });
 });

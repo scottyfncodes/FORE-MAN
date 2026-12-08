@@ -211,10 +211,17 @@ export interface Lean {
   across: -1 | 0 | 1;
   /** -1 lower, 1 higher. */
   up: -1 | 0 | 1;
+  /**
+   * The spot is at the front end of a side wall, which barely shows from the tee, and the shot is on
+   * the front: across and up are toward the front corner on that side, where a tap reaches it.
+   */
+  corner?: 'left' | 'right';
 }
 
 /** How far off (m) a shot has to be along an axis before the judge says which way: a little under a fifth of a small wall. */
 export const LEAN_NEAR = 0.6;
+/** Where on the front a side-wall spot is reached: this far in from the corner (m), at the spot's height. */
+export const CORNER_IN = 0.3;
 
 /**
  * The face of the house an aim is on: the face the player tapped, not the
@@ -239,16 +246,23 @@ export function lean(world: World, aim: { x: number; y: number; z: number }, spo
   const p = world.parts[spot.part]!;
   const wall = caddieArea(world, spot).wall;
   const aimWall = aimFace(world, aim);
+  const toward = (d: number): -1 | 0 | 1 => (Math.abs(d) > LEAN_NEAR ? (d > 0 ? 1 : -1) : 0);
+  if ((wall === 'left' || wall === 'right') && aimWall === 'front') {
+    const x = (wall === 'right' ? 1 : -1) * (world.info.W / 2 - CORNER_IN);
+    return { wall: null, on: 'front', corner: wall, across: toward(x - aim.x), up: toward(p.y - aim.y) };
+  }
   if (aimWall !== wall) return { wall, on: aimWall, across: 0, up: 0 };
   const da = wall === 'left' || wall === 'right' ? aim.z - p.z : p.x - aim.x;
   const dy = p.y - aim.y;
-  return { wall: null, on: wall, across: Math.abs(da) > LEAN_NEAR ? (da > 0 ? 1 : -1) : 0, up: Math.abs(dy) > LEAN_NEAR ? (dy > 0 ? 1 : -1) : 0 };
+  return { wall: null, on: wall, across: toward(da), up: toward(dy) };
 }
 
-/** A lean in words: "Try higher, and further left." */
+/** A lean in words: "Try higher, and further left.", "Try the right corner, and lower." */
 export function leanWords(l: Lean): string {
   if (l.wall) return `Wrong wall. Try the ${l.wall} one.`;
   const side = ['', 'higher', 'lower'][l.up === 1 ? 1 : l.up === -1 ? 2 : 0];
+  // Away from the corner: name it (at it, the height alone, as on any wall).
+  if (l.corner && l.across) return `Try the ${l.corner} corner${side ? `, and ${side}` : ''}.`;
   const sideWall = l.on === 'left' || l.on === 'right';
   const across = !l.across ? '' : sideWall ? (l.across < 0 ? 'nearer the front' : 'further back') : l.across < 0 ? 'further left' : 'further right';
   if (!side && !across) return 'You are close.';

@@ -78,7 +78,7 @@ async function open(house) {
 {
   const g = await open('h8');
   const roof = () => g.page.evaluate(() => window.__golf.session.world.roofSections().down);
-  const LEAN = /(Try (higher|lower|further left|further right|nearer the front|further back)(, and (further left|further right|nearer the front|further back))?\.|You are close\.|Wrong wall\. Try the (front|back|left|right) one\.)$/;
+  const LEAN = /(Try (higher|lower|further left|further right|nearer the front|further back)(, and (further left|further right|nearer the front|further back))?\.|You are close\.|Wrong wall\. Try the (front|back|left|right) one\.|Try the (left|right) corner(, and (higher|lower))?\.)$/;
   // A tap low on the lawn side of the front wall, then ask: a verdict, then a lean (or a keep).
   await g.tap(60, 420);
   const first = await g.ask();
@@ -107,6 +107,34 @@ async function open(house) {
   await g.page.evaluate(() => window.__golf.restart());
   await g.page.waitForFunction(() => window.__golf.caddie.ready, null, { timeout: 120_000 });
   if (await g.page.evaluate(() => window.__golf.caddie.stuck)) fail('a retry kept the stuck count');
+  if (g.errors.length) fail(`page errors: ${g.errors.slice(0, 3).join(' | ')}`);
+  await g.ctx.close();
+}
+
+// ---- judge, a side-wall spot (house 6 after one shot low on the left): the best spot is at the front end
+// of the right wall, which barely shows; the lean sends the thumb to the right corner, and a tap there is kept
+{
+  const g = await open('h6');
+  await g.page.evaluate(() => { window.__golf.aimAt(-3.91, 0.75, -0.02, 0.9); window.__golf.fire(); });
+  await g.page.waitForFunction(() => window.__golf.session.phase === 'aim', null, { timeout: 60_000 });
+  await g.page.waitForFunction(() => window.__golf.caddie.ready, null, { timeout: 120_000 });
+  await g.page.waitForTimeout(2500);
+  /** Where a world point is on the screen. */
+  const screen = (x, y, z) => g.page.evaluate(([x, y, z]) => {
+    const cam = window.__golf.renderer.camera;
+    const v = cam.position.clone().set(x, y, z).project(cam);
+    return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight];
+  }, [x, y, z]);
+  const W = await g.page.evaluate(() => window.__golf.session.world.info.W);
+  await g.tap(...(await screen(-2, 3.65, 0)));
+  const far = await g.ask();
+  if (!/ Try the right corner(, and lower)?\.$/.test(far)) fail(`side-wall spot, a tap far from it: ${far}`);
+  console.log(`  h6 side-wall spot, tap on the left: "${far}"`);
+  await g.tap(...(await screen(W / 2 - 0.3, 1.65, 0)));
+  const there = await g.ask();
+  if (!/I would not change it\.$|You are close\.$|Try (higher|lower)\.$/.test(there)) fail(`side-wall spot, a tap at the right corner: ${there}`);
+  console.log(`  h6 side-wall spot, tap at the right corner: "${there}"`);
+  if (await g.shots() !== 1) fail('side-wall spot: asking fired a shot');
   if (g.errors.length) fail(`page errors: ${g.errors.slice(0, 3).join(' | ')}`);
   await g.ctx.close();
 }
