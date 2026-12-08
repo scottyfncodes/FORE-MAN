@@ -226,7 +226,9 @@ export function leaning(s: Session, h: HouseDef, r: () => number, o: Leaning & {
       continue;
     }
     // What the game says (lean), read the way this player reads it.
-    const l = { ...lean(w, t, v.struck, best) };
+    const l = { ...lean(w, t, best) };
+    // As the judge says it: falling short at this pull, no higher or lower (judgeLine).
+    if (!shotAt(w, 'standard', t, t.pull, s.mods()).reach) l.up = 0;
     if (o.coarse && l.across && l.up) {
       const p = w.parts[best.part]!;
       const da = l.on === 'left' || l.on === 'right' ? t.z - p.z : p.x - t.x;

@@ -136,13 +136,18 @@ const does = (v: InspectView): string => {
  * full and a full pull at the same spot does more, it says so: a tapped spot
  * keeps whatever pull was last set, and the player should know it matters.
  * When the shot is not one it would keep, a lean (which way the best spot
- * lies from it, see lean) follows the verdict.
+ * lies from it, see lean) follows the verdict; when it falls short at this
+ * pull, without higher or lower.
  */
 export function judgeLine(input: InspectView | Judged | null, best: CaddieSpot | undefined, toward: Lean | null = null): string {
   const j: Judged | null = !input ? null : 'reach' in input ? input : { at: input, reach: true, pull: 1, full: null };
   if (!j) return JUDGE_NOTHING;
   const line = judged(j, best);
-  return toward && best?.roof && !line.endsWith(KEEP) ? `${line} ${leanWords(toward)}` : line;
+  if (!toward || !best?.roof || line.endsWith(KEEP)) return line;
+  // Short of the spot at this pull: the verdict says pull first, and higher or lower would read
+  // as where to send the ball over it. Only which way across, or another wall, if anything.
+  const l = j.reach ? toward : { ...toward, up: 0 as const };
+  return j.reach || l.wall || l.across ? `${line} ${leanWords(l)}` : line;
 }
 
 function judged(j: Judged, best: CaddieSpot | undefined): string {
@@ -212,17 +217,28 @@ export interface Lean {
 export const LEAN_NEAR = 0.6;
 
 /**
- * Which way the spot is from a lined-up aim. The aim's wall is the wall of
- * the part the ball meets when it meets one; otherwise the side of the house
- * the aim is on.
+ * The face of the house an aim is on: the face the player tapped, not the
+ * part the ball goes on to meet (through a hole, that can be a side wall
+ * inside). On or in front of the front wall, or up on the roof as the tee
+ * sees it: the front. Out past a side or the back: that wall. Inside the
+ * house, through an opening: the nearest face.
  */
-export function lean(world: World, aim: { x: number; y: number; z: number }, struck: number, spot: CaddieSpot): Lean {
+export function aimFace(world: World, aim: { x: number; y: number; z: number }): CaddieArea['wall'] {
+  const box = world.info.interior;
+  const t = 0.15;
+  if (aim.y > world.info.wallTop || aim.z >= box.maxZ - t) return 'front';
+  if (aim.z <= box.minZ + t) return 'back';
+  if (aim.x <= box.minX + t) return 'left';
+  if (aim.x >= box.maxX - t) return 'right';
+  const d: Array<[CaddieArea['wall'], number]> = [['front', box.maxZ - aim.z], ['back', aim.z - box.minZ], ['left', aim.x - box.minX], ['right', box.maxX - aim.x]];
+  return d.reduce((a, b) => (b[1] < a[1] ? b : a))[0];
+}
+
+/** Which way the spot is from a lined-up aim, on the face the player aimed at (aimFace). */
+export function lean(world: World, aim: { x: number; y: number; z: number }, spot: CaddieSpot): Lean {
   const p = world.parts[spot.part]!;
   const wall = caddieArea(world, spot).wall;
-  const box = world.info.interior;
-  const hit = world.parts[struck];
-  const aimWall = hit?.house && hit.wall ? hit.wall
-    : aim.x <= box.minX + 0.05 ? 'left' : aim.x >= box.maxX - 0.05 ? 'right' : aim.z < box.minZ ? 'back' : 'front';
+  const aimWall = aimFace(world, aim);
   if (aimWall !== wall) return { wall, on: aimWall, across: 0, up: 0 };
   const da = wall === 'left' || wall === 'right' ? aim.z - p.z : p.x - aim.x;
   const dy = p.y - aim.y;

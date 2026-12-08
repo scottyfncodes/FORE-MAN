@@ -435,8 +435,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     caddieBtn.classList.remove('on');
     if (caddieMode === 'judge') {
       // Not a shot it would keep: which way the best spot lies from it (a direction, never a place).
-      const struck = judged && (judged.at.struck >= 0 ? judged.at.struck : (judged.full?.struck ?? -1));
-      const text = judgeLine(judged, best, judged && shot && best ? lean(w, shot, struck ?? -1, best) : null);
+      const text = judgeLine(judged, best, judged && shot && best ? lean(w, shot, best) : null);
       say(text, 6500);
       verdictFor = judged && shot ? { shot, text } : null;
       return;

@@ -247,21 +247,22 @@ describe('judge leans', () => {
       const read = (t: { x: number; y: number; z: number }) => inspectShot(w, predict(w, shotAt(w, 'standard', t, 1, m).shot, m, 4), BALLS.standard, m.damage);
       // At the spot itself: kept, no lean.
       const atBest = read(p);
-      expect(judgeLine(atBest, best, lean(w, p, atBest.struck, best))).toBe(judgeLine(atBest, best));
+      expect(judgeLine(atBest, best, lean(w, p, best))).toBe(judgeLine(atBest, best));
       // Off to one side and below on the same wall: the lean points back at it.
       expect(caddieArea(w, best).wall).toBe('front');
       const d = p.x > 0 ? -2.5 : 2.5; // towards the middle, so the aim stays on the front wall
       const dy = p.y > 2 ? -1.5 : 1.5;
       for (const t of [{ x: p.x + d, y: p.y + dy, z: p.z }, { x: p.x + d / 2, y: p.y, z: p.z }]) {
-        const l = lean(w, t, -1, best);
+        const l = lean(w, t, best);
         expect(l.wall).toBeNull();
         expect(l.across).toBe(Math.sign(p.x - t.x));
         expect(l.up).toBe(Math.sign(p.y - t.y));
       }
-      expect(lean(w, { x: p.x + LEAN_NEAR / 2, y: p.y - LEAN_NEAR / 2, z: p.z }, -1, best)).toMatchObject({ across: 0, up: 0 });
+      expect(lean(w, { x: p.x + LEAN_NEAR / 2, y: p.y - LEAN_NEAR / 2, z: p.z }, best)).toMatchObject({ across: 0, up: 0 });
       // On another wall: it says which.
-      const side = w.parts.find((q) => q.house && q.wall === 'right')!;
-      expect(lean(w, side, side.id, best)).toMatchObject({ wall: 'front', on: 'right' });
+      const box = w.info.interior;
+      const side = w.parts.find((q) => q.house && q.wall === 'right' && q.y < w.info.wallTop && q.z < box.maxZ - 1 && q.z > box.minZ + 1)!;
+      expect(lean(w, side, best)).toMatchObject({ wall: 'front', on: 'right' });
     }
   });
 
@@ -278,11 +279,57 @@ describe('judge leans', () => {
     const m = s.mods();
     const best = reachableWeakPoints(w, 1, m)[0]!;
     const low = inspectShot(w, predict(w, shotAt(w, 'standard', { x: 0, y: 0.2, z: 1.5 }, 0.3, m).shot, m), BALLS.standard, m.damage);
-    const l = lean(w, { x: -3, y: 0.4, z: 0 }, low.struck, best);
+    const l = lean(w, { x: -3, y: 0.4, z: 0 }, best);
     expect(judgeLine(low, best, l)).toBe(`${judgeLine(low, best)} ${leanWords(l)}`);
     // Nothing lined up: how to line one up, no lean.
     expect(judgeLine(null, best, l)).toBe(JUDGE_NOTHING);
     // No roof to be had: no lean.
     expect(judgeLine(low, { ...best, roof: 0 }, l)).toBe(judgeLine(low, { ...best, roof: 0 }));
+  });
+
+  it('the wall is the face the player aimed at, not the part the ball meets through a hole', () => {
+    // Measured on a phone: H8 after its first par shot, an aim low on the right of the front wall
+    // goes in through the hole and meets a side-wall part first. Judged by that part, the caddie
+    // told a player aiming at the front wall "Wrong wall. Try the front one."
+    const h = HOUSES.find((q) => q.id === 'h8')!;
+    const s = new Session(houseLevel(h), 7, { fastResolve: true });
+    const [x, y, z] = (PAR as Record<string, number[][]>).h8![0]!;
+    fire(s, { x: x!, y: y!, z: z! });
+    const w = s.world;
+    const m = s.mods();
+    const best = reachableWeakPoints(w, 1, m)[0]!;
+    expect(caddieArea(w, best).wall).toBe('front');
+    const aim = { x: 5.32, y: 1.35, z: -0.16 };
+    const v = inspectShot(w, predict(w, shotAt(w, 'standard', aim, 1, m).shot, m, 4), BALLS.standard, m.damage);
+    expect(['left', 'right', 'back']).toContain(w.parts[v.struck]!.wall);
+    const l = lean(w, aim, best);
+    expect(l).toMatchObject({ wall: null, on: 'front' });
+    expect(judgeLine(v, best, l)).not.toMatch(/Wrong wall/);
+  });
+
+  it('a shot that falls short at this pull: pull first, never higher or lower', () => {
+    const h = HOUSES.find((q) => q.id === 'h9')!;
+    const s = new Session(houseLevel(h), 7);
+    const w = s.world;
+    const m = s.mods();
+    const best = reachableWeakPoints(w, 1, m)[0]!;
+    const p = w.parts[best.part]!;
+    const aim = { x: p.x + (p.x > 0 ? -3 : 3), y: p.y + 3, z: p.z };
+    const short = shotAt(w, 'standard', aim, 0.05, m);
+    expect(short.reach).toBe(false);
+    const at = inspectShot(w, predict(w, short.shot, m, 4), BALLS.standard, m.damage);
+    const full = inspectShot(w, predict(w, shotAt(w, 'standard', aim, 1, m).shot, m, 4), BALLS.standard, m.damage);
+    const l = lean(w, aim, best);
+    expect(l.up).toBe(-1);
+    expect(l.across).not.toBe(0);
+    const line = judgeLine({ at, reach: false, pull: 0.05, full }, best, l);
+    expect(line).toMatch(/^At this pull it drops short\./);
+    expect(line).not.toMatch(/higher|lower/);
+    expect(line).toMatch(/Try further (left|right)\.$/);
+    // Only up or down to say: nothing after the verdict.
+    const upOnly = { ...l, across: 0 as const };
+    expect(judgeLine({ at, reach: false, pull: 0.05, full }, best, upOnly)).toBe(judgeLine({ at, reach: false, pull: 0.05, full }, best));
+    // Reaching, the same lean keeps its higher or lower.
+    expect(judgeLine({ at: full, reach: true, pull: 1, full: null }, best, l)).toMatch(/Try lower/);
   });
 });
