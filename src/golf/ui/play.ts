@@ -6,7 +6,7 @@ import { isCancel, pullFrom } from '../game/controls';
 import { getHouse, hiddenBalls, houseLevel, houseStars, roofJob, type HouseDef } from '../game/houses';
 import { TAG_LABEL, TAG_ORDER, type ShotTag, type Tier } from '../game/quality';
 import { SPECIALS, stash, type SpecialId } from '../game/rewards';
-import { ESCALATE_AFTER, EXPLAIN_NOTHING, explainLine, judgeLine, lean, pointLine, pointLit, surest, type CaddieMode, type Judged } from '../game/caddie';
+import { ESCALATE_AFTER, EXPLAIN_NOTHING, caddieArea, explainLine, judgeLine, lean, pointLine, pointLit, surest, type CaddieMode, type Judged } from '../game/caddie';
 import { impactView, inspectNote, inspectSteps, pickTarget, reachableWeakPointsSteps, shotAt, type AimedShot, type CaddieSpot, type InspectView } from '../game/solve';
 import { GolfRenderer, type Inspection, type ViewState } from '../render/scene';
 import { predict, type Prediction } from '../sim/aim';
@@ -17,6 +17,7 @@ import { PartState, type Part } from '../sim/parts';
 import { Session, type ShotReport } from '../sim/session';
 import { DT, World, type ShotMods, type SimEvent } from '../sim/world';
 import { GICON, ballSwatch } from './icons';
+import { at, playtestFlags, playtestLog } from './playtest';
 
 /**
  * The play screen for every mode: a campaign house (PLAY), the Daily Demo,
@@ -154,6 +155,30 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   let stuck = 0;
   /** The shot the caddie's last verdict was about, while it is on screen: moving off it takes the verdict down. */
   let verdictFor: { shot: Proposal; text: string } | null = null;
+  /** ?playtest: the session's record (playtest.ts), kept for houses; null in normal play. ?judge=plain: verdicts without the lean. */
+  const ptLog = playtestLog();
+  const pt = kind === 'house' ? ptLog : null;
+  const plainJudge = playtestFlags(location.search).judge === 'plain';
+  /** This attempt's number in the record, whether it is still open, the asks since the last shot, and what that shot was. */
+  let ptAttempt = 0;
+  let ptOpen = false;
+  let ptAsks = 0;
+  let ptFired: Record<string, unknown> = {};
+  const ptStart = (): void => {
+    if (!pt) return;
+    ptAttempt = pt.attempt(id);
+    ptOpen = true;
+    ptAsks = 0;
+    pt.add('start', { house: id, attempt: ptAttempt, caddie: caddieMode, judge: caddieMode === 'judge' ? pt.judge : undefined });
+  };
+  const ptEnd = (type: 'end' | 'leave', data: Record<string, unknown> = {}): void => {
+    if (!pt || !ptOpen) return;
+    ptOpen = false;
+    pt.add(type, { house: id, attempt: ptAttempt, shots: session.shotsUsed, roof: session.world.roofSections().down, ...data });
+  };
+  /** What the caddie said to an ask, with what it was asked about. */
+  const ptAnswer = (said: string, data: Record<string, unknown> = {}): void =>
+    pt?.add('answer', { house: id, attempt: ptAttempt, shot: session.shotsUsed + 1, ask: ptAsks, said, wait: Math.round(performance.now() - askedAt), stuck, ...data });
   /** Keyboard aiming shows the guide without a thumb on the glass. */
   let keyAim = false;
   /** The player has picked a target at least once (until then no mark is shown). */
@@ -412,8 +437,12 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   const askCaddie = (): void => {
     if (blocked() || kind === 'challenge') return;
     app.play('tap');
+    ptAsks++;
+    pt?.add('ask', { house: id, attempt: ptAttempt, shot: session.shotsUsed + 1, ask: ptAsks, aim: aimedOnce ? at(aim.target) : null, pull: aim.pull, ball });
     if (caddieMode === 'point' && weak.length) {
       say('Still that one. The yellow.', 2600);
+      askedAt = performance.now();
+      ptAnswer('Still that one. The yellow.', { lit: weak });
       return;
     }
     const shot = caddieMode === 'judge' ? proposal() : null;
@@ -435,25 +464,43 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     caddieBtn.classList.remove('on');
     if (caddieMode === 'judge') {
       // Not a shot it would keep: which way the best spot lies from it (a direction, never a place).
-      const text = judgeLine(judged, best, judged && shot && best ? lean(w, shot, best) : null);
+      const toward = judged && shot && best ? lean(w, shot, best) : null;
+      const text = judgeLine(judged, best, plainJudge ? null : toward);
       say(text, 6500);
+      ptAnswer(text, {
+        aim: shot ? at(shot) : null,
+        pull: shot?.pull,
+        reach: judged?.reach,
+        read: judged ? { roof: judged.at.roof, sure: judged.at.roof - judged.at.roofMasonry } : null,
+        best: best ? { part: best.part, roof: best.roof, sure: best.roofSure, wall: caddieArea(w, best).wall } : null,
+        // The lean the verdict was worked out with, and whether the words carried it (not under ?judge=plain, nor on a shot it keeps).
+        lean: toward,
+        leanSaid: text !== judgeLine(judged, best, null),
+      });
       verdictFor = judged && shot ? { shot, text } : null;
       return;
     }
     if (caddieMode === 'explain') {
       const spot = escalate ? surest(spots) : best;
-      say(spot ? explainLine(w, spot) : EXPLAIN_NOTHING, 6500);
+      const text = spot ? explainLine(w, spot) : EXPLAIN_NOTHING;
+      say(text, 6500);
+      ptAnswer(text, { spot: spot ? { part: spot.part, roof: spot.roof, sure: spot.roofSure, wall: caddieArea(w, spot).wall } : null, escalated: escalate });
       return;
     }
     if (best) {
       weak = pointLit(w, best);
       say(pointLine(best), 4200);
+      ptAnswer(pointLine(best), { lit: weak, spot: { part: best.part, roof: best.roof, sure: best.roofSure } });
     } else {
       const bottle = w.parts.find((p) => p.volatile && p.state === PartState.Intact);
       if (bottle) {
         weak = [bottle.id];
         say('Nothing up there is close to giving. Set off a gas bottle and see what it shakes loose.', 4200);
-      } else say('I have got nothing. Make a hole and I will look again.', 3200);
+        ptAnswer('Nothing up there is close to giving. Set off a gas bottle and see what it shakes loose.', { lit: weak });
+      } else {
+        say('I have got nothing. Make a hole and I will look again.', 3200);
+        ptAnswer('I have got nothing. Make a hole and I will look again.');
+      }
     }
     caddieBtn.classList.toggle('on', weak.length > 0);
   };
@@ -734,6 +781,8 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       app.play('error');
       return;
     }
+    ptFired = { aim: at(aim.target), pull: aim.pull, ball, asks: ptAsks };
+    ptAsks = 0;
     app.play(ball === 'standard' ? 'thwack' : 'special', shot.power);
     app.buzz(8);
     hypeAt = 0;
@@ -1001,6 +1050,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       const roofNow = session.world.roofSections();
       const gain = roofNow.down - roofBefore;
       stuck = gain > 0 ? 0 : stuck + 1;
+      pt?.add('shot', { house: id, attempt: ptAttempt, shot: session.shotsUsed, ...ptFired, roof: [roofBefore, roofNow.down, roofNow.total], gain, stuck, left: session.shotsLeft });
       if (!session.completed && session.shotsLeft > 0) {
         const pick = (lines: string[]): string => lines[shotQuips++ % lines.length] as string;
         // Stuck where the caddie no longer points: once, a nudge to ask (the answer escalates).
@@ -1034,6 +1084,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
 
   const onComplete = (): void => {
     if (!houseDef) return;
+    ptEnd('end', { cleared: true });
     const stars = houseStars(houseDef, session.shotsUsed);
     const next = store.completeHouse(houseDef, session.shotsUsed, stars);
     persist();
@@ -1097,6 +1148,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
 
   const onFail = (): void => {
     if (!houseDef) return;
+    ptEnd('end', { cleared: false });
     const { down, total } = session.world.roofSections();
     window.setTimeout(() => {
       app.play('fail');
@@ -1238,6 +1290,8 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       if (kind === 'challenge') actions.append(h('button', { class: 'btn ghost', text: 'Challenges', onClick: () => (s.close(), app.go('challenges')) }));
     }
     actions.append(h('button', { class: 'btn ghost', text: 'Home', onClick: () => (s.close(), app.go('classic-golf')) }));
+    // ?playtest only: the session's record, downloaded as a file (playtest.ts).
+    if (ptLog) actions.append(h('button', { class: 'btn ghost', text: `Save playtest log (${ptLog.entries.length})`, onClick: () => ptLog.download() }));
     const body = h('div', { class: 'sheet-body dd dd-sheet' }, h('h2', { text: 'Paused' }), h('p', { class: 'dd-lede', text: houseDef ? `${houseDef.number} · ${houseDef.name}` : level.title }), toggle('Sound', 'sound'), toggle('Vibration', 'haptics'), toggle('Reduce motion', 'reducedMotion'), actions);
     const s = sheet(body, () => {
       paused = false;
@@ -1254,6 +1308,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   const restart = (): void => {
     endPull();
     document.querySelectorAll('.sheet-wrap').forEach((s) => s.remove());
+    ptEnd('leave');
     session = build();
     if (kind !== 'house') store.started(level);
     wire();
@@ -1268,6 +1323,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     resultShown = false;
     roofBefore = 0;
     stuck = 0;
+    ptStart();
     roofShouted = 0;
     hypeAt = 0;
     booms = 0;
@@ -1407,6 +1463,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   };
 
   wire();
+  ptStart();
   renderAll();
   if (kind === 'challenge') openIntro();
   if (houseDef) {
@@ -1471,6 +1528,10 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       return shotAt(session.world, ball, aim.target, pull, session.mods()).reach;
     },
     hidden,
+    /** The ?playtest record, or null. */
+    get playtest() {
+      return ptLog;
+    },
   };
 
   // The range is never quite still: a gust every few seconds, overlapping so it does not cut out.
@@ -1480,6 +1541,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   return {
     el,
     destroy: () => {
+      ptEnd('leave');
       persist();
       window.clearInterval(perfTimer);
       window.clearInterval(windTimer);

@@ -13,7 +13,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "icons": "node scripts/generate-icons.mjs",
-    "smoke": "node scripts/golf-smoke.mjs && node scripts/golf/house-smoke.mjs && node scripts/golf/caddie-touch-smoke.mjs",
+    "smoke": "node scripts/golf-smoke.mjs && node scripts/golf/house-smoke.mjs && node scripts/golf/caddie-touch-smoke.mjs && node scripts/golf/playtest-smoke.mjs",
     "tune": "vitest run --config scripts/vitest.tune.config.ts --disableConsoleIntercept scripts/tune",
     "check": "pnpm typecheck && pnpm test && pnpm build",
     "probe": "vitest run --config scripts/foreman/vitest.config.ts --disableConsoleIntercept scripts/foreman/probe",
