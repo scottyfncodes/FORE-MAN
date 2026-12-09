@@ -100,10 +100,9 @@ const driver = {
       return false;
     };
     // A finger on the button's centre and off again (W3C touch actions), as a thumb does.
-    const box = await exec('const r = arguments[0].getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)];', [el]);
     try {
       await wd('POST', S('/actions'), { actions: [{ type: 'pointer', id: 'finger', parameters: { pointerType: 'touch' }, actions: [
-        { type: 'pointerMove', duration: 0, origin: 'viewport', x: box[0], y: box[1] },
+        { type: 'pointerMove', duration: 0, origin: { [ELEMENT]: el[ELEMENT] }, x: 0, y: 0 },
         { type: 'pointerDown', button: 0 }, { type: 'pause', duration: 60 }, { type: 'pointerUp', button: 0 },
       ] }] });
       await wd('DELETE', S('/actions')).catch(() => {});
