@@ -1,6 +1,7 @@
 import { audio, type Cue, type Variant } from './audio/audio';
-import { SaveStore, type SaveData } from './game/save';
+import { pickStorage, SaveStore, type SaveData } from './game/save';
 import { GolfStore } from './golf/save';
+import { PLAYTEST_HOUSES, playtestFlags } from './golf/ui/playtest';
 import { clear, h, haptic } from './ui/dom';
 
 export type ScreenName = 'title' | 'classic-golf' | 'levels' | 'houses' | 'challenges' | 'golf' | 'golf-settings';
@@ -30,7 +31,12 @@ export class App {
   constructor(root: HTMLElement, store = new SaveStore()) {
     this.root = root;
     this.store = store;
-    this.golf = new GolfStore();
+    // A ?playtest page plays on a progress of its own, kept in this tab only (it lasts through the
+    // address edit that switches condition and goes when the tab closes), with the playtest houses
+    // open. The browser's own golf progress (houses, records, balls found) is never read or written,
+    // so a session on a participant's phone leaves their game as it was, private tab or not.
+    // (Settings such as Sound stay shared, as anywhere on the site.)
+    this.golf = playtestFlags(location.search).houses ? new GolfStore(pickStorage('session'), PLAYTEST_HOUSES) : new GolfStore();
     this.applySettings();
     const unlock = (): void => this.audio.unlock();
     window.addEventListener('pointerdown', unlock, { passive: true });

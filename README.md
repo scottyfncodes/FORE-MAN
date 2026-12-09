@@ -13,8 +13,8 @@ Add it to your iPhone Home Screen (Share → Add to Home Screen) for full-screen
 - **Stars.** One for reaching the goal in budget, two for doing it at par, three for beating par. Par is what a careful bot manages with standard balls alone, so three stars takes something smarter: a gas chain, a special ball, a better read of the structure.
 - **A ball knocks a hole, not a chip.** In the campaign a standard ball takes out a patch of wall. Take the wrong patch and nothing follows. Take the bricks under a lintel, a corner, or a porch column and the load above has nowhere to go.
 - **Chain reactions.** Falling pieces hit hard and heavy ones send a shock into what they land on. Red gas bottles go off a beat after they are hit and set off any bottle in reach.
-- **Inspect** (X) turns the house into a load map from the live solver: pale parts carry little, orange to deep red parts are near their limit, and roof sections redden as their wall support runs out. Aim and it marks the patch your shot would knock out and, in teal, everything that rests on it.
-- **Ask the caddie** (C) for a hint and the caddie lights one spot a shot from the tee can reach that the roof depends on most, with how many roof sections lean on it. Nothing is lit unless you ask.
+- **Inspect** (X) turns the house into a load map from the live solver: pale parts carry little, orange to deep red parts are near their limit, and roof sections redden as their wall support runs out. Aim and a white mark shows what the ball hits first (a wall, a gas bottle, a bench), with the patch it would knock out. Solid teal is what that takes down with it; light teal is what could follow if a gas bottle goes. The reading settles once you hold the aim still for a moment. The caddie reads the same forecast, and it is a likely outcome, not a promise.
+- **Ask the caddie** (C) and the help fades as the street goes on. On the first two houses the caddie lights the spot the roof depends on most. On houses 3 to 5 it only says where to look and why. From house 6 it judges the shot you have lined up, and when it would not keep that shot it says which way the better one lies ("Try higher, and further left."), never where. On houses 3 to 5, two shots in a row with no roof down send you to the spot whose roof comes down from the structure alone, not from a gamble on the gas. Nothing is lit unless you ask, and asking never costs a star.
 - **Special balls are hidden in the bricks.** Break the right brick and a Power, Superball, Multiball, Heavy or Charge ball pops into your bag.
 
 ## Modes
@@ -40,7 +40,8 @@ pnpm typecheck    # tsc --noEmit
 pnpm build        # production build to dist/
 pnpm check        # all three
 pnpm par          # a greedy bot plays every house for its roof and records its line (sets par)
-pnpm compare      # par lines, a player who only follows the caddie, and seeded off-target players: roof sections per house
+pnpm compare      # par lines, then three players per house: one who follows the caddie, one who scans with Inspect, one who shoots blind
+pnpm fidelity     # Inspect and the caddie vs what falls: first contact, on-yellow accuracy, solid vs light teal, stability
 pnpm preview && pnpm smoke   # headless iPhone runs
 ```
 

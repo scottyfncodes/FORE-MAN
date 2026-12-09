@@ -1,7 +1,7 @@
-import { predict, solveAim } from '../sim/aim';
-import { BALLS, type BallId } from '../sim/balls';
+import { predict, solveAim, type Prediction } from '../sim/aim';
+import { BALLS, type BallDef, type BallId } from '../sim/balls';
 import { DEG } from '../sim/math';
-import { NO_MODS, type Shot, type ShotMods, type WeakPoint, type World } from '../sim/world';
+import { NO_MODS, drain, isRoofSection, type Shot, type ShotMods, type WeakPoint, type World } from '../sim/world';
 import { powerFor } from './controls';
 
 export interface AimedShot {
@@ -69,8 +69,8 @@ export function pickTarget(world: World, r: Ray): { x: number; y: number; z: num
  * around it, before anything else. A spot hidden behind a corner or seen
  * edge-on is no use to point at.
  */
-export function reachableWeakPoints(world: World, max = 3): CaddieSpot[] {
-  const job = reachableWeakPointsSteps(world, max);
+export function reachableWeakPoints(world: World, max = 3, mods: ShotMods = NO_MODS): CaddieSpot[] {
+  const job = reachableWeakPointsSteps(world, max, mods);
   for (;;) {
     const r = job.next();
     if (r.done) return r.value;
@@ -81,6 +81,16 @@ export function reachableWeakPoints(world: World, max = 3): CaddieSpot[] {
 export interface CaddieSpot extends WeakPoint {
   /** What the ball knocks out where it lands (World.impactPatch). */
   patch: number[];
+  /** The part the ball actually meets there (it can outlast the blow, as a lintel does). */
+  struck: number;
+  /** Roof sections that only come down if a gas bottle goes (Projection.roofChained). */
+  roofChained: number;
+  /** Gas bottles that go: knocked out, or set off on the way. */
+  gas: number;
+  /** Parts the roof rests on that go (Projection.roofSupport). */
+  roofSupport: number;
+  /** Roof sections that still come down without a bottle set off by falling masonry (World.forecastWithoutMasonrySteps): the tie-break between spots rated the same. */
+  roofSure: number;
 }
 
 /**
@@ -88,26 +98,155 @@ export interface CaddieSpot extends WeakPoint {
  * best dozen, in the house's own order (roof first), are each played out as
  * the standard ball at a full pull: it has to land on the spot, or the patch
  * around it, and land square enough to knock out at least half of that patch.
- * A spot the tee can only graze is no use to point at.
+ * A spot the tee can only graze is no use to point at. The ones left are then
+ * judged again, by World.forecast on the patch that shot really knocks out:
+ * the same prediction Inspect shows for that aim, so the two always agree.
  */
-export function* reachableWeakPointsSteps(world: World, max = 3): Generator<void, CaddieSpot[], void> {
+export function* reachableWeakPointsSteps(world: World, max = 3, mods: ShotMods = NO_MODS): Generator<void, CaddieSpot[], void> {
   const ranked = yield* world.weakPointsSteps(12);
-  const out: CaddieSpot[] = [];
+  const out: Array<CaddieSpot & { weight: number }> = [];
   const reach = world.punch > 1 ? 0.46 * world.punch * 0.55 : 0.35;
   for (const wp of ranked) {
-    if (out.length >= max) break;
     const p = world.parts[wp.part];
     if (!p) continue;
-    const aimed = shotAt(world, 'standard', p, 1);
+    const aimed = shotAt(world, 'standard', p, 1, mods);
     if (!aimed.reach) continue;
-    const pr = predict(world, aimed.shot);
+    yield;
+    const pr = predict(world, aimed.shot, mods);
     const c = pr.contact;
     const v = pr.velocity;
     if (c && v && Math.hypot(c.px - p.x, c.py - p.y, c.pz - p.z) <= reach) {
-      const patch = world.impactPatch(c, v.x, v.y, v.z, BALLS.standard);
-      if (patch.length && patch.length * 2 >= world.punchPatch(c.part.id).length) out.push({ ...wp, patch });
+      const patch = world.impactPatch(c, v.x, v.y, v.z, BALLS.standard, mods.damage);
+      if (patch.length && patch.length * 2 >= world.punchPatch(c.part.id).length) {
+        const f = yield* world.forecastSteps(patch);
+        const gas = [...patch, ...f.parts].filter((id) => !!world.parts[id]?.volatile).length;
+        // Without a bottle going, falling masonry has nothing to set off: the same roof.
+        const roofSure = gas && f.roof ? (yield* world.forecastWithoutMasonrySteps(patch)).roof : f.roof;
+        out.push({ part: wp.part, count: f.count, roof: f.roof, weight: f.weight, roofSupport: f.roofSupport, patch, struck: c.part.id, roofChained: f.roofChained, gas, roofSure });
+      }
     }
     yield;
   }
-  return out;
+  // Same order as the house's own ranking, on what the real shot does: roof first. Between spots
+  // with the same roof, the one that needs no bottle set off by falling masonry (the guess in the
+  // chain that is right about half the time) comes first.
+  out.sort((a, b) => b.roof - a.roof || b.roofSure - a.roofSure || b.roofSupport - a.roofSupport || b.weight - a.weight);
+  return out.slice(0, max).map(({ weight: _, ...spot }) => spot);
+}
+
+/** What the ball meets first: nothing, the house, a gas bottle, or something else (a bench, a mailbox, furniture). */
+export type FirstHit = 'none' | 'house' | 'gas' | 'object';
+
+/** Where an aimed shot first lands and what it knocks out there: cheap enough to work out on every aim change. */
+export interface ImpactView {
+  hit: FirstHit;
+  /** The part the ball meets first (-1 for none). */
+  struck: number;
+  /** Where it meets it. */
+  at: { x: number; y: number; z: number } | null;
+  /** What it is, in words, when it is not a plain part of the house ('roof tiles', 'garden bench'). */
+  label: string;
+  /** What the ball knocks out there (World.impactPatch): the rule the game applies to whatever it hits. */
+  patch: number[];
+}
+
+/** What Inspect shows for the shot being aimed. */
+export interface InspectView extends ImpactView {
+  /** What goes from the structure alone (support lost, overload): expected to fall. House parts and gas bottles. */
+  sure: number[];
+  /** What only goes once a gas bottle does: could follow. */
+  chained: number[];
+  /** sure and chained together. */
+  threatened: number[];
+  /** Roof sections among threatened, and how many of them only with the gas. */
+  roof: number;
+  roofChained: number;
+  /** Of roofChained, those that only come down if masonry falling on a bottle sets it off (the one guess in the chain, World.forecastWithoutMasonrySteps). */
+  roofMasonry: number;
+}
+
+/** Plain words for a part: lower case unless it is an initialism (TV stays TV). */
+const named = (label: string | undefined, fallback: string): string => {
+  const l = label ?? fallback;
+  return /^[A-Z]{2}/.test(l) ? l : l.charAt(0).toLowerCase() + l.slice(1);
+};
+
+/**
+ * Where the flight first touches something, and what the ball knocks out
+ * there. Whatever it hits, the patch is the one the game applies (a ball with
+ * punch takes the pieces around anything it hits), so a shot that meets a gas
+ * bottle or a bench first is read too, not waved off.
+ */
+export function impactView(world: World, pr: Prediction | null, def: BallDef, damage = 1): ImpactView {
+  const c = pr?.contact;
+  const v = pr?.velocity;
+  if (!c || !v) return { hit: 'none', struck: -1, at: null, label: '', patch: [] };
+  const p = c.part;
+  const hit: FirstHit = p.volatile ? 'gas' : p.house ? 'house' : 'object';
+  const label = p.kind === 'tile' ? 'roof tiles' : hit === 'house' ? '' : named(p.label, p.kind);
+  return { hit, struck: p.id, at: { x: c.px, y: c.py, z: c.pz }, label, patch: world.impactPatch(c, v.x, v.y, v.z, def, damage) };
+}
+
+/** Inspect's reading of an impact, in steps (World.forecastSteps), so the play screen can spread it over frames. */
+export function* inspectSteps(world: World, impact: ImpactView): Generator<void, InspectView, void> {
+  const none = { ...impact, sure: [], chained: [], threatened: [], roof: 0, roofChained: 0, roofMasonry: 0 };
+  if (!impact.patch.length) return none;
+  const f = yield* world.forecastSteps(impact.patch);
+  const counts = (id: number): boolean => {
+    const q = world.parts[id];
+    return !!q && (q.house || !!q.volatile);
+  };
+  const chainedSet = new Set(f.chained);
+  const threatened = f.parts.filter(counts);
+  const sureRoof = f.roofChained ? (yield* world.forecastWithoutMasonrySteps(impact.patch)).roof : f.roof;
+  return {
+    ...impact,
+    sure: threatened.filter((id) => !chainedSet.has(id)),
+    chained: threatened.filter((id) => chainedSet.has(id)),
+    threatened,
+    roof: threatened.filter((id) => isRoofSection(world.parts[id]!)).length,
+    roofChained: f.roofChained,
+    roofMasonry: Math.min(f.roofChained, Math.max(0, f.roof - sureRoof)),
+  };
+}
+
+/**
+ * Inspect's reading of an aimed shot: what the ball meets first, the patch it
+ * knocks out there and World.forecast on that patch, the same prediction the
+ * caddie ranks its spots by, split into what is expected to fall and what
+ * could follow if a gas bottle goes.
+ */
+export function inspectShot(world: World, pr: Prediction | null, def: BallDef, damage = 1): InspectView {
+  return drain(inspectSteps(world, impactView(world, pr, def, damage)));
+}
+
+const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * Inspect's line for a reading: what the ball hits when it is not the house,
+ * what is expected to come down, and, kept apart, what could follow if the
+ * gas goes. Never asks for an aim at the house when the shot is on it.
+ */
+export function inspectNote(world: World, v: InspectView, reach = true): string {
+  if (v.hit === 'none') return reach ? 'The ball does not hit anything on this line.' : 'The ball drops short of the house. Pull harder.';
+  const P = world.parts;
+  const first = v.hit === 'gas' ? 'The ball hits a gas bottle first. ' : v.hit === 'object' || v.label ? `The ball hits the ${v.label} first. ` : '';
+  const out = v.patch.filter((id) => P[id]!.house).length;
+  if (!v.patch.length) return v.hit === 'house' && !v.label ? 'That hit only glances off. Pull harder or find a straighter line.' : `${first}It glances off.`;
+  if (v.hit === 'object' && !out && !v.threatened.length && !v.patch.some((id) => P[id]!.volatile)) return `${first}Inspect cannot see past it.`;
+  const sure = v.sure.filter((id) => !P[id]!.volatile).length;
+  const roofSure = v.roof - v.roofChained;
+  const chained = v.chained.filter((id) => !P[id]!.volatile).length;
+  const bottles = [...v.patch, ...v.threatened].filter((id) => !!P[id]!.volatile).length;
+  const base = sure
+    ? `This brings down ${plural(sure, 'piece')}${roofSure ? `, including ${roofSure === 1 ? 'a roof section' : `${roofSure} roof sections`}` : ''}.`
+    : out
+      ? `This knocks out ${plural(out, 'piece')}. ${bottles ? 'The wall itself holds.' : 'Nothing looks likely to follow. The wall around it carries the load.'}`
+      : '';
+  const gasGoes = v.roofMasonry === v.roofChained ? 'If falling bricks set off the gas' : 'If the gas goes';
+  const gas = !bottles ? ''
+    : v.roofChained ? `${gasGoes}, ${plural(v.roofChained, roofSure ? 'more roof section' : 'roof section', roofSure ? 'more roof sections' : 'roof sections')} could follow.`
+    : chained ? `If the gas goes, ${plural(chained, 'more piece', 'more pieces')} could follow.`
+    : bottles === 1 ? 'A gas bottle could go off.' : `${bottles} gas bottles could go off.`;
+  return `${first}${[base, gas].filter(Boolean).join(' ')}`.trim();
 }

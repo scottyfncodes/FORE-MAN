@@ -2,6 +2,7 @@ import { PALETTES, roofSectionCount, tankSpots, type HouseSpec } from '../sim/ho
 import { house, oldPatch, reinforced, yardBasic, yardParty, type LevelDef, type Objective } from '../sim/levels';
 import { Rng, hashString } from '../sim/math';
 import type { Part } from '../sim/parts';
+import type { CaddieMode } from './caddie';
 import type { SpecialId } from './rewards';
 
 /**
@@ -26,6 +27,8 @@ export interface HouseDef {
   shots: number;
   /** Shots a good player needs: what a careful bot does with standard balls alone. */
   par: number;
+  /** How much the caddie gives away here (see CaddieMode): the shot on the first houses, where to look next, then only a judgement. */
+  caddie: CaddieMode;
   /** Special balls hidden in its bricks, and the kinds they can be. */
   hidden: number;
   pool: SpecialId[];
@@ -57,6 +60,7 @@ export const HOUSES: HouseDef[] = [
     roof: 3,
     shots: 4,
     par: 2,
+    caddie: 'point',
     hidden: 3,
     pool: ['power'],
   },
@@ -70,6 +74,7 @@ export const HOUSES: HouseDef[] = [
     roof: 2,
     shots: 5,
     par: 3,
+    caddie: 'point',
     hidden: 3,
     pool: ['power', 'heavy'],
   },
@@ -83,6 +88,7 @@ export const HOUSES: HouseDef[] = [
     roof: 6,
     shots: 6,
     par: 4,
+    caddie: 'explain',
     hidden: 4,
     pool: ['power', 'heavy', 'super'],
   },
@@ -96,6 +102,7 @@ export const HOUSES: HouseDef[] = [
     roof: 6,
     shots: 6,
     par: 4,
+    caddie: 'explain',
     hidden: 4,
     pool: ['power', 'heavy', 'super'],
   },
@@ -109,6 +116,7 @@ export const HOUSES: HouseDef[] = [
     roof: 4,
     shots: 3,
     par: 1,
+    caddie: 'explain',
     hidden: 5,
     pool: ['power', 'heavy', 'super', 'multi'],
   },
@@ -122,6 +130,7 @@ export const HOUSES: HouseDef[] = [
     roof: 8,
     shots: 4,
     par: 2,
+    caddie: 'judge',
     hidden: 5,
     pool: ['power', 'heavy', 'super', 'multi'],
   },
@@ -135,6 +144,7 @@ export const HOUSES: HouseDef[] = [
     roof: 8,
     shots: 4,
     par: 2,
+    caddie: 'judge',
     hidden: 6,
     pool: ['power', 'heavy', 'super', 'multi', 'blast'],
   },
@@ -148,6 +158,7 @@ export const HOUSES: HouseDef[] = [
     roof: 8,
     shots: 4,
     par: 2,
+    caddie: 'judge',
     hidden: 6,
     pool: ['power', 'heavy', 'super', 'multi', 'blast'],
   },
@@ -161,6 +172,7 @@ export const HOUSES: HouseDef[] = [
     roof: 8,
     shots: 4,
     par: 2,
+    caddie: 'judge',
     hidden: 7,
     pool: ['power', 'heavy', 'super', 'multi', 'blast'],
   },
@@ -174,6 +186,7 @@ export const HOUSES: HouseDef[] = [
     roof: 8,
     shots: 4,
     par: 2,
+    caddie: 'judge',
     hidden: 8,
     pool: ['power', 'heavy', 'super', 'multi', 'blast'],
     wind: { x: 0.4, z: 0 },

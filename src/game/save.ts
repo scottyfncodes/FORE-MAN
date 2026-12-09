@@ -184,10 +184,13 @@ class MemoryStorage implements StorageLike {
   }
 }
 
-/** Picks localStorage when it works (Safari private mode can throw). */
-export function pickStorage(): StorageLike {
+/**
+ * Picks localStorage when it works (Safari private mode can throw). 'session' picks this tab's
+ * sessionStorage instead: it lasts through reloads of the tab and goes when the tab closes.
+ */
+export function pickStorage(kind: 'local' | 'session' = 'local'): StorageLike {
   try {
-    const ls = globalThis.localStorage;
+    const ls = kind === 'session' ? globalThis.sessionStorage : globalThis.localStorage;
     if (!ls) return new MemoryStorage();
     const probe = `${SAVE_KEY}:probe`;
     ls.setItem(probe, '1');

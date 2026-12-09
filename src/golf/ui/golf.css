@@ -295,14 +295,56 @@
   background: #231d17;
 }
 
+/* Two columns of keys: where the ball hits and what it knocks out, then what follows, sure and less sure. */
+.dd-legend-keys {
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: start;
+  gap: 5px 18px;
+  margin-top: 6px;
+  font-family: var(--head);
+  font-weight: 800;
+  font-size: 11.5px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--dd-ink-2);
+}
+
+.dd-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
 .dd-legend-key.rests {
-  background: #23978f;
-  margin-left: 8px;
+  background: #177d75;
+}
+
+/* Could follow if the gas goes: the same teal, much lighter, so it reads as the same idea, less sure. */
+.dd-legend-key.chain {
+  background: #a3ded5;
+  box-shadow: inset 0 0 0 1px rgba(23, 125, 117, 0.45);
+}
+
+/* Where the ball hits: the mark drawn on the house. */
+.dd-legend-key.hit {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #231d17;
+  box-shadow: 0 0 0 2px #fff, 0 0 0 3px var(--dd-line);
 }
 
 .dd-legend-note {
   margin-top: 6px;
   color: var(--dd-ink);
+  transition: opacity 0.12s ease;
+}
+
+/* The aim is moving: the line is about the last spot until the reading settles. */
+.dd-legend-note.settling {
+  opacity: 0.5;
 }
 
 /* While inspecting, the pieces that only report (score, hidden balls) step aside. */
@@ -854,6 +896,66 @@
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--dd-ink-2);
+}
+
+/* ?playtest only: the facilitator's summary. */
+.pt-house {
+  border-top: 1px solid var(--dd-line);
+  padding-top: 10px;
+}
+
+.pt-house h3 {
+  font-family: var(--head);
+  font-weight: 800;
+  font-size: 15px;
+  text-transform: uppercase;
+  margin-bottom: 6px;
+}
+
+.pt-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+.pt-row b {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The attempts line is a sentence: it wraps; a count never does. */
+.pt-row b.pt-long {
+  white-space: normal;
+}
+
+.pt-note {
+  font-size: 13px;
+  color: var(--dd-ink-2);
+  padding-left: 10px;
+}
+
+.pt-record summary {
+  font-weight: 700;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.pt-record pre {
+  max-height: 50vh;
+  overflow: auto;
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  word-break: break-all;
+  background: var(--dd-paper-2);
+  padding: 8px;
+  border-radius: 8px;
 }
 
 .dd-lede {
@@ -1560,4 +1662,20 @@ html:has(.dd-title) body {
 
 .dd-nowrap {
   white-space: nowrap;
+}
+
+/* ?perf: timings for measuring on a device. Out of the way, never in the way of a touch. */
+.dd-perf {
+  position: absolute;
+  left: calc(env(safe-area-inset-left) + 8px);
+  top: 42%;
+  margin: 0;
+  padding: 4px 6px;
+  border-radius: 8px;
+  background: rgba(20, 16, 12, 0.78);
+  color: #f4efe6;
+  font: 9px/1.3 ui-monospace, Menlo, monospace;
+  opacity: 0.85;
+  pointer-events: none;
+  z-index: 50;
 }
