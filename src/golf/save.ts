@@ -310,10 +310,10 @@ export class GolfStore {
 
 /** Which modes are open, and what opens them. */
 export const MODE_UNLOCK: Record<string, { after: string; label: string }> = {
-  sandbox: { after: 'c2', label: 'Finish level 02 to open the sandbox.' },
-  score: { after: 'c3', label: 'Finish level 03 to open Score Attack.' },
-  daily: { after: 'c4', label: 'Finish level 04 to open the Daily Challenge.' },
-  precision: { after: 'c6', label: 'Finish level 06 to open the Precision Challenges.' },
+  sandbox: { after: 'c2', label: 'Finish Mind the Gap to open the sandbox.' },
+  score: { after: 'c3', label: 'Finish Window Shopping to open Score Attack.' },
+  daily: { after: 'c4', label: 'Finish House Call to open the Daily Demo.' },
+  precision: { after: 'c6', label: 'Finish Bank Shot to open the Precision challenges.' },
 };
 
 export function modeOpen(store: GolfStore, mode: string): boolean {
