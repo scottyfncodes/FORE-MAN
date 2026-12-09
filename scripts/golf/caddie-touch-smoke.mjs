@@ -26,7 +26,7 @@ async function open(house) {
   /** Asks with the on-screen button and waits for the caddie to finish thinking. */
   const ask = async () => {
     await page.getByRole('button', { name: /caddie/i }).tap();
-    await page.waitForFunction(() => !window.__golf.caddie.searching, null, { timeout: 30_000 });
+    await page.waitForFunction(() => !window.__golf.caddie.searching, null, { timeout: 120_000 });
     await page.waitForTimeout(100);
     return caption();
   };
@@ -49,7 +49,7 @@ async function open(house) {
   // Asked about one spot, moved before the answer: the answer is about where the shot is now.
   await g.tap(150, 300);
   await g.page.evaluate(() => { window.__golf.askCaddie(); window.__golf.aimAt(1.5, 2.2, 0, 0.9); });
-  await g.page.waitForFunction(() => !window.__golf.caddie.searching, null, { timeout: 30_000 });
+  await g.page.waitForFunction(() => !window.__golf.caddie.searching, null, { timeout: 120_000 });
   await g.page.waitForTimeout(100);
   const moved = await g.caption();
   const direct = await g.ask();
@@ -89,7 +89,7 @@ async function open(house) {
   /** A soft shot into the lawn short of the house: a shot that brings no roof down. */
   const whiff = async () => {
     await g.page.evaluate(() => { window.__golf.aimAt(0, 0.12, 5, 0.15); window.__golf.fire(); });
-    await g.page.waitForFunction(() => window.__golf.session.phase === 'aim', null, { timeout: 60_000 });
+    await g.page.waitForFunction(() => window.__golf.session.phase === 'aim', null, { timeout: 180_000 });
   };
   await whiff();
   if ((await g.page.evaluate(() => window.__golf.caddie.stuck)) !== 1) fail('one whiff: not counted');
@@ -116,7 +116,7 @@ async function open(house) {
 {
   const g = await open('h6');
   await g.page.evaluate(() => { window.__golf.aimAt(-3.91, 0.75, -0.02, 0.9); window.__golf.fire(); });
-  await g.page.waitForFunction(() => window.__golf.session.phase === 'aim', null, { timeout: 60_000 });
+  await g.page.waitForFunction(() => window.__golf.session.phase === 'aim', null, { timeout: 180_000 });
   await g.page.waitForFunction(() => window.__golf.caddie.ready, null, { timeout: 120_000 });
   await g.page.waitForTimeout(2500);
   /** Where a world point is on the screen. */

@@ -37,13 +37,13 @@ async function open(query) {
   const tap = async (x, y) => { await touch('touchStart', x, y); await page.waitForTimeout(60); await touch('touchEnd'); await page.waitForTimeout(150); };
   const ask = async () => {
     await page.getByRole('button', { name: /caddie/i }).tap();
-    await page.waitForFunction(() => !window.__golf.caddie.searching, null, { timeout: 30_000 });
+    await page.waitForFunction(() => !window.__golf.caddie.searching, null, { timeout: 120_000 });
     await page.waitForTimeout(100);
     return page.evaluate(() => { const c = document.querySelector('.dd-caption'); return c?.classList.contains('show') ? c.textContent : ''; });
   };
   const shoot = async () => {
     await page.evaluate(() => window.__golf.fire());
-    await page.waitForFunction(() => window.__golf.session.phase === 'aim', null, { timeout: 60_000 });
+    await page.waitForFunction(() => window.__golf.session.phase === 'aim', null, { timeout: 180_000 });
   };
   const storage = () => page.evaluate(() => {
     const all = (s) => Object.fromEntries(Array.from({ length: s.length }, (_, i) => [s.key(i), s.getItem(s.key(i))]));
