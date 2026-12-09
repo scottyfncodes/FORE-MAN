@@ -15,5 +15,8 @@ export default defineConfig({
     include: ['tests/**/*.test.ts'],
     exclude: ['tests/**/*.local.test.ts', 'node_modules/**'],
     environment: 'node',
+    // Many tests run the physics and the caddie's search on whole houses: seconds each, and about
+    // twice as long on a CI runner. A hung test still fails; a slow runner no longer does.
+    testTimeout: 30_000,
   },
 });
