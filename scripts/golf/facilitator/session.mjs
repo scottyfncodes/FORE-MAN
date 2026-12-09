@@ -79,7 +79,11 @@ export async function runFacilitatorSession(driver, { base, sheetMarkdown, log =
     if (end) await wait(() => !!document.querySelector('.sheet-wrap .dd-kicker'), [], 'the end-of-house sheet', 10_000);
     return end ? await over() : '';
   };
-  const pause = async () => { await tap('^Pause$'); return buttons(); };
+  const pause = async () => {
+    await tap('^Pause$');
+    await wait(() => [...document.querySelectorAll('.sheet-actions button')].some((b) => b.textContent.trim() === 'Resume'), [], 'the pause menu to open', 15_000);
+    return buttons();
+  };
 
   /** Reads the Playtest summary as it is on screen, opens The record, and goes back to the game. */
   const readSummary = async (shotName) => {
@@ -101,6 +105,8 @@ export async function runFacilitatorSession(driver, { base, sheetMarkdown, log =
     });
     if (shotName) await driver.screenshot(`${shotName}-summary`);
     await tap('^The record$');
+    // Opening it brings it up into view (smoothly, unless Reduce motion is on): wait for it, as a person would.
+    await wait(() => { const p = document.querySelector('.pt-record pre'); const r = p && p.getBoundingClientRect(); return !!r && r.height > 40 && r.top < window.innerHeight; }, [], 'the record to come into view', 5000).catch(() => {});
     const rec = await driver.js(() => {
       const d = document.querySelector('.pt-record');
       const pre = d.querySelector('pre');

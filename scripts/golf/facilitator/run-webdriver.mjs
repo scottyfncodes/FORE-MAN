@@ -107,10 +107,15 @@ const driver = {
   async tap(source) {
     const el = await exec(`const e = (${FIND.toString()})(arguments[0]); if (e) { window.__tapSeen = false; e.addEventListener('click', () => { window.__tapSeen = true; }, { once: true, capture: true }); } return e;`, [source]);
     if (!el || !el[ELEMENT]) throw new Error(`no button matching /${source}/`);
+    // Whether the press arrived: the button's own click listener saw it, or the page navigated away
+    // (a new document has no flag). A page too busy to answer is not taken as a yes: keep asking, for
+    // up to 15 answers or 30 seconds.
     const reached = async () => {
-      for (let i = 0; i < 15; i++) {
-        const seen = await exec('return window.__tapSeen !== false;').catch(() => true); // navigated away: it was seen
-        if (seen) return true;
+      const until = Date.now() + 30_000;
+      for (let answers = 0; answers < 15 && Date.now() < until; ) {
+        const seen = await exec('return window.__tapSeen === undefined ? true : window.__tapSeen;').catch(() => null);
+        if (seen === true) return true;
+        if (seen === false) answers++;
         await new Promise((r) => setTimeout(r, 100));
       }
       return false;

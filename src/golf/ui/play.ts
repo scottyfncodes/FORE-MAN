@@ -1345,13 +1345,19 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       );
     };
     const judged = summarize(ptLog.entries).filter((x) => ptLog.entries.some((e) => e.house === x.house && e.type === 'start' && e.caddie === 'judge'));
+    // The record opens at the foot of the summary: bring it up into view, or on a phone tapping
+    // it would seem to do nothing.
+    const record = h('details', { class: 'pt-record' }, h('summary', { text: 'The record' }), h('pre', { text: ptLog.json() }));
+    record.addEventListener('toggle', () => {
+      if (record.open) record.scrollIntoView({ block: 'start', behavior: calm() ? 'auto' : 'smooth' });
+    });
     const body = h(
       'div',
       { class: 'sheet-body dd dd-sheet pt-summary' },
       h('h2', { text: 'Playtest summary' }),
       h('p', { class: 'dd-lede', text: `Condition: ${ptLog.judge}. ${ptLog.entries.length} entries, kept on this page only. The record is never saved or sent; closing or reloading the tab discards it.` }),
       ...(judged.length ? judged.map(house) : [h('p', { class: 'dd-note', text: 'No judge house played on this page yet.' })]),
-      h('details', { class: 'pt-record' }, h('summary', { text: 'The record' }), h('pre', { text: ptLog.json() })),
+      record,
       h('div', { class: 'sheet-actions stack' }, h('button', { class: 'btn primary', text: 'Back to the game', onClick: () => s.close() })),
     );
     const s = sheet(body, () => {
