@@ -63,7 +63,18 @@ async function wd(method, path, body) {
   return json.value;
 }
 
-const created = await wd('POST', '/session', { capabilities: { alwaysMatch: capabilities } });
+// Starting Safari in a freshly booted simulator sometimes times out on the first try: try three times.
+let created;
+for (let attempt = 1; ; attempt++) {
+  try {
+    created = await wd('POST', '/session', { capabilities: { alwaysMatch: capabilities } });
+    break;
+  } catch (e) {
+    if (attempt === 3) throw e;
+    console.log(`  session not created (attempt ${attempt}): ${String(e).slice(0, 200)}; trying again`);
+    await new Promise((r) => setTimeout(r, 15_000));
+  }
+}
 const sid = created.sessionId;
 const caps = created.capabilities ?? {};
 const S = (p) => `/session/${sid}${p}`;

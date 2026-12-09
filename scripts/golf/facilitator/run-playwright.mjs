@@ -58,7 +58,29 @@ const driver = {
     const handle = await page.evaluateHandle(([find, s]) => (0, eval)(`(${find})`)(s), [FIND.toString(), source]);
     const el = handle.asElement();
     if (!el) throw new Error(`no button matching /${source}/`);
-    await el.tap({ timeout: 10_000 });
+    // A person waits for the screen to stop shaking before tapping. After a big collapse the HUD
+    // rattles for each wave of debris, and a software-rendered CI browser draws few frames a
+    // second, so wait (up to a minute) until the button has held still for half a second.
+    await el.evaluate((e) => new Promise((done) => {
+      const t0 = performance.now();
+      let last = '';
+      let since = t0;
+      const tick = () => {
+        const r = e.getBoundingClientRect();
+        const now = performance.now();
+        const key = `${r.x.toFixed(1)},${r.y.toFixed(1)},${r.width.toFixed(1)},${r.height.toFixed(1)}`;
+        if (key !== last) { last = key; since = now; }
+        if (now - since >= 500 || now - t0 > 60_000) done();
+        else setTimeout(tick, 50);
+      };
+      tick();
+    }));
+    try {
+      await el.tap({ timeout: 30_000 });
+    } catch (e) {
+      await page.screenshot({ path: join(OUT, `tap-failed-${source.replace(/\W+/g, '_')}.png`) }).catch(() => {});
+      throw e;
+    }
   },
   async screenshot(name) {
     await page.screenshot({ path: join(OUT, `${name}.png`) });

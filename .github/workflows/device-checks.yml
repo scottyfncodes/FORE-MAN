@@ -85,6 +85,11 @@ jobs:
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
+          # Safari's first launch on a fresh simulator does one-time setup that can outlast
+          # safaridriver's connection timeout: launch it once and close it before the run.
+          xcrun simctl launch "$UDID" com.apple.mobilesafari || true
+          sleep 20
+          xcrun simctl terminate "$UDID" com.apple.mobilesafari || true
       - name: Serve the build and start safaridriver
         run: |
           pnpm preview --port 4173 --strictPort > preview.log 2>&1 &
