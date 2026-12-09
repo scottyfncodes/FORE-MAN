@@ -1,8 +1,9 @@
 name: Device checks
 
-# The playtest acceptance gate, run by machines on every pull request: the scripted facilitator
-# session (scripts/golf/facilitator) in Chromium and WebKit on an emulated iPhone, in Mobile
-# Safari on the iOS Simulator, and on a real iPhone on BrowserStack when credentials are set.
+# The scripted facilitator session (scripts/golf/facilitator) in Chromium and WebKit on an
+# emulated iPhone, on every pull request. Mobile Safari on the iOS Simulator and a real iPhone on
+# BrowserStack run only when started by hand (Actions > Device checks > Run workflow): GitHub's
+# macOS runners failed too often for infrastructure reasons to gate every pull request.
 on:
   pull_request:
   workflow_dispatch:
@@ -58,6 +59,7 @@ jobs:
           retention-days: 14
 
   ios-simulator:
+    if: github.event_name == 'workflow_dispatch'
     name: Mobile Safari, iOS Simulator
     runs-on: macos-15
     timeout-minutes: 60
@@ -124,6 +126,7 @@ jobs:
           retention-days: 14
 
   ios-real-device:
+    if: github.event_name == 'workflow_dispatch'
     name: Real iPhone (BrowserStack; skipped, not passed, without credentials)
     runs-on: ubuntu-latest
     timeout-minutes: 40
