@@ -57,12 +57,17 @@ if (TARGET === 'browserstack') {
 }
 
 async function wd(method, path, body) {
-  const res = await fetch(`${hub}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  // A command Safari never answers fails the run instead of hanging it (starting a session can be slow).
+  const signal = AbortSignal.timeout(method === 'POST' && path === '/session' ? 300_000 : 120_000);
+  const res = await fetch(`${hub}${path}`, { method, headers, signal, body: body === undefined ? undefined : JSON.stringify(body) });
   const json = await res.json().catch(() => ({}));
   if (!res.ok || (json.value && json.value.error)) throw new Error(`${method} ${path}: ${res.status} ${JSON.stringify(json.value ?? json).slice(0, 300)}`);
   return json.value;
 }
 
+// A whole run, session start included, takes about 15 minutes in the simulator. Past 40, stop with what was logged so far,
+// before the CI job's own limit cuts it off with no output.
+setTimeout(() => { console.log('FAIL the run took longer than 40 minutes; stopped'); process.exit(1); }, 40 * 60_000).unref();
 // Starting Safari in a freshly booted simulator sometimes times out on the first try: try three times.
 let created;
 for (let attempt = 1; ; attempt++) {
