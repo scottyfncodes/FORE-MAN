@@ -3,7 +3,7 @@ import { h } from '../../ui/dom';
 import { ICON } from '../../ui/icons';
 import { sheet } from '../../ui/screens/common';
 import { isCancel, pullFrom } from '../game/controls';
-import { getHouse, hiddenBalls, houseLevel, houseStars, roofJob, type HouseDef } from '../game/houses';
+import { HOUSES, getHouse, hiddenBalls, houseLevel, houseStars, roofJob, type HouseDef } from '../game/houses';
 import { TAG_LABEL, TAG_ORDER, type ShotTag, type Tier } from '../game/quality';
 import { SPECIALS, stash, type SpecialId } from '../game/rewards';
 import { ESCALATE_AFTER, EXPLAIN_NOTHING, aimFace, caddieArea, explainLine, judgeLine, lean, pointLine, pointLit, surest, type CaddieMode, type Judged } from '../game/caddie';
@@ -235,7 +235,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   const chainNum = h('b');
   const chainEl = h('div', { class: 'dd-chain', 'aria-hidden': 'true' }, h('span', { text: 'Chain' }), chainNum);
   const banner = h('div', { class: 'dd-banner', role: 'status' });
-  const coach = h('div', { class: 'dd-coach hidden', 'aria-hidden': 'true' }, h('span', { class: 'dd-coach-hand' }), h('b', { text: 'Touch a spot, pull back, let go' }));
+  const coach = h('div', { class: 'dd-coach hidden', 'aria-hidden': 'true' }, h('span', { class: 'dd-coach-hand' }), h('b', {}, 'Touch a spot,', h('br'), 'pull back, let go'));
 
   // The pull: a band from where the thumb went down to where it is, a power ring, and the number.
   const SVGNS = 'http://www.w3.org/2000/svg';
@@ -684,6 +684,8 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     if (t) aim.target = t;
     aimedOnce = true;
     keyAim = true;
+    // The house's intro gives way once the player starts aiming: on the big houses it covers the ridge.
+    hint.classList.add('gone');
     drag = { id: ev.pointerId, x0: ev.clientX, y0: ev.clientY, armed: false };
     el.classList.add('pulling');
     predDirty = true;
@@ -758,6 +760,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     if (handled) {
       keyAim = true;
       aimedOnce = true;
+      hint.classList.add('gone');
       predDirty = true;
       ev.preventDefault();
     }
@@ -1089,7 +1092,10 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     if (!houseDef) return;
     ptEnd('end', { cleared: true });
     const stars = houseStars(houseDef, session.shotsUsed);
+    const streetWasDone = store.streetDone;
     const next = store.completeHouse(houseDef, session.shotsUsed, stars);
+    // The last roof on the street, the first time: the campaign is over, and it should feel it.
+    const finale = !streetWasDone && store.streetDone;
     persist();
     window.setTimeout(() => {
       app.play('houseDown');
@@ -1097,23 +1103,27 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       renderer.fx.shake = Math.min(1, renderer.fx.shake + 0.5);
       el.classList.add('celebrate');
       const clutch = session.shotsLeft === 0;
-      const word = clutch ? 'CLUTCH' : stars === 3 ? 'HERO SHOT' : stars === 2 ? 'ROOF IS DOWN' : 'DOWN. EVENTUALLY.';
-      const stamp = h('div', { class: `dd-stamp${stars === 3 || clutch ? ' gold' : ''}`, 'aria-hidden': 'true' }, h('b', { text: word }), h('span', { text: houseDef.name }));
+      const word = finale ? 'STREET IS DOWN' : clutch ? 'CLUTCH' : stars === 3 ? 'HERO SHOT' : stars === 2 ? 'ROOF IS DOWN' : 'DOWN. EVENTUALLY.';
+      const stamp = h('div', { class: `dd-stamp${stars === 3 || clutch || finale ? ' gold' : ''}`, 'aria-hidden': 'true' }, h('b', { text: word }), h('span', { text: finale ? `All ${HOUSES.length} houses` : houseDef.name }));
       el.append(stamp);
-      confetti(stars === 3 ? 90 : stars === 2 ? 55 : 24);
+      confetti(finale ? 110 : stars === 3 ? 90 : stars === 2 ? 55 : 24);
+      if (finale) window.setTimeout(() => (app.play('total'), confetti(60)), 900);
       flash('rgba(255,214,102,0.5)');
       rattle(true);
       if (stars === 3) window.setTimeout(() => (app.play('total'), confetti(60)), 700);
       window.setTimeout(() => {
         stamp.remove();
         el.classList.remove('celebrate');
-        showHouseDone(next, stars);
-      }, 1900);
+        if (finale) showStreetDone();
+        else showHouseDone(next, stars);
+      }, finale ? 2600 : 1900);
     }, 900);
   };
 
   /** The caddie: dry, unimpressed, on your side. */
-  let quips = 0;
+  // Where the caddie's lines start: by house and how often it has been played, so a run of par
+  // finishes does not hear the same line every time.
+  let quips = (houseDef ? store.houseIndex(houseDef.id) : 0) + (houseRec?.shots ?? 0);
   const caddie = (kind: 'three' | 'two' | 'one' | 'fail'): string => {
     const lines = {
       three: ['That will play.', 'I would not have hit that. Glad you did.', 'Do not let it go to your head.'],
@@ -1142,7 +1152,36 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     const actions = h('div', { class: 'sheet-actions stack' });
     if (next) actions.append(h('button', { class: 'btn primary lg', onClick: () => (s.close(), app.go('golf', { id: next.id })) }, h('span', { text: `Next house` })));
     actions.append(h('button', { class: `btn ${next ? 'ghost' : 'primary'}`, text: stars < 3 ? 'Go again for more stars' : 'Play it again', onClick: () => (s.close(), restart()) }));
+    if (!next) actions.append(h('button', { class: 'btn ghost', text: 'The Street', onClick: () => (s.close(), app.go('houses')) }));
     playtestActions(actions, () => s.close(), true);
+    body.append(actions);
+    const s = sheet(body, () => {
+      modal = false;
+      renderAll();
+    });
+  };
+
+  /** The whole street is down, the first time: the tally, and where the stars still are. */
+  const showStreetDone = (): void => {
+    if (!houseDef) return;
+    modal = true;
+    const total = store.streetStars;
+    const most = HOUSES.length * 3;
+    const chase = store.nextForStars;
+    const short = HOUSES.filter((x) => (store.data.campaign.houses[x.id]?.stars ?? 0) < 3).length;
+    const body = h(
+      'div',
+      { class: 'sheet-body dd dd-sheet' },
+      h('p', { class: 'dd-kicker', text: `The Street · all ${HOUSES.length} houses down` }),
+      h('h2', { text: 'Job done' }),
+      h('p', { class: 'dd-quote', text: total === most ? 'Every roof, every star. I have nothing to add, and I always have something to add.' : 'Ten roofs with a golf club. I will tell the boss it was a wrecking ball.' }),
+      h('p', { class: 'dd-total' }, h('b', { text: `${total}` }), h('span', { text: ` of ${most} stars` })),
+      h('p', { class: 'dd-lede', text: total === most ? 'Every house at its best. The Daily Demo has a new house each day.' : `${short} house${short === 1 ? '' : 's'} still ${short === 1 ? 'has' : 'have'} a star in ${short === 1 ? 'it' : 'them'}. Fewer shots earn it.` }),
+    );
+    const actions = h('div', { class: 'sheet-actions stack' });
+    if (chase && total < most) actions.append(h('button', { class: 'btn primary lg', onClick: () => (s.close(), app.go('golf', { id: chase.id })) }, h('span', { text: 'Go for three stars' }), h('small', { text: `House ${chase.number} · ${chase.name}` })));
+    actions.append(h('button', { class: `btn ${total < most ? 'ghost' : 'primary lg'}`, text: 'The Street', onClick: () => (s.close(), app.go('houses')) }));
+    actions.append(h('button', { class: 'btn ghost', text: 'Home', onClick: () => (s.close(), app.go('title')) }));
     body.append(actions);
     const s = sheet(body, () => {
       modal = false;
@@ -1226,11 +1265,13 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     const s = sheet(body, undefined, false);
   };
 
-  const dailyHistory = (): HTMLElement => {
+  /** The last week of daily bests, once there is more than today's to compare. */
+  const dailyHistory = (): HTMLElement | null => {
     const days = Object.entries(store.data.daily)
       .filter(([, r]) => r.bestScore > 0)
       .sort((a, b) => (a[0] < b[0] ? 1 : -1))
       .slice(0, 7);
+    if (days.length < 2) return null;
     const top = Math.max(1, ...days.map(([, r]) => r.bestScore));
     return h(
       'div',

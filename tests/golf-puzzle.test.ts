@@ -180,6 +180,23 @@ describe('save v2', () => {
     expect(rec).toMatchObject({ bestIn: 6, stars: 2 });
   });
 
+  it('knows when the street is down, how many stars it holds, and where the next star is', () => {
+    const store = new GolfStore(new Mem());
+    expect(store.streetDone).toBe(false);
+    expect(store.streetStars).toBe(0);
+    expect(store.nextForStars?.id).toBe('h1');
+    HOUSES.forEach((h, i) => {
+      store.enterHouse(h);
+      store.completeHouse(h, 3, i === 0 ? 2 : 3);
+      expect(store.streetDone).toBe(i === HOUSES.length - 1);
+    });
+    expect(store.streetStars).toBe(HOUSES.length * 3 - 1);
+    expect(store.nextForStars?.id).toBe('h1');
+    store.completeHouse(h1, 2, 3);
+    expect(store.streetStars).toBe(HOUSES.length * 3);
+    expect(store.nextForStars).toBeUndefined();
+  });
+
   it('keeps the economy across a reload, clears house damage left by older versions, and reset clears the rest', () => {
     const mem = new Mem();
     mem.setItem(legacyHouseKey('h1'), '{"v":1}');

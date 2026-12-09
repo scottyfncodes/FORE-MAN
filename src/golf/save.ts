@@ -207,6 +207,21 @@ export class GolfStore {
     this.save();
   }
 
+  /** Stars earned across the street, out of 3 a house. */
+  get streetStars(): number {
+    return HOUSES.reduce((n, h) => n + (this.data.campaign.houses[h.id]?.stars ?? 0), 0);
+  }
+
+  /** Every house on the street has had its roof job done. */
+  get streetDone(): boolean {
+    return HOUSES.every((h) => this.data.campaign.houses[h.id]?.done);
+  }
+
+  /** The first house that still has a star in it, if any. */
+  get nextForStars(): HouseDef | undefined {
+    return HOUSES.find((h) => (this.data.campaign.houses[h.id]?.stars ?? 0) < 3);
+  }
+
   /** The roof job is done: records the shots and opens the next house. Returns the next house, if any. */
   completeHouse(h: HouseDef, used = 0, stars = 0): HouseDef | undefined {
     const rec = this.houseRec(h.id);
@@ -295,10 +310,10 @@ export class GolfStore {
 
 /** Which modes are open, and what opens them. */
 export const MODE_UNLOCK: Record<string, { after: string; label: string }> = {
-  sandbox: { after: 'c2', label: 'Finish level 02 to open the sandbox.' },
-  score: { after: 'c3', label: 'Finish level 03 to open Score Attack.' },
-  daily: { after: 'c4', label: 'Finish level 04 to open the Daily Challenge.' },
-  precision: { after: 'c6', label: 'Finish level 06 to open the Precision Challenges.' },
+  sandbox: { after: 'c2', label: 'Finish Mind the Gap to open the sandbox.' },
+  score: { after: 'c3', label: 'Finish Window Shopping to open Score Attack.' },
+  daily: { after: 'c4', label: 'Finish House Call to open the Daily Demo.' },
+  precision: { after: 'c6', label: 'Finish Bank Shot to open the Precision challenges.' },
 };
 
 export function modeOpen(store: GolfStore, mode: string): boolean {

@@ -36,7 +36,9 @@ function starLabel(stars: number, par: number): string {
  */
 export function golfTitleScreen(app: App): ScreenInstance {
   const store = app.golf;
-  const hd = store.currentHouse;
+  // Once the whole street is down, the title points at the next house with a star still in it.
+  const done = store.streetDone;
+  const hd = (done && store.nextForStars) || store.currentHouse;
   const rec = store.houseRec(hd.id);
   const stars = rec.stars ?? 0;
   const level = houseLevel(hd);
@@ -64,7 +66,7 @@ export function golfTitleScreen(app: App): ScreenInstance {
       h(
         'button',
         { class: 'dd-house-line', 'aria-label': 'All houses', onClick: () => (app.play('tap'), app.go('houses')) },
-        h('span', { class: 'dd-kicker', text: `House ${hd.number} of ${HOUSES.length}` }),
+        h('span', { class: 'dd-kicker', text: done ? `The Street · ${store.streetStars} of ${HOUSES.length * 3} stars` : `House ${hd.number} of ${HOUSES.length}` }),
         h('b', { text: hd.name }),
         h('span', { class: 'dd-house-obj' }, h('span', { text: roofJob(hd) }), h('span', { class: 'dd-house-count', text: starLabel(stars, hd.par) })),
         h('span', { class: 'dd-obj-bar' }, h('i', { class: 'dd-obj-fill', style: `transform:scaleX(${stars / 3})` })),
@@ -120,7 +122,7 @@ export function golfHousesScreen(app: App): ScreenInstance {
       ),
     );
   };
-  const el = h('main', { class: 'screen dd dd-page' }, pageHead(app, 'The Street'), h('p', { class: 'dd-page-lede', text: 'Each house is bigger than the last. Bring its roof down inside the shot budget to open the next; fewer shots earn more stars. Every attempt starts on a standing house.' }), h('ol', { class: 'dd-rows' }, ...HOUSES.map(row)));
+  const el = h('main', { class: 'screen dd dd-page' }, pageHead(app, 'The Street'), h('p', { class: 'dd-page-lede', text: 'Each house is bigger than the last. Bring its roof down inside the shot budget to open the next; fewer shots earn more stars. Every attempt starts on a standing house.' }), store.streetStars ? h('p', { class: 'dd-page-tally', text: `${store.streetStars} of ${HOUSES.length * 3} stars${store.streetDone ? ' · every house down' : ''}` }) : null, h('ol', { class: 'dd-rows' }, ...HOUSES.map(row)));
   return { el };
 }
 
