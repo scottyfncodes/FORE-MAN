@@ -1265,11 +1265,13 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     const s = sheet(body, undefined, false);
   };
 
-  const dailyHistory = (): HTMLElement => {
+  /** The last week of daily bests, once there is more than today's to compare. */
+  const dailyHistory = (): HTMLElement | null => {
     const days = Object.entries(store.data.daily)
       .filter(([, r]) => r.bestScore > 0)
       .sort((a, b) => (a[0] < b[0] ? 1 : -1))
       .slice(0, 7);
+    if (days.length < 2) return null;
     const top = Math.max(1, ...days.map(([, r]) => r.bestScore));
     return h(
       'div',
