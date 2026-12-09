@@ -27,6 +27,10 @@ export async function runFacilitatorSession(driver, { base, sheetMarkdown, log =
   };
   const url = (q) => `${base}${q}`;
 
+  // How long to wait for the game itself (a house to build, a shot to settle, the caddie to
+  // answer) before calling it hung. A ceiling, not a target: software-rendered CI browsers can
+  // take minutes; how long things really take is measured and reported separately.
+  const GAME = 300_000;
   const wait = async (fn, args, what, timeout = 120_000) => {
     const until = Date.now() + timeout;
     for (;;) {
@@ -51,7 +55,7 @@ export async function runFacilitatorSession(driver, { base, sheetMarkdown, log =
   };
   const enterHouse = async (no) => {
     await tap(`^House ${no},`);
-    await wait((n) => !!window.__golf && window.__golf.caddie.ready && window.__golf.session.phase === 'aim' && (document.querySelector('.dd-hud-title')?.textContent ?? '').startsWith(n), [no], `house ${no}`);
+    await wait((n) => !!window.__golf && window.__golf.caddie.ready && window.__golf.session.phase === 'aim' && (document.querySelector('.dd-hud-title')?.textContent ?? '').startsWith(n), [no], `house ${no}`, GAME);
     return driver.js(() => { const i = window.__golf.session.world.info; return { W: i.W, wallTop: i.wallTop, box: i.interior, shots: window.__golf.session.shotsLeft }; });
   };
   const aimAt = (a, pull) => driver.js((x, y, z, p) => window.__golf.aimAt(x, y, z, p), a.x, a.y, a.z, pull);
@@ -60,8 +64,7 @@ export async function runFacilitatorSession(driver, { base, sheetMarkdown, log =
   const ask = async () => {
     const t0 = Date.now();
     await driver.tap('^Caddie$');
-    // How fast the caddie answers is measured, not gated, here: software-rendered CI browsers are slow.
-    await wait(() => !window.__golf.caddie.searching, [], 'the caddie', 180_000);
+    await wait(() => !window.__golf.caddie.searching, [], 'the caddie', GAME);
     waits.push(Date.now() - t0);
     await sleep(120);
     const said = await caption();
@@ -71,8 +74,7 @@ export async function runFacilitatorSession(driver, { base, sheetMarkdown, log =
   const over = () => driver.js(() => { const k = document.querySelector('.sheet-wrap .dd-kicker'); return k ? k.textContent : ''; });
   const shoot = async () => {
     await driver.js(() => window.__golf.fire());
-    // Ceiling, not a target: a software-rendered CI browser can take minutes over one collapse (as in the smoke runs).
-    await wait(() => window.__golf.session.phase === 'aim', [], 'the shot to settle', 180_000);
+    await wait(() => window.__golf.session.phase === 'aim', [], 'the shot to settle', GAME);
     const end = await driver.js(() => window.__golf.session.completed || window.__golf.session.shotsLeft === 0);
     if (end) await wait(() => !!document.querySelector('.sheet-wrap .dd-kicker'), [], 'the end-of-house sheet', 10_000);
     return end ? await over() : '';
@@ -184,7 +186,7 @@ export async function runFacilitatorSession(driver, { base, sheetMarkdown, log =
       // A first shot straight away, then the aim the participant starts asking from.
       await aimAt(opening.shot, opening.shot.pull);
       await shoot();
-      await wait(() => window.__golf.caddie.ready, [], 'the caddie after the opening shot');
+      await wait(() => window.__golf.caddie.ready, [], 'the caddie after the opening shot', GAME);
       a = opening.aim;
     }
     if (midSummary) {
