@@ -924,6 +924,12 @@
 .pt-row b {
   text-align: right;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The attempts line is a sentence: it wraps; a count never does. */
+.pt-row b.pt-long {
+  white-space: normal;
 }
 
 .pt-note {

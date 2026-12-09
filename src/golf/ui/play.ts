@@ -1141,6 +1141,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     const actions = h('div', { class: 'sheet-actions stack' });
     if (next) actions.append(h('button', { class: 'btn primary lg', onClick: () => (s.close(), app.go('golf', { id: next.id })) }, h('span', { text: `Next house` })));
     actions.append(h('button', { class: `btn ${next ? 'ghost' : 'primary'}`, text: stars < 3 ? 'Go again for more stars' : 'Play it again', onClick: () => (s.close(), restart()) }));
+    playtestActions(actions, () => s.close(), true);
     body.append(actions);
     const s = sheet(body, () => {
       modal = false;
@@ -1167,6 +1168,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       const actions = h('div', { class: 'sheet-actions stack' });
       actions.append(h('button', { class: 'btn primary lg', onClick: () => (s.close(), restart()) }, h('span', { text: 'Try again' })));
       actions.append(h('button', { class: 'btn ghost', text: 'Houses', onClick: () => (s.close(), app.go('houses')) }));
+      playtestActions(actions, () => s.close(), false);
       body.append(actions);
       const s = sheet(body, () => {
         modal = false;
@@ -1301,6 +1303,16 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   };
 
   /**
+   * ?playtest: when a house ends, the way back to the houses list (a cleared house otherwise
+   * offers only the next house, which a playtest does not play) and, when the session is
+   * recorded, the summary, so the facilitator need not know to tap past the sheet to pause.
+   */
+  const playtestActions = (actions: HTMLElement, close: () => void, houses: boolean): void => {
+    if (houses && playtestFlags(location.search).houses) actions.append(h('button', { class: 'btn ghost', text: 'All houses', onClick: () => (close(), app.go('houses')) }));
+    if (ptLog) actions.append(h('button', { class: 'btn ghost', text: `Playtest summary (${ptLog.entries.length})`, onClick: () => (close(), showPlaytest()) }));
+  };
+
+  /**
    * ?playtest: what the facilitator copies onto the observation sheet, worked out from the record
    * in this page, and the record itself to look through. Nothing is saved or sent: closing the
    * tab discards it all.
@@ -1309,7 +1321,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     if (!ptLog) return;
     paused = true;
     const pct = (n: number, d: number): string => (d ? `${n} of ${d} (${Math.round((100 * n) / d)}%)` : '0 of 0');
-    const row = (k: string, v: string): HTMLElement => h('div', { class: 'pt-row' }, h('span', { text: k }), h('b', { text: v }));
+    const row = (k: string, v: string): HTMLElement => h('div', { class: 'pt-row' }, h('span', { text: k }), h('b', { text: v, class: v.length > 18 ? 'pt-long' : '' }));
     const house = (x: HouseSummary): HTMLElement => {
       const def = getHouse(x.house);
       const results = x.results.map((r) => `${r.attempt}: ${r.open ? 'in progress' : r.cleared === null ? 'left' : r.cleared ? 'cleared' : 'not cleared'}, ${r.shots} shot${r.shots === 1 ? '' : 's'}, ${r.roof} roof down`).join('; ');

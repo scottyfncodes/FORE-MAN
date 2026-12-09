@@ -1,0 +1,185 @@
+name: Device checks
+
+# The playtest acceptance gate, run by machines on every pull request: the scripted facilitator
+# session (scripts/golf/facilitator) in Chromium and WebKit on an emulated iPhone, in Mobile
+# Safari on the iOS Simulator, and on a real iPhone on BrowserStack when credentials are set.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: device-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Emulated iPhone 13 (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm exec playwright install --with-deps ${{ matrix.browser }}
+      - name: Serve the build
+        run: |
+          pnpm preview --port 4173 --strictPort > preview.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:4173/FOREMAN/ > /dev/null && exit 0; sleep 1; done
+          cat preview.log; exit 1
+      - name: Phone smoke runs
+        if: matrix.browser == 'chromium'
+        run: pnpm smoke
+      - name: Facilitator session
+        env:
+          BROWSER: ${{ matrix.browser }}
+          OUT: facilitator-report/${{ matrix.browser }}
+        run: node scripts/golf/facilitator/run-playwright.mjs
+      - name: Report
+        if: always()
+        run: |
+          [ -f facilitator-report/${{ matrix.browser }}/report.json ] && node scripts/golf/facilitator/summary.mjs facilitator-report/${{ matrix.browser }}/report.json "${{ matrix.browser }} (Playwright, emulated iPhone 13)" >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: facilitator-${{ matrix.browser }}
+          path: facilitator-report/${{ matrix.browser }}
+          retention-days: 14
+
+  ios-simulator:
+    name: Mobile Safari, iOS Simulator
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Boot an iPhone simulator
+        id: sim
+        run: |
+          xcrun simctl list runtimes
+          UDID=$(xcrun simctl list devices available -j | node -e '
+            const d = JSON.parse(require("fs").readFileSync(0, "utf8")).devices;
+            const ios = Object.keys(d).filter((k) => /SimRuntime\.iOS-/.test(k)).sort((a, b) => {
+              const v = (k) => k.split("iOS-")[1].split("-").map(Number);
+              const [x, y] = [v(a), v(b)];
+              return (y[0] - x[0]) || ((y[1] ?? 0) - (x[1] ?? 0));
+            });
+            for (const k of ios) { const p = d[k].find((x) => /^iPhone \d+$/.test(x.name)) ?? d[k].find((x) => /^iPhone/.test(x.name)); if (p) { console.log(p.udid); console.error(k, p.name); break; } }')
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+      - name: Serve the build and start safaridriver
+        run: |
+          pnpm preview --port 4173 --strictPort > preview.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:4173/FOREMAN/ > /dev/null && break; sleep 1; done
+          sudo safaridriver --enable
+          safaridriver -p 4444 > safaridriver.log 2>&1 &
+          sleep 3
+          echo "RUN_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Facilitator session in Mobile Safari
+        env:
+          TARGET: simulator
+          SIM_UDID: ${{ steps.sim.outputs.udid }}
+          OUT: facilitator-report/ios-simulator
+        run: node scripts/golf/facilitator/run-webdriver.mjs
+      - name: Nothing left on the simulated iPhone
+        if: always()
+        run: |
+          [ -f facilitator-report/ios-simulator/report.json ] || exit 1
+          node scripts/golf/facilitator/scan-simulator.mjs facilitator-report/ios-simulator/report.json "$RUN_STARTED"
+      - name: Report
+        if: always()
+        run: |
+          [ -f facilitator-report/ios-simulator/report.json ] && node scripts/golf/facilitator/summary.mjs facilitator-report/ios-simulator/report.json "Mobile Safari, iOS Simulator (safaridriver)" >> "$GITHUB_STEP_SUMMARY" || true
+          tail -50 safaridriver.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: facilitator-ios-simulator
+          path: |
+            facilitator-report/ios-simulator
+            safaridriver.log
+          retention-days: 14
+
+  ios-real-device:
+    name: Real iPhone (BrowserStack)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
+      BROWSERSTACK_ACCESS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Credentials
+        id: creds
+        run: |
+          if [ -n "$BROWSERSTACK_USERNAME" ] && [ -n "$BROWSERSTACK_ACCESS_KEY" ]; then echo "set=true" >> "$GITHUB_OUTPUT"; else
+            echo "set=false" >> "$GITHUB_OUTPUT"
+            echo "### Real iPhone (BrowserStack)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Not run: BROWSERSTACK_USERNAME and BROWSERSTACK_ACCESS_KEY are not set on this repository. Real-device acceptance is **not** established." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: pnpm/action-setup@v4
+        if: steps.creds.outputs.set == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.creds.outputs.set == 'true'
+        with:
+          node-version: 22
+          cache: pnpm
+      - if: steps.creds.outputs.set == 'true'
+        run: pnpm install --frozen-lockfile && pnpm build
+      - name: Serve the build
+        if: steps.creds.outputs.set == 'true'
+        run: |
+          pnpm preview --port 4173 --strictPort > preview.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:4173/FOREMAN/ > /dev/null && exit 0; sleep 1; done
+          exit 1
+      - uses: browserstack/github-actions/setup-env@master
+        if: steps.creds.outputs.set == 'true'
+        with:
+          username: ${{ secrets.BROWSERSTACK_USERNAME }}
+          access-key: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
+          build-name: FOREMAN ${{ github.head_ref || github.ref_name }} ${{ github.sha }}
+          project-name: FOREMAN
+      - uses: browserstack/github-actions/setup-local@master
+        if: steps.creds.outputs.set == 'true'
+        with:
+          local-testing: start
+          local-identifier: random
+      - name: Facilitator session on a real iPhone
+        if: steps.creds.outputs.set == 'true'
+        env:
+          TARGET: browserstack
+          OUT: facilitator-report/real-iphone
+          BS_BUILD: FOREMAN ${{ github.sha }}
+        run: node scripts/golf/facilitator/run-webdriver.mjs
+      - uses: browserstack/github-actions/setup-local@master
+        if: always() && steps.creds.outputs.set == 'true'
+        with:
+          local-testing: stop
+      - name: Report
+        if: always() && steps.creds.outputs.set == 'true'
+        run: |
+          [ -f facilitator-report/real-iphone/report.json ] && node scripts/golf/facilitator/summary.mjs facilitator-report/real-iphone/report.json "Real iPhone (BrowserStack)" >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.creds.outputs.set == 'true'
+        with:
+          name: facilitator-real-iphone
+          path: facilitator-report/real-iphone
+          retention-days: 30
