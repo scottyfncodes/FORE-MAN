@@ -56,9 +56,13 @@ export async function runFacilitatorSession(driver, { base, sheetMarkdown, log =
   };
   const aimAt = (a, pull) => driver.js((x, y, z, p) => window.__golf.aimAt(x, y, z, p), a.x, a.y, a.z, pull);
   const caption = () => driver.js(() => { const c = document.querySelector('.dd-caption'); return c && c.classList.contains('show') ? c.textContent : ''; });
+  const waits = [];
   const ask = async () => {
+    const t0 = Date.now();
     await driver.tap('^Caddie$');
-    await wait(() => !window.__golf.caddie.searching, [], 'the caddie', 60_000);
+    // How fast the caddie answers is measured, not gated, here: software-rendered CI browsers are slow.
+    await wait(() => !window.__golf.caddie.searching, [], 'the caddie', 180_000);
+    waits.push(Date.now() - t0);
     await sleep(120);
     const said = await caption();
     heard.push(said);
@@ -329,6 +333,10 @@ export async function runFacilitatorSession(driver, { base, sheetMarkdown, log =
     errors.push(String(e && e.stack ? e.stack : e));
     check('-', 'the session ran to the end', false, String(e));
     try { await driver.screenshot('error'); } catch { /* nothing more to show */ }
+  }
+  if (waits.length) {
+    const w = [...waits].sort((x, y) => x - y);
+    check('-', `caddie answer time, tap to answer (measured, not gated): median ${w[w.length >> 1]} ms, slowest ${w[w.length - 1]} ms over ${w.length} asks`, true);
   }
   if (driver.extraChecks) for (const c of await driver.extraChecks(records)) check(c.step, c.id, c.ok, c.detail);
   // A step with no check is a step not done: never a silent pass.

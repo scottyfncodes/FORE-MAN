@@ -1,6 +1,6 @@
 # Playtest: the judging caddie on a phone
 
-**Status: measures locked, targets provisional. Not yet run with people. No participant session until a facilitator dry run on a real iPhone in Safari has passed (the acceptance gate in [Before the first session](#before-the-first-session)).** The three measures and how each is scored are fixed. The two thresholds, 80% comprehension and 70% actionability, are approved provisional usability targets, not established or validated criteria. Every other number is reported with no bar (see [Scoring](#scoring-measures-locked-targets-provisional)).
+**Status: measures locked, targets provisional. Not yet run with people. No participant session until the automated acceptance gate, including its real-device layer, has passed (see [Before the first session](#before-the-first-session)).** The three measures and how each is scored are fixed. The two thresholds, 80% comprehension and 70% actionability, are approved provisional usability targets, not established or validated criteria. Every other number is reported with no bar (see [Scoring](#scoring-measures-locked-targets-provisional)).
 
 Record each session on the [observation sheet](observation-sheet.md).
 
@@ -153,19 +153,41 @@ Corner verdicts count toward these bars like any other lean: a scheduled probe p
 
 ## Before the first session
 
-### Acceptance gate: real-iPhone Safari dry run
+### Acceptance gate: automated on every pull request
 
-Everything automated has been checked on an emulated iPhone 13 in Chromium only, not in Safari on an iPhone. **No participant session is run until this dry run has passed.** It is run by a facilitator or independent tester, not by a participant and not by the product owner, on a physical iPhone in a private Safari tab against the address the sessions will use. Record the iPhone model, iOS version, date, tester and the result of each step; any failure blocks the playtest until it is fixed and the dry run is repeated.
+The gate used to be a facilitator dry run on a physical iPhone. It is now run by machines on every pull request (`.github/workflows/device-checks.yml`), so readiness is checked by default and not assigned to a person. **No participant session is run until every layer below has passed on the commit being played, including the real-device layer.**
 
-1. Open `?playtest&pulse=ignore` in a new private tab. **All houses** shows 1, 6, 8 and 10 open and the rest locked.
-2. Play house 6: line up a shot, ask the caddie, shoot. Pause shows **Playtest summary (n)** and no save or download button.
-3. Open the summary: the rows are readable at phone size, numbers show as "n of d (%)", an unfinished attempt shows "in progress".
-4. Tap **The record**: the JSON opens and scrolls inside the page. Tap **Back to the game**: the game carries on.
-5. Copy the rows onto a printed sheet. Every *Log evidence* column can be filled from the summary alone.
-6. Edit the address to `?playtest&judge=plain&pulse=ignore` in the same tab. The title is on house 6; **All houses** still shows 6, 8 and 10 open. Play house 8 and ask: the verdict carries no "Try ..." lean; the summary says "Condition: plain."
-7. Edit the address to `?playtest=norecord&pulse=ignore`. Houses 6, 8 and 10 are open; the pause menu has no **Playtest summary**.
-8. Close the private tab from the tabs view. Open Files: nothing new in Downloads, in On My iPhone or iCloud Drive, nor in Recently Deleted. At no point did a download prompt appear.
-9. Open the plain address (no `?playtest`) in a new private tab: only house 1 is open.
+The core is a scripted facilitator session (`scripts/golf/facilitator/session.mjs`): the nine steps below, plus the warm-up, a lean, plain, lean rotation and the decline path, played through the game's real buttons. The participant is a script that hears only the caddie's words ("Try lower, and further left.", "Try the right corner.") and moves the aim the way a person would, sometimes following and sometimes not, re-asking, changing only the pull and shooting. The facilitator part reads the Playtest summary off the screen, fills the observation sheet from it alone, and checks every number against an independent scoring of the record shown under **The record** (`scripts/golf/facilitator/score.mjs`, written from the rules in [Scoring](#scoring-measures-locked-targets-provisional), not from the game's code). One driver interface runs it everywhere:
+
+| Layer | Where it runs | What it establishes |
+|---|---|---|
+| Unit tests (`pnpm test`) | every push | The four approved scoring rules, pinned by tests. The independent scorer agrees with the game's summary on 3,000 random records and fails if any rule is broken. Every *Log evidence* column is a summary row. The matrix keeps exactly two provisional targets. No source file under `src/` can write a file, share, or reach the network. |
+| Emulated iPhone 13, Chromium and WebKit (Playwright) | CI, Linux; `pnpm facilitator` locally | The whole session with real touch taps, in Chromium and in WebKit, the engine under Safari. Also: no download, new window, off-site request or request body carrying the record at any point. |
+| Mobile Safari in the iOS Simulator (Apple's `safaridriver`) | CI, macOS | The same session in Mobile Safari on a simulated iPhone with the current iOS. Afterwards, every file of the simulated iPhone is searched for each record's unique start time, and every Downloads folder is listed. |
+| Safari on a real iPhone (BrowserStack) | CI, when `BROWSERSTACK_USERNAME` and `BROWSERSTACK_ACCESS_KEY` are set on the repository | The same session on physical hardware. **Not yet run:** no credentials are set, so the job skips and says so. It is never counted as passed. |
+
+The nine steps and how each is checked:
+
+1. A fresh private tab with `?playtest&pulse=ignore`: **All houses** shows 1, 6, 8 and 10 open and the rest locked; Pulse has opted the browser out.
+2. Play house 6 (ask, shoot, a corner verdict, follow it): **Pause** shows **Playtest summary (n)** and no save, download, export or share button. When the house ends, its sheet also offers the summary and **All houses**.
+3. The summary is legible at phone size (text 12 px or more, nothing wider than the screen, buttons 44 px or taller), counts read "n of d (%)", and an unfinished attempt reads "in progress".
+4. **The record** opens and scrolls inside the page, **Back to the game** closes the summary, and every summary row and corner note equals the independent scoring of that record. The record holds exactly what the participant heard, in order.
+5. Every *Log evidence* column is filled from the summary alone, and the 70% matrix row, added up from the copied counts, equals the records.
+6. Editing the address to plain in the same tab keeps houses 6, 8 and 10 open and returns to house 6. House 8 under plain carries no lean, and the summary says "Condition: plain." Switching back to the lean keeps them open; house 10 is played to its last shot.
+7. `?playtest=norecord`: the houses are open, the caddie still answers, no record is kept, and there is no **Playtest summary**.
+8. Nothing of any record in storage or cookies; no download, request or request body carrying it (Playwright); nothing of it anywhere on the simulated iPhone and nothing new in any Downloads folder (iOS Simulator).
+9. Without `?playtest`, a fresh tab opens only house 1.
+
+A step with no check fails the run. Screenshots of each summary and record are kept with each run's report (CI artifacts).
+
+#### What machines cannot establish here, and why
+
+- **Physical hardware.** Real-iPhone GPU and WebGL, the caddie's answer time on a phone's CPU, memory pressure that makes iOS reload a background tab, and how iOS Files and iCloud behave on a signed-in device. A simulator runs on a Mac's hardware, so it cannot show these. This needs a real device, not a person: the BrowserStack job does it once credentials exist. Opening an account is a cost and terms decision for the project owner; nothing here signs up for one. Until it runs, **real-device acceptance is not established**.
+- **The Files app on a real iPhone.** A web automation session cannot open Files, even on BrowserStack. That step rests on evidence that holds on any device: the code has no way to write a file (unit test), no engine ever started a download, and a full search of the simulated iPhone found nothing.
+- **A private tab.** WebDriver cannot open Safari's private browsing. The runs use a tab with its storage cleared, which is all a private tab changes for this page: the record only ever lives in the page's memory.
+- **What only people can judge** is the playtest itself, not its readiness: whether participants understand the caddie (the C, P, W scoring), whether consent is freely given, and whether the facilitator keeps pace copying numbers. These are the session's measures and safeguards, not gate steps.
+
+If no device service is available, the fallback is the same nine steps done by hand by a facilitator on a physical iPhone in a private Safari tab, recording the model, iOS version and each result. It is not the default.
 
 ### Also before the first session
 

@@ -72,6 +72,9 @@ console.log(`session ${sid}: ${caps.browserName} ${caps.browserVersion ?? ''} on
 const exec = (script, args = []) => wd('POST', S('/execute/sync'), { script, args });
 /** Taps that WebDriver delivered nowhere, pressed from the page instead: reported, never hidden. */
 const tapFallbacks = [];
+let touchTaps = 0;
+let clickTaps = 0;
+let touchError = '';
 const driver = {
   name: TARGET === 'browserstack' ? 'Safari on a real iPhone (BrowserStack)' : 'Mobile Safari in the iOS Simulator (safaridriver)',
   async open(url, { fresh = false } = {}) {
@@ -88,13 +91,29 @@ const driver = {
   async tap(source) {
     const el = await exec(`const e = (${FIND.toString()})(arguments[0]); if (e) { window.__tapSeen = false; e.addEventListener('click', () => { window.__tapSeen = true; }, { once: true, capture: true }); } return e;`, [source]);
     if (!el || !el[ELEMENT]) throw new Error(`no button matching /${source}/`);
-    await wd('POST', S(`/element/${el[ELEMENT]}/click`), {});
-    // Did the tap reach the button? If not, say why (what is under it) and press it from the page instead.
-    for (let i = 0; i < 10; i++) {
-      const seen = await exec('return window.__tapSeen !== false;').catch(() => true); // navigated away: it was seen
-      if (seen) return;
-      await new Promise((r) => setTimeout(r, 100));
+    const reached = async () => {
+      for (let i = 0; i < 15; i++) {
+        const seen = await exec('return window.__tapSeen !== false;').catch(() => true); // navigated away: it was seen
+        if (seen) return true;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return false;
+    };
+    // A finger on the button's centre and off again (W3C touch actions), as a thumb does.
+    const box = await exec('const r = arguments[0].getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)];', [el]);
+    try {
+      await wd('POST', S('/actions'), { actions: [{ type: 'pointer', id: 'finger', parameters: { pointerType: 'touch' }, actions: [
+        { type: 'pointerMove', duration: 0, origin: 'viewport', x: box[0], y: box[1] },
+        { type: 'pointerDown', button: 0 }, { type: 'pause', duration: 60 }, { type: 'pointerUp', button: 0 },
+      ] }] });
+      await wd('DELETE', S('/actions')).catch(() => {});
+      if (await reached()) { touchTaps++; return; }
+    } catch (e) {
+      if (!touchError) touchError = String(e).slice(0, 200);
     }
+    // Then a WebDriver element click.
+    await wd('POST', S(`/element/${el[ELEMENT]}/click`), {}).catch(() => {});
+    if (await reached()) { clickTaps++; return; }
     const why = await exec(`const e = (${FIND.toString()})(arguments[0]); if (!e) return 'gone'; const r = e.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return JSON.stringify({ rect: [r.left, r.top, r.width, r.height].map(Math.round), vw: innerWidth, vh: innerHeight, under: top ? top.tagName + '.' + top.className : null });`, [source]).catch((e) => String(e));
     tapFallbacks.push(`/${source}/ ${why}`);
     console.log(`  note: the WebDriver tap on /${source}/ did not reach the page (${why}); pressed from the page instead`);
@@ -108,7 +127,7 @@ const driver = {
     const ua = await exec('return navigator.userAgent;');
     return [
       { step: '-', id: 'ran in Mobile Safari (an iPhone user agent, not desktop WebKit)', ok: /iPhone/.test(ua) && /Mobile\/\w+/.test(ua) && /Safari\//.test(ua), detail: ua },
-      { step: '-', id: `taps delivered by WebDriver itself (${tapFallbacks.length} pressed from the page instead; see detail)`, ok: true, detail: tapFallbacks.join(' | ') },
+      { step: '-', id: `how buttons were pressed: ${touchTaps} by touch, ${clickTaps} by WebDriver click, ${tapFallbacks.length} from the page (WebDriver reached nothing)`, ok: true, detail: [touchError && `touch actions: ${touchError}`, ...tapFallbacks.slice(0, 5)].filter(Boolean).join(' | ') },
     ];
   },
 };
