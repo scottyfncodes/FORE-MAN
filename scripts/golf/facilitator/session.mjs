@@ -320,7 +320,7 @@ export async function runFacilitatorSession(driver, { base, sheetMarkdown, log =
     await enterHouse('06');
     await aimAt({ x: -1.5, y: 1.6, z: 0.02 }, 0.85);
     const w7 = await ask();
-    check(7, '?playtest=norecord: the caddie still judges with the lean', LEAN_WORDS.test(w7) || w7.length > 10, w7);
+    check(7, '?playtest=norecord: the caddie still judges with the lean', LEAN_WORDS.test(w7), w7);
     check(7, '?playtest=norecord: no record is kept', (await driver.js(() => window.__golf.playtest)) === null);
     const menu7 = await pause();
     check(7, '?playtest=norecord: the pause menu has no Playtest summary', !menu7.some((b) => /playtest/i.test(b)), menu7.join(' / '));

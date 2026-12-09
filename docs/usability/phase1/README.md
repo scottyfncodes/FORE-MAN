@@ -137,6 +137,6 @@ The findings above are unchanged. What changed since, measured with `pnpm fideli
 - Teal is split in two. Solid teal (what the hit brings down) fell 98% of the time across 650 shots. Light teal (what could follow if a gas bottle goes) fell 68%.
 - The reading settles 100 ms after the aim stops moving. The same patch read two ways gave the same forecast on all 335 checks.
 - The caddie points on houses 1 and 2, says where to look on houses 3 to 5, and judges the player's shot from house 6, adding which way the better shot lies when it would not keep the one lined up. On houses 3 to 5, after two shots in a row with no roof down, it sends the player to its surest spot until a shot brings roof down or the house is retried. Stars still depend only on shots.
-- A bot that follows the caddie as it now speaks clears 44 of 80 runs (was 66 of 80 when the caddie pointed on every house). A bot that scans with Inspect clears 10 of 10. A blind bot clears 19 of 80.
+- Before the judge's lean, a bot that followed the caddie cleared 44 of 80 runs (66 of 80 when the caddie pointed on every house). With the lean, see the bot results in [the judge playtest plan](../judge-playtest/README.md#bot-results-these-depend-on). A bot that scans with Inspect clears 10 of 10. A blind bot clears 19 of 80.
 
 Still open: house 5 (says 4, 3 fall), house 6 (on-yellow agreement 19 of 49) and house 9 (says 4, 2 fall); readings for shots that hit a gas bottle or a bench first are weak; gas bottles in the teal set are still not tinted.

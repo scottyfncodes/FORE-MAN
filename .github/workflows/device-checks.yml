@@ -92,6 +92,7 @@ jobs:
         run: |
           pnpm preview --port 4173 --strictPort > preview.log 2>&1 &
           for i in $(seq 1 30); do curl -sf http://localhost:4173/FOREMAN/ > /dev/null && break; sleep 1; done
+          curl -sf http://localhost:4173/FOREMAN/ > /dev/null || { cat preview.log; exit 1; }
           sudo safaridriver --enable
           safaridriver -p 4444 > safaridriver.log 2>&1 &
           sleep 3
@@ -151,6 +152,10 @@ jobs:
         run: pnpm install --frozen-lockfile && pnpm build
       - name: Serve the build
         if: steps.creds.outputs.set == 'true'
+        # The iPhone reaches this machine through BrowserStack Local as bs-local.com (iOS Safari does
+        # not route localhost through the tunnel), and Vite answers 403 to a host it does not know.
+        env:
+          __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: bs-local.com
         run: |
           pnpm preview --port 4173 --strictPort > preview.log 2>&1 &
           for i in $(seq 1 30); do curl -sf http://localhost:4173/FOREMAN/ > /dev/null && exit 0; sleep 1; done
@@ -171,6 +176,7 @@ jobs:
         if: steps.creds.outputs.set == 'true'
         env:
           TARGET: browserstack
+          SMOKE_URL: http://bs-local.com:4173/FOREMAN/
           OUT: facilitator-report/real-iphone
           BS_BUILD: FOREMAN ${{ github.sha }}
         run: node scripts/golf/facilitator/run-webdriver.mjs

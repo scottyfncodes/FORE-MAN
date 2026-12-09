@@ -228,7 +228,8 @@ export const CONFIGS: Record<string, PlayerConfig> = {
 
 /** The next shot of a named player (CONFIGS), with its running stuck count. */
 export function play(s: Session, h: HouseDef, name: string, r: () => number, state: { stuck: number }): { x: number; y: number; z: number; pull: number } {
-  const c = CONFIGS[name]!;
+  const c = CONFIGS[name];
+  if (!c) throw new Error(`no player "${name}"; players: ${Object.keys(CONFIGS).join(', ')}`);
   if (c.lean && h.caddie === 'judge' && !(c.lean.area && state.stuck >= c.after)) return tap(s, leaning(s, h, r, { asks: c.lean.heed ? 6 : 3, ...c.lean }));
   return tap(s, player(s, c.mode(h), r, state.stuck >= c.after));
 }
@@ -258,11 +259,14 @@ export function leaning(s: Session, h: HouseDef, r: () => number, o: Leaning & {
   const pull = () => 0.85 + r() * 0.15;
   let t = { ...g[Math.floor(r() * g.length)]!, pull: pull() };
   let pick = t;
+  /** Where the aim is now: a tap that meets nothing leaves it there, as in the game. */
+  let last = t;
   let score = -1;
   const pace = Math.ceil((h.roof - sections(s)[0]) / s.shotsLeft);
   for (let k = 0; k < o.asks; k++) {
     // The shot as tapped: the judge reads it, and the next move starts from it.
-    t = tap(s, t, k ? pick : t);
+    t = tap(s, t, last);
+    last = t;
     const v = read(s, t, t.pull);
     ASKS.n = k + 1;
     if (keeps(v, best)) return t;
