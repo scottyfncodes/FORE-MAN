@@ -71,7 +71,8 @@ export async function runFacilitatorSession(driver, { base, sheetMarkdown, log =
   const over = () => driver.js(() => { const k = document.querySelector('.sheet-wrap .dd-kicker'); return k ? k.textContent : ''; });
   const shoot = async () => {
     await driver.js(() => window.__golf.fire());
-    await wait(() => window.__golf.session.phase === 'aim', [], 'the shot to settle', 90_000);
+    // Ceiling, not a target: a software-rendered CI browser can take minutes over one collapse (as in the smoke runs).
+    await wait(() => window.__golf.session.phase === 'aim', [], 'the shot to settle', 180_000);
     const end = await driver.js(() => window.__golf.session.completed || window.__golf.session.shotsLeft === 0);
     if (end) await wait(() => !!document.querySelector('.sheet-wrap .dd-kicker'), [], 'the end-of-house sheet', 10_000);
     return end ? await over() : '';
