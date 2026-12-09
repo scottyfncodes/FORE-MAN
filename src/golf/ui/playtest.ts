@@ -8,8 +8,8 @@
  *                 storage, never saved as a file and never sent anywhere, so closing or reloading
  *                 the page discards it. (It used to download as a file; on an iPhone Safari saves
  *                 downloads to iCloud Drive by default, which a playtest must not do.) It also
- *                 opens PLAYTEST_HOUSES on this page, whatever the campaign has reached, so a
- *                 fresh private tab can play them; the saved progress is not changed by it.
+ *                 opens PLAYTEST_HOUSES, and the page plays on game progress of its own, kept by the
+ *                 tab (see app.ts): the browser's saved game is never read or written.
  *   ?playtest=norecord  the same houses, but no record and no summary: for a participant who
  *                 declines having the record read.
  *   ?judge=plain  the judging caddie gives its verdict without the lean (which way to move), for

@@ -1055,7 +1055,8 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       pt?.add('shot', { house: id, attempt: ptAttempt, shot: session.shotsUsed, ...ptFired, roof: [roofBefore, roofNow.down, roofNow.total], gain, stuck, left: session.shotsLeft });
       if (!session.completed && session.shotsLeft > 0) {
         const pick = (lines: string[]): string => lines[shotQuips++ % lines.length] as string;
-        // Stuck where the caddie no longer points: once, a nudge to ask (the answer escalates).
+        // Stuck where the caddie no longer points: once, a nudge to ask. Where it explains, the answer
+        // then escalates to the surest spot; where it judges, the lean is the help and nothing escalates.
         const offer = caddieMode !== 'point' && stuck === ESCALATE_AFTER;
         window.setTimeout(
           () =>
@@ -1348,7 +1349,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       'div',
       { class: 'sheet-body dd dd-sheet pt-summary' },
       h('h2', { text: 'Playtest summary' }),
-      h('p', { class: 'dd-lede', text: `Condition: ${ptLog.judge}. ${ptLog.entries.length} entries, kept on this page only. Nothing is saved or sent; closing this tab discards it.` }),
+      h('p', { class: 'dd-lede', text: `Condition: ${ptLog.judge}. ${ptLog.entries.length} entries, kept on this page only. The record is never saved or sent; closing or reloading the tab discards it.` }),
       ...(judged.length ? judged.map(house) : [h('p', { class: 'dd-note', text: 'No judge house played on this page yet.' })]),
       h('details', { class: 'pt-record' }, h('summary', { text: 'The record' }), h('pre', { text: ptLog.json() })),
       h('div', { class: 'sheet-actions stack' }, h('button', { class: 'btn primary', text: 'Back to the game', onClick: () => s.close() })),

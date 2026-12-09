@@ -3,6 +3,7 @@
  *   With ?playtest: a thumb taps, asks and shoots on house 6; the record has the start, the ask, the
  *   answer and the shot; the pause menu shows the summary and the record on screen, with no file
  *   download and no request; storage holds nothing of it, and a reload starts a fresh, empty record.
+ *   The tab plays on progress of its own: the browser's saved game is byte for byte as it was.
  *   With ?judge=plain as well: the same tap gets the verdict without the lean, and the record says so.
  *   In a fresh tab (no save): ?playtest opens houses 6, 8 and 10 straight away and nothing else past
  *   house 1; switching ?judge by editing the address keeps them open and lands back on the house
@@ -15,6 +16,8 @@ const BASE = process.env.SMOKE_URL ?? 'http://localhost:4173/FOREMAN/';
 const fail = (m) => { console.error(`FAIL: ${m}`); process.exitCode = 1; };
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const PULSE = 'https://haveanapp-pulse-collect.vercel.app/p.js';
+// A player's own saved game in this browser: a ?playtest page must leave it exactly as it is.
+const OWN_SAVE = JSON.stringify({ version: 3, levels: {}, daily: {}, coached: true, campaign: { current: 'h6', reached: 9, houses: { h1: { done: true, shots: 3, bestIn: 3, stars: 2, found: [], bestChain: 4 } } } });
 const LEAN = /Try (higher|lower|further|nearer|the (left|right) corner)|Wrong wall|You are close/;
 
 async function open(query) {
@@ -25,7 +28,11 @@ async function open(query) {
   const posts = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('request', (r) => { requests.push(r.url()); if (r.postData()) posts.push(r.postData()); });
-  await page.addInitScript(() => { if (!localStorage.getItem('demo-day:golf')) localStorage.setItem('demo-day:golf', JSON.stringify({ version: 3, levels: {}, daily: {}, coached: true, campaign: { current: 'h6', reached: 9, houses: {} } })); });
+  await page.addInitScript(([own, tab]) => {
+    // The browser's own game, and (under ?playtest) the tab's progress, which starts on house 6.
+    if (!localStorage.getItem('demo-day:golf')) localStorage.setItem('demo-day:golf', own);
+    if (!sessionStorage.getItem('demo-day:golf')) sessionStorage.setItem('demo-day:golf', tab);
+  }, [OWN_SAVE, JSON.stringify({ version: 3, levels: {}, daily: {}, coached: true, campaign: { current: 'h6', reached: 9, houses: {} } })]);
   await page.goto(`${BASE}${query}`, { waitUntil: 'networkidle' });
   const start = async () => {
     await page.locator('.dd-play').tap();
@@ -99,7 +106,10 @@ let leanVerdict = '';
     if (log.judge !== 'lean') fail(`record's judge: ${log.judge}`);
   }
   const after = await g.storage();
-  if (JSON.stringify(after.session) !== JSON.stringify(before.session) || /playtest|"answer"|"entries"/i.test(JSON.stringify(after))) fail('?playtest wrote to storage');
+  if (/playtest|"answer"|"entries"/i.test(JSON.stringify(after))) fail('?playtest wrote its record to storage');
+  // The tab plays on progress of its own (it has just taken a shot); the browser's saved game is untouched.
+  if (after.local['demo-day:golf'] !== OWN_SAVE || before.local['demo-day:golf'] !== OWN_SAVE) fail(`?playtest changed the browser's saved game: ${after.local['demo-day:golf']}`);
+  if (after.session['demo-day:golf'] === before.session['demo-day:golf']) fail('?playtest did not keep its own progress in the tab');
   const buttons = await g.pauseButtons();
   if (buttons.some((b) => /save|download/i.test(b))) fail(`?playtest pause menu still offers a file: ${buttons.join(', ')}`);
   if (!buttons.some((b) => /^Playtest summary \(\d+\)$/.test(b))) fail(`?playtest pause menu: ${buttons.join(', ')}`);
@@ -109,7 +119,7 @@ let leanVerdict = '';
   await g.page.getByRole('button', { name: /^Playtest summary/ }).tap();
   await g.page.waitForTimeout(400);
   const summary = await g.page.locator('.pt-summary').innerText();
-  for (const want of ['Playtest summary', 'Condition: lean', 'Lean answers followed by an aim', 'Aim moved the way it said', 'Next action R / U / S / A / none', 'Asks per shot (median)', '1: in progress, 1 shot,', 'Nothing is saved or sent']) {
+  for (const want of ['Playtest summary', 'Condition: lean', 'Lean answers followed by an aim', 'Aim moved the way it said', 'Next action R / U / S / A / none', 'Asks per shot (median)', '1: in progress, 1 shot,', 'The record is never saved or sent']) {
     if (!summary.toLowerCase().includes(want.toLowerCase())) fail(`summary lacks "${want}": ${summary.slice(0, 300)}`);
   }
   await g.page.locator('.pt-record summary').tap();
@@ -197,7 +207,7 @@ let leanVerdict = '';
   if (pause.some((b) => /playtest/i.test(b))) fail(`?playtest=norecord pause menu: ${pause.join(', ')}`);
   const normal = await houses('');
   if (normal !== '01') fail(`without ?playtest the same tab opens ${normal}`);
-  const save = await page.evaluate(() => JSON.parse(localStorage.getItem('demo-day:golf')).campaign);
+  const save = await page.evaluate(() => JSON.parse(localStorage.getItem('demo-day:golf') ?? '{"campaign":{"reached":0}}').campaign);
   if (save.reached !== 0) fail(`?playtest wrote its houses into the save: ${JSON.stringify(save)}`);
   console.log(`  fresh tab: ?playtest opens ${lean}; plain ${plain}; back ${back}; norecord ${declined}, no record or summary; without ?playtest ${normal}; saved reached ${save.reached}`);
   if (errors.length) fail(`page errors: ${errors.join('; ')}`);
