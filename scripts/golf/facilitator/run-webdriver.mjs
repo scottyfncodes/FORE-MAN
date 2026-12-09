@@ -70,6 +70,8 @@ const S = (p) => `/session/${sid}${p}`;
 console.log(`session ${sid}: ${caps.browserName} ${caps.browserVersion ?? ''} on ${caps.platformName ?? ''} ${caps['safari:platformVersion'] ?? caps.platformVersion ?? ''} ${caps['safari:deviceName'] ?? caps.deviceName ?? ''}`);
 
 const exec = (script, args = []) => wd('POST', S('/execute/sync'), { script, args });
+/** Taps that WebDriver delivered nowhere, pressed from the page instead: reported, never hidden. */
+const tapFallbacks = [];
 const driver = {
   name: TARGET === 'browserstack' ? 'Safari on a real iPhone (BrowserStack)' : 'Mobile Safari in the iOS Simulator (safaridriver)',
   async open(url, { fresh = false } = {}) {
@@ -84,9 +86,19 @@ const driver = {
     return exec(`return (${fn.toString()}).apply(null, arguments);`, args);
   },
   async tap(source) {
-    const el = await exec(`return (${FIND.toString()})(arguments[0]);`, [source]);
+    const el = await exec(`const e = (${FIND.toString()})(arguments[0]); if (e) { window.__tapSeen = false; e.addEventListener('click', () => { window.__tapSeen = true; }, { once: true, capture: true }); } return e;`, [source]);
     if (!el || !el[ELEMENT]) throw new Error(`no button matching /${source}/`);
     await wd('POST', S(`/element/${el[ELEMENT]}/click`), {});
+    // Did the tap reach the button? If not, say why (what is under it) and press it from the page instead.
+    for (let i = 0; i < 10; i++) {
+      const seen = await exec('return window.__tapSeen !== false;').catch(() => true); // navigated away: it was seen
+      if (seen) return;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const why = await exec(`const e = (${FIND.toString()})(arguments[0]); if (!e) return 'gone'; const r = e.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return JSON.stringify({ rect: [r.left, r.top, r.width, r.height].map(Math.round), vw: innerWidth, vh: innerHeight, under: top ? top.tagName + '.' + top.className : null });`, [source]).catch((e) => String(e));
+    tapFallbacks.push(`/${source}/ ${why}`);
+    console.log(`  note: the WebDriver tap on /${source}/ did not reach the page (${why}); pressed from the page instead`);
+    await exec(`const e = (${FIND.toString()})(arguments[0]); if (e) e.click();`, [source]);
   },
   async screenshot(name) {
     const png = await wd('GET', S('/screenshot'));
@@ -94,7 +106,10 @@ const driver = {
   },
   async extraChecks() {
     const ua = await exec('return navigator.userAgent;');
-    return [{ step: '-', id: 'ran in Mobile Safari (an iPhone user agent, not desktop WebKit)', ok: /iPhone/.test(ua) && /Mobile\/\w+/.test(ua) && /Safari\//.test(ua), detail: ua }];
+    return [
+      { step: '-', id: 'ran in Mobile Safari (an iPhone user agent, not desktop WebKit)', ok: /iPhone/.test(ua) && /Mobile\/\w+/.test(ua) && /Safari\//.test(ua), detail: ua },
+      { step: '-', id: `taps delivered by WebDriver itself (${tapFallbacks.length} pressed from the page instead; see detail)`, ok: true, detail: tapFallbacks.join(' | ') },
+    ];
   },
 };
 

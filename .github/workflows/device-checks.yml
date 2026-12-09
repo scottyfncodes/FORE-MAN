@@ -119,7 +119,7 @@ jobs:
           retention-days: 14
 
   ios-real-device:
-    name: Real iPhone (BrowserStack)
+    name: Real iPhone (BrowserStack; skipped, not passed, without credentials)
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -132,6 +132,7 @@ jobs:
         run: |
           if [ -n "$BROWSERSTACK_USERNAME" ] && [ -n "$BROWSERSTACK_ACCESS_KEY" ]; then echo "set=true" >> "$GITHUB_OUTPUT"; else
             echo "set=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Real-device acceptance not established::BrowserStack credentials are not set, so no real iPhone ran this pull request. This job skipped; it did not pass."
             echo "### Real iPhone (BrowserStack)" >> "$GITHUB_STEP_SUMMARY"
             echo "Not run: BROWSERSTACK_USERNAME and BROWSERSTACK_ACCESS_KEY are not set on this repository. Real-device acceptance is **not** established." >> "$GITHUB_STEP_SUMMARY"
           fi

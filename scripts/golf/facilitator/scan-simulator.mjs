@@ -56,7 +56,9 @@ function walk(dir) {
     if (st.isSymbolicLink()) continue;
     if (st.isDirectory()) walk(p);
     else if (st.isFile()) {
-      if (/\/Downloads\//.test(p) && st.mtimeMs >= sinceMs) downloads.push(p);
+      // Where a download from Safari can land (the Files app's Downloads, on the device or in a
+      // file provider); iOS's own caches have Downloads folders for system assets, which are not.
+      if (/\/Downloads\//.test(p) && !/\/Library\/Caches\//.test(p) && st.mtimeMs >= sinceMs) downloads.push(p);
       if (st.size > 0 && st.size < 512 * 1024 * 1024) scanFile(p, st.size);
     }
   }
