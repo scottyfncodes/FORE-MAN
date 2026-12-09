@@ -235,7 +235,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   const chainNum = h('b');
   const chainEl = h('div', { class: 'dd-chain', 'aria-hidden': 'true' }, h('span', { text: 'Chain' }), chainNum);
   const banner = h('div', { class: 'dd-banner', role: 'status' });
-  const coach = h('div', { class: 'dd-coach hidden', 'aria-hidden': 'true' }, h('span', { class: 'dd-coach-hand' }), h('b', { text: 'Touch a spot, pull back, let go' }));
+  const coach = h('div', { class: 'dd-coach hidden', 'aria-hidden': 'true' }, h('span', { class: 'dd-coach-hand' }), h('b', {}, 'Touch a spot,', h('br'), 'pull back, let go'));
 
   // The pull: a band from where the thumb went down to where it is, a power ring, and the number.
   const SVGNS = 'http://www.w3.org/2000/svg';
@@ -684,6 +684,8 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     if (t) aim.target = t;
     aimedOnce = true;
     keyAim = true;
+    // The house's intro gives way once the player starts aiming: on the big houses it covers the ridge.
+    hint.classList.add('gone');
     drag = { id: ev.pointerId, x0: ev.clientX, y0: ev.clientY, armed: false };
     el.classList.add('pulling');
     predDirty = true;
@@ -758,6 +760,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     if (handled) {
       keyAim = true;
       aimedOnce = true;
+      hint.classList.add('gone');
       predDirty = true;
       ev.preventDefault();
     }

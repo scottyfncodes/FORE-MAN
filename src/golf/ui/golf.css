@@ -725,6 +725,10 @@
   position: absolute;
   left: 50%;
   top: 52%;
+  /* Centred from left: 50%, the box would otherwise shrink to half the screen and break the line. */
+  width: max-content;
+  max-width: 92%;
+  text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
