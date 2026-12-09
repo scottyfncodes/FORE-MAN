@@ -85,6 +85,9 @@ jobs:
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
+          # "Booted" comes before the simulator's own startup work is done; Safari started by
+          # safaridriver too soon can time out, so give it a minute to settle.
+          sleep 60
       - name: Serve the build and start safaridriver
         run: |
           pnpm preview --port 4173 --strictPort > preview.log 2>&1 &

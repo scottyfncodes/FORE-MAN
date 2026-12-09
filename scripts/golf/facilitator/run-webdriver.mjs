@@ -68,16 +68,16 @@ async function wd(method, path, body) {
 // A whole run, session start included, takes about 15 minutes in the simulator. Past 40, stop with what was logged so far,
 // before the CI job's own limit cuts it off with no output.
 setTimeout(() => { console.log('FAIL the run took longer than 40 minutes; stopped'); process.exit(1); }, 40 * 60_000).unref();
-// Starting Safari in a freshly booted simulator sometimes times out on the first try: try three times.
+// Starting Safari in a freshly booted simulator sometimes times out: try five times, 30 seconds apart.
 let created;
 for (let attempt = 1; ; attempt++) {
   try {
     created = await wd('POST', '/session', { capabilities: { alwaysMatch: capabilities } });
     break;
   } catch (e) {
-    if (attempt === 3) throw e;
+    if (attempt === 5) throw e;
     console.log(`  session not created (attempt ${attempt}): ${String(e).slice(0, 200)}; trying again`);
-    await new Promise((r) => setTimeout(r, 15_000));
+    await new Promise((r) => setTimeout(r, 30_000));
   }
 }
 const sid = created.sessionId;
