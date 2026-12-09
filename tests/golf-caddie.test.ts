@@ -83,7 +83,8 @@ describe('caddie progression', () => {
         expect(a.roof > b.roof || (a.roof === b.roof && a.roofSure >= b.roofSure)).toBe(true);
       }
     }
-  });
+    // The caddie's full search on all ten houses: about 5 s on a CI runner, past the 5 s default.
+  }, 60_000);
 
   // Measured before the tie-break: on H9 the caddie's pick claimed 4 and brought down 2 (its chain
   // leaned on bottles set off by falling masonry), and on H3 after the first par shot it claimed 4
