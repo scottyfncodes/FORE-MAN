@@ -24,7 +24,7 @@ Fill the parts marked *live* during the session. Fill the parts marked *from the
 | Plain house this session (6, 8 or 10, from the rotation) | |
 | Consent to read the summary on their phone (yes / no; if no, open `?playtest=norecord` and mark the log rows "declined") | |
 | Address checked before each page: `?playtest&pulse=ignore` (or `?playtest=norecord&pulse=ignore` if declined), plus `&judge=plain` on the plain house (y/n) | |
-| Houses 6, 8 and 10 open in **All houses** at the start (y/n) | |
+| Houses 6, 8 and 10 open on **The Street** at the start (y/n) | |
 | Summary copied before each address change and before the tab was closed (y/n for each page) | |
 | Private tab closed at the end; nothing saved, copied or photographed (y/n) | |
 

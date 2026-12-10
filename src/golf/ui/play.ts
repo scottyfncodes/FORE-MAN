@@ -1153,7 +1153,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     if (next) actions.append(h('button', { class: 'btn primary lg', onClick: () => (s.close(), app.go('golf', { id: next.id })) }, h('span', { text: `Next house` })));
     actions.append(h('button', { class: `btn ${next ? 'ghost' : 'primary'}`, text: stars < 3 ? 'Go again for more stars' : 'Play it again', onClick: () => (s.close(), restart()) }));
     if (!next) actions.append(h('button', { class: 'btn ghost', text: 'The Street', onClick: () => (s.close(), app.go('houses')) }));
-    playtestActions(actions, () => s.close(), true);
+    playtestActions(actions, () => s.close(), !!next);
     body.append(actions);
     const s = sheet(body, () => {
       modal = false;
@@ -1207,7 +1207,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       );
       const actions = h('div', { class: 'sheet-actions stack' });
       actions.append(h('button', { class: 'btn primary lg', onClick: () => (s.close(), restart()) }, h('span', { text: 'Try again' })));
-      actions.append(h('button', { class: 'btn ghost', text: 'Houses', onClick: () => (s.close(), app.go('houses')) }));
+      actions.append(h('button', { class: 'btn ghost', text: 'The Street', onClick: () => (s.close(), app.go('houses')) }));
       playtestActions(actions, () => s.close(), false);
       body.append(actions);
       const s = sheet(body, () => {
@@ -1329,7 +1329,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     };
     const actions = h('div', { class: 'sheet-actions stack' }, h('button', { class: 'btn primary', text: 'Resume', onClick: () => s.close() }));
     if (kind === 'house') {
-      actions.append(h('button', { class: 'btn ghost', text: 'All houses', onClick: () => (s.close(), app.go('houses')) }));
+      actions.append(h('button', { class: 'btn ghost', text: 'The Street', onClick: () => (s.close(), app.go('houses')) }));
       actions.append(h('button', { class: 'btn ghost', text: 'Start this house again', onClick: () => (s.close(), restart()) }));
     } else {
       actions.append(h('button', { class: 'btn ghost', text: kind === 'sandbox' ? 'Rebuild the house' : 'Restart', onClick: () => (s.close(), restart()) }));
@@ -1350,7 +1350,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
    * recorded, the summary, so the facilitator need not know to tap past the sheet to pause.
    */
   const playtestActions = (actions: HTMLElement, close: () => void, houses: boolean): void => {
-    if (houses && playtestFlags(location.search).houses) actions.append(h('button', { class: 'btn ghost', text: 'All houses', onClick: () => (close(), app.go('houses')) }));
+    if (houses && playtestFlags(location.search).houses) actions.append(h('button', { class: 'btn ghost', text: 'The Street', onClick: () => (close(), app.go('houses')) }));
     if (ptLog) actions.append(h('button', { class: 'btn ghost', text: `Playtest summary (${ptLog.entries.length})`, onClick: () => (close(), showPlaytest()) }));
   };
 

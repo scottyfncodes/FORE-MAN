@@ -49,7 +49,7 @@ export async function runFacilitatorSession(driver, { base, sheetMarkdown, log =
   const buttons = () => driver.js(() => [...document.querySelectorAll('.sheet-actions button')].map((b) => b.textContent.trim()));
 
   const housesOpen = async () => {
-    await tap('^All houses$');
+    await tap('^The Street$');
     await wait(() => !!document.querySelector('.dd-rows'), [], 'the houses list');
     return driver.js(() => [...document.querySelectorAll('.dd-rows button')].filter((b) => !b.disabled).map((b) => b.querySelector('.dd-row-no').textContent).join(','));
   };
@@ -237,7 +237,7 @@ export async function runFacilitatorSession(driver, { base, sheetMarkdown, log =
   const summaryThenLeave = async (no, condition, ended) => {
     if (ended) {
       const sheetButtons = await buttons();
-      check(2, `end of house ${no} ("${ended}") offers the summary and the houses list`, sheetButtons.some((b) => /^Playtest summary \(\d+\)$/.test(b)) && sheetButtons.some((b) => /^(All houses|Houses)$/.test(b)), sheetButtons.join(' / '));
+      check(2, `end of house ${no} ("${ended}") offers the summary and The Street`, sheetButtons.some((b) => /^Playtest summary \(\d+\)$/.test(b)) && sheetButtons.some((b) => /^The Street$/.test(b)), sheetButtons.join(' / '));
       await tap('^Playtest summary');
     } else {
       await pause();
@@ -246,7 +246,7 @@ export async function runFacilitatorSession(driver, { base, sheetMarkdown, log =
     const view = await readSummary(`h${Number(no)}-${condition}`);
     const scored = verify(4, view, condition, no);
     await pause();
-    await tap('^All houses$');
+    await tap('^The Street$');
     await wait(() => !!document.querySelector('.dd-rows'), [], 'the houses list');
     return scored;
   };
@@ -261,7 +261,7 @@ export async function runFacilitatorSession(driver, { base, sheetMarkdown, log =
     const optedOut = await wait(() => localStorage.getItem('pulse:ignore') === '1', [], 'Pulse to read &pulse=ignore', 15_000).catch(() => false);
     check(1, '&pulse=ignore: the analytics script has opted this browser out (pulse:ignore set)', optedOut);
     const open1 = await housesOpen();
-    check(1, 'fresh tab: All houses shows 01, 06, 08 and 10 open, the rest locked', open1 === '01,06,08,10', open1);
+    check(1, 'fresh tab: The Street shows 01, 06, 08 and 10 open, the rest locked', open1 === '01,06,08,10', open1);
     await driver.screenshot('houses-playtest');
 
     // Warm-up, house 1 (the caddie points).
@@ -272,7 +272,7 @@ export async function runFacilitatorSession(driver, { base, sheetMarkdown, log =
     await shoot();
     void g1;
     await pause();
-    await tap('^All houses$');
+    await tap('^The Street$');
 
     // ---- 2 to 5: house 6 under the lean
     // House 6 after one shot low on the left: the best spot is at the front end of the right wall,

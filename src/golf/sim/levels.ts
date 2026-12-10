@@ -248,7 +248,7 @@ export const CAMPAIGN: LevelDef[] = [
     id: 'c10',
     mode: 'campaign',
     number: '10',
-    title: 'Demo Day',
+    title: 'Moving Day',
     blurb: 'The whole house. Bring 30% of it down, with everything you have.',
     house: house({ palette: PALETTES.honey as HouseSpec['palette'], zones: [reinforced('front', -4.5, 4.5, 0.6, 1.2), oldPatch('left', -5.7, -0.3, 0.6, 6)] }),
     yard: yardParty,
