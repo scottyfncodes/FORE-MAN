@@ -5,9 +5,10 @@
 The game is the golf shot knocking down brick houses (`src/golf`). An experiment that
 replaced the houses with bare structures and a load solver (`src/foreman`, "Frame Jobs")
 was tried, shipped briefly as the front door, and judged the wrong direction: knocking down
-half-built frames is not as good as knocking down homes. It stays reachable from Settings,
-and its setting (the West Texas range) and caddie carried over. The notes below the line
-describe that experiment.
+half-built frames is not as good as knocking down homes. Its setting (the West Texas range,
+`src/foreman/render/range.ts`) and caddie carried over; its code, and the earlier crew game's
+(`src/wreck`, most of `src/game`), were removed for 1.0. The notes below the line describe
+that experiment as history.
 
 What changed in the house game:
 
@@ -148,8 +149,6 @@ Saves: FOREMAN uses `foreman:v1`. The classic golf and crew saves are not read o
   give identical collapses and different shots give different ones; local holes; cracking;
   steel; the neighbour; hidden gas; hidden balls; running out of shots.
 - The classic golf test suites still pass unchanged.
-- `pnpm probe`: fires a ball at every piece of every job and prints what happens. Used to
-  set par.
 - `pnpm smoke`: a headless iPhone plays all nine jobs with the real press-and-pull
   gesture, then checks the failing path, a reload, and that classic golf still opens.
 
