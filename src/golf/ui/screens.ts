@@ -65,7 +65,7 @@ export function golfTitleScreen(app: App): ScreenInstance {
       { class: 'dd-title-panel' },
       h(
         'button',
-        { class: 'dd-house-line', 'aria-label': 'All houses', onClick: () => (app.play('tap'), app.go('houses')) },
+        { class: 'dd-house-line', 'aria-label': 'The Street', onClick: () => (app.play('tap'), app.go('houses')) },
         h('span', { class: 'dd-kicker', text: done ? `The Street · ${store.streetStars} of ${HOUSES.length * 3} stars` : `House ${hd.number} of ${HOUSES.length}` }),
         h('b', { text: hd.name }),
         h('span', { class: 'dd-house-obj' }, h('span', { text: roofJob(hd) }), h('span', { class: 'dd-house-count', text: starLabel(stars, hd.par) })),

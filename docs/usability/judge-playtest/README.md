@@ -28,7 +28,7 @@ Two address switches, both off by default:
 | `?playtest=norecord` | Opens the same houses, with no record and no summary. For a participant who declines (see consent). |
 | `?judge=plain` | The judging caddie gives its verdict without the lean. Works with or without `?playtest`. |
 
-**Opening the houses.** In normal play a house opens only when the one before it is cleared, so a fresh private tab has only house 1. Under `?playtest` (either form), houses 6, 8 and 10 are open as well, and the page plays on progress of its own, kept in that tab only. The browser's own saved game is never read or written: a session on a participant's phone, private tab or not, leaves their game exactly as it was, and the same tab without `?playtest` is back on the browser's own game. Editing the address to switch `?judge` keeps the tab's progress, so the houses stay open and the title screen goes back to the house being played; closing the tab discards it. Within the tab, clearing a house moves its progress on as in normal play (clearing house 6 opens 1 to 7). That changes nothing in the procedure; the participant plays houses 1, 6, 8 and 10, picked from **All houses** on the title screen.
+**Opening the houses.** In normal play a house opens only when the one before it is cleared, so a fresh private tab has only house 1. Under `?playtest` (either form), houses 6, 8 and 10 are open as well, and the page plays on progress of its own, kept in that tab only. The browser's own saved game is never read or written: a session on a participant's phone, private tab or not, leaves their game exactly as it was, and the same tab without `?playtest` is back on the browser's own game. Editing the address to switch `?judge` keeps the tab's progress, so the houses stay open and the title screen goes back to the house being played; closing the tab discards it. Within the tab, clearing a house moves its progress on as in normal play (clearing house 6 opens 1 to 7). That changes nothing in the procedure; the participant plays houses 1, 6, 8 and 10, picked from **The Street** on the title screen.
 
 The record is never written to storage, never saved as a file and never sent anywhere. Closing or reloading the page discards it, so **copy the summary onto the observation sheet before closing the tab, reloading or switching `?judge`**. `pnpm smoke` (`scripts/golf/playtest-smoke.mjs`) checks this on an emulated iPhone 13: without the switches there is no record and no button; with them, the summary and the record open on screen, no file is downloaded, storage holds nothing of the record, no request carries it, and a reload starts empty. It also opens a fresh tab and checks the houses: `?playtest` opens 1, 6, 8 and 10; they stay open after switching to plain and back; `?playtest=norecord` opens them with no record or summary; without `?playtest` only house 1 is open. With a saved game already in the browser, a `?playtest` session that takes shots leaves it byte for byte as it was. `tests/golf-playtest-access.test.ts` covers the same rules in the unit tests.
 
@@ -94,7 +94,7 @@ The summary is read on the participant's phone, with them there, and nothing lea
 ### Steps
 
 1. Open the game in a private tab with `?playtest&pulse=ignore` (or `?playtest&judge=plain&pulse=ignore`, see the design below).
-2. House 1 as a warm-up (the caddie points there). Then houses 6, 8 and 10, which `?playtest` opens: tap **All houses** on the title screen, or **Pause > All houses** in a house.
+2. House 1 as a warm-up (the caddie points there). Then houses 6, 8 and 10, which `?playtest` opens: tap **The Street** on the title screen, or **Pause > The Street** in a house.
 3. Up to two attempts per house, or 5 minutes, whichever comes first.
 4. Comprehension probe: after the first two verdicts on each judge house that carry a lean, ask "What is the caddie telling you to do?" Write down their words. Do not correct them.
 5. After each judge house: "How much did the caddie help, 1 to 5?" and "What did you do with what it said?"
@@ -168,8 +168,8 @@ The core is a scripted facilitator session (`scripts/golf/facilitator/session.mj
 
 The nine steps and how each is checked:
 
-1. A fresh private tab with `?playtest&pulse=ignore`: **All houses** shows 1, 6, 8 and 10 open and the rest locked; Pulse has opted the browser out.
-2. Play house 6 (ask, shoot, a corner verdict, follow it): **Pause** shows **Playtest summary (n)** and no save, download, export or share button. When the house ends, its sheet also offers the summary and **All houses**.
+1. A fresh private tab with `?playtest&pulse=ignore`: **The Street** shows 1, 6, 8 and 10 open and the rest locked; Pulse has opted the browser out.
+2. Play house 6 (ask, shoot, a corner verdict, follow it): **Pause** shows **Playtest summary (n)** and no save, download, export or share button. When the house ends, its sheet also offers the summary and **The Street**.
 3. The summary is legible at phone size (text 12 px or more, nothing wider than the screen, buttons 44 px or taller), counts read "n of d (%)", and an unfinished attempt reads "in progress".
 4. **The record** opens and scrolls inside the page, **Back to the game** closes the summary, and every summary row and corner note equals the independent scoring of that record. The record holds exactly what the participant heard, in order.
 5. Every *Log evidence* column is filled from the summary alone, and the 70% matrix row, added up from the copied counts, equals the records.

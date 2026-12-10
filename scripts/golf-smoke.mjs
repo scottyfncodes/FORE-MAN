@@ -136,7 +136,7 @@ async function main() {
   await page.getByRole('button', { name: 'Pause' }).click();
   await page.waitForTimeout(400);
   await snap(page, 'pause');
-  await page.getByRole('button', { name: 'All houses' }).click();
+  await page.getByRole('button', { name: 'The Street' }).click();
   await page.waitForTimeout(500);
   await snap(page, 'houses');
 

@@ -99,10 +99,15 @@
   letter-spacing: 0.01em;
 }
 
-/* On phones the house name needs the room: "4 left" says enough, and the number is on every sheet.
-   Measured: every house name fits whole from 375px wide. */
+/* On phones the house name needs the room: "4 left" says enough, and below 414px the number
+   (on every sheet anyway) gives way too. Measured: every house name fits whole at every width. */
+@media (max-width: 479px) {
+  .dd-down-word {
+    display: none;
+  }
+}
+
 @media (max-width: 413px) {
-  .dd-down-word,
   .dd-hud-title .dd-no {
     display: none;
   }
@@ -374,6 +379,67 @@
   opacity: 0;
   max-height: 0;
   margin-top: 0;
+}
+
+/* Below 375px the name gets the card's whole first row: the shots left move beside the
+   objective and the count to the end of its bar, so the card is no taller and nothing is hidden. */
+@media (max-width: 374px) {
+  .dd-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 8px;
+    align-items: baseline;
+  }
+
+  .dd-hud-title,
+  .dd-obj {
+    display: contents;
+  }
+
+  .dd-hud-title b {
+    grid-column: 1 / -1;
+  }
+
+  .dd-obj-text {
+    grid-column: 1;
+    grid-row: 2;
+    margin-top: 2px;
+    font-size: 13.5px;
+    line-height: 1.25;
+  }
+
+  .dd-down {
+    grid-column: 2;
+    grid-row: 2;
+    margin-left: 0;
+    text-align: right;
+  }
+
+  .dd-roof-bar,
+  .dd-obj-bar {
+    grid-column: 1;
+    grid-row: 3;
+    align-self: center;
+  }
+
+  .dd-obj-count {
+    grid-column: 2;
+    grid-row: 3;
+    align-self: center;
+    margin-top: 6px;
+    font-size: 13.5px;
+    line-height: 1;
+    text-align: right;
+  }
+
+  .dd-card:has(.dd-obj-count:empty) .dd-obj-bar,
+  .dd-card:has(.dd-obj-count:empty) .dd-roof-bar {
+    grid-column: 1 / -1;
+  }
+
+  .dd-hint {
+    grid-column: 1 / -1;
+  }
 }
 
 /* Bottom: what you are shooting, and how close the next special is. */
