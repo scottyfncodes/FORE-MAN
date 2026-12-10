@@ -37,7 +37,7 @@ jobs:
       - name: Serve the build
         run: |
           pnpm preview --port 4173 --strictPort > preview.log 2>&1 &
-          for i in $(seq 1 30); do curl -sf http://localhost:4173/FOREMAN/ > /dev/null && exit 0; sleep 1; done
+          for i in $(seq 1 30); do curl -sf http://localhost:4173/FORE-MAN/ > /dev/null && exit 0; sleep 1; done
           cat preview.log; exit 1
       - name: Phone smoke runs
         if: matrix.browser == 'chromium'
@@ -93,8 +93,8 @@ jobs:
       - name: Serve the build and start safaridriver
         run: |
           pnpm preview --port 4173 --strictPort > preview.log 2>&1 &
-          for i in $(seq 1 30); do curl -sf http://localhost:4173/FOREMAN/ > /dev/null && break; sleep 1; done
-          curl -sf http://localhost:4173/FOREMAN/ > /dev/null || { cat preview.log; exit 1; }
+          for i in $(seq 1 30); do curl -sf http://localhost:4173/FORE-MAN/ > /dev/null && break; sleep 1; done
+          curl -sf http://localhost:4173/FORE-MAN/ > /dev/null || { cat preview.log; exit 1; }
           sudo safaridriver --enable
           safaridriver -p 4444 > safaridriver.log 2>&1 &
           sleep 3
@@ -161,15 +161,15 @@ jobs:
           __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: bs-local.com
         run: |
           pnpm preview --port 4173 --strictPort > preview.log 2>&1 &
-          for i in $(seq 1 30); do curl -sf http://localhost:4173/FOREMAN/ > /dev/null && exit 0; sleep 1; done
+          for i in $(seq 1 30); do curl -sf http://localhost:4173/FORE-MAN/ > /dev/null && exit 0; sleep 1; done
           exit 1
       - uses: browserstack/github-actions/setup-env@master
         if: steps.creds.outputs.set == 'true'
         with:
           username: ${{ secrets.BROWSERSTACK_USERNAME }}
           access-key: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
-          build-name: FOREMAN ${{ github.head_ref || github.ref_name }} ${{ github.sha }}
-          project-name: FOREMAN
+          build-name: FORE-MAN ${{ github.head_ref || github.ref_name }} ${{ github.sha }}
+          project-name: FORE-MAN
       - uses: browserstack/github-actions/setup-local@master
         if: steps.creds.outputs.set == 'true'
         with:
@@ -179,9 +179,9 @@ jobs:
         if: steps.creds.outputs.set == 'true'
         env:
           TARGET: browserstack
-          SMOKE_URL: http://bs-local.com:4173/FOREMAN/
+          SMOKE_URL: http://bs-local.com:4173/FORE-MAN/
           OUT: facilitator-report/real-iphone
-          BS_BUILD: FOREMAN ${{ github.sha }}
+          BS_BUILD: FORE-MAN ${{ github.sha }}
         run: node scripts/golf/facilitator/run-webdriver.mjs
       - uses: browserstack/github-actions/setup-local@master
         if: always() && steps.creds.outputs.set == 'true'

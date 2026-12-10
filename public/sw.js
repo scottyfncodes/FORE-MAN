@@ -1,7 +1,7 @@
-/* Foreman service worker: makes the game load offline once visited.
+/* FORE MAN service worker: makes the game load offline once visited.
  * Navigations are network-first (so deploys show up), hashed assets are
  * cache-first (they never change), everything else is stale-while-revalidate. */
-const VERSION = 'foreman-v15';
+const VERSION = 'foreman-v16';
 const SHELL = ['./', './index.html', './manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {

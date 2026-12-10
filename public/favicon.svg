@@ -1,7 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>FORE MAN</title>
   <rect id="tile" width="512" height="512" rx="112" fill="#131416"/>
   <g id="art">
-    <path d="M142 112H378V184H214V224H318V292H214V400H142Z" fill="#efe8da"/>
-    <rect x="214" y="224" width="104" height="68" fill="#f2b705"/>
+    <ellipse cx="193.4" cy="415.8" rx="99.4" ry="23.8" fill="#efe8da"/>
+    <ellipse cx="193.4" cy="413.7" rx="36.7" ry="9.7" fill="#131416"/>
+    <rect x="173.9" y="72.4" width="38.9" height="341.3" fill="#efe8da"/>
+    <path d="M212.8 169.6L316.5 78.9L420.2 169.6V288.4H335.9V223.6H297V288.4H212.8Z" fill="#f2b705"/>
   </g>
 </svg>

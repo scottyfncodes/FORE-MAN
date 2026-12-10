@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { chromium, devices } from '@playwright/test';
 
-const BASE = process.env.SMOKE_URL ?? 'http://localhost:4173/FOREMAN/';
+const BASE = process.env.SMOKE_URL ?? 'http://localhost:4173/FORE-MAN/';
 const par = JSON.parse(readFileSync(new URL('../../tests/golf-par.json', import.meta.url), 'utf8'));
 const fail = (m) => { console.error(`FAIL: ${m}`); process.exitCode = 1; };
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });

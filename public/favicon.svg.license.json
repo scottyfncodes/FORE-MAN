@@ -1,5 +1,5 @@
 {
-  "license": "LicenseRef-Foreman-Original",
-  "attribution": "Original Foreman artwork (golf ball through the brick house), made for this project; not released under an open licence.",
+  "license": "LicenseRef-ForeMan-Original",
+  "attribution": "Original FORE MAN artwork (a golf pin flying a house as its flag), made for this project; not released under an open licence.",
   "source": "the master icon drawing in this repository; scripts/generate-icons.mjs renders the PNG sizes from it"
 }

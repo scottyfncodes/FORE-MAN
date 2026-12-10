@@ -1,6 +1,7 @@
 import type { App, ScreenInstance } from '../../app';
 import { h } from '../../ui/dom';
 import { ICON } from '../../ui/icons';
+import WORDMARK from '../../brand/wordmark.svg?raw';
 import { sheet } from '../../ui/screens/common';
 import { HOUSES, houseLevel, type HouseDef, roofJob } from '../game/houses';
 import { SPECIALS } from '../game/rewards';
@@ -59,7 +60,7 @@ export function golfTitleScreen(app: App): ScreenInstance {
     'main',
     { class: 'screen dd dd-title' },
     canvas,
-    h('header', { class: 'dd-title-head' }, h('h1', { class: 'dd-wordmark', text: 'FOREMAN' }), h('button', { class: 'dd-icon', 'aria-label': 'Settings', html: ICON.settings, onClick: () => (app.play('tap'), app.go('golf-settings')) })),
+    h('header', { class: 'dd-title-head' }, h('h1', { class: 'dd-wordmark', html: WORDMARK }), h('button', { class: 'dd-icon', 'aria-label': 'Settings', html: ICON.settings, onClick: () => (app.play('tap'), app.go('golf-settings')) })),
     h(
       'section',
       { class: 'dd-title-panel' },
@@ -258,7 +259,7 @@ export function golfSettingsScreen(app: App): ScreenInstance {
         }),
       ),
     ),
-    h('p', { class: 'dd-foot', text: 'Progress is saved on this device. Add Foreman to your Home Screen for full screen play.' }),
+    h('p', { class: 'dd-foot', text: 'Progress is saved on this device. Add FORE MAN to your Home Screen for full screen play.' }),
   );
   return { el };
 }

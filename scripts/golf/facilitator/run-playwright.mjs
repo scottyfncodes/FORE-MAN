@@ -13,7 +13,7 @@ import { chromium, devices, webkit } from '@playwright/test';
 import { runFacilitatorSession } from './session.mjs';
 import { FIND } from './find.mjs';
 
-const BASE = process.env.SMOKE_URL ?? 'http://localhost:4173/FOREMAN/';
+const BASE = process.env.SMOKE_URL ?? 'http://localhost:4173/FORE-MAN/';
 const NAME = process.env.BROWSER ?? 'chromium';
 const OUT = process.env.OUT ?? join('facilitator-report', NAME);
 mkdirSync(OUT, { recursive: true });

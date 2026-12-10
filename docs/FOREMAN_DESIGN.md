@@ -1,4 +1,7 @@
-# FOREMAN: design notes
+# FORE MAN: design notes
+
+The game was called FOREMAN until December 2026, when it became FORE MAN. Where these notes
+say FOREMAN they describe that time, and the file keeps its old name so links to it hold.
 
 ## Where the game is now
 

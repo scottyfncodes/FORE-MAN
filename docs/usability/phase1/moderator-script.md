@@ -4,13 +4,13 @@ About 30 minutes per participant, 3 to 5 participants. One moderator, ideally on
 
 ## Who
 
-- Has never played or seen FOREMAN, and has not heard it described. Developers, the designer and anyone who read the README do not count.
+- Has never played or seen FORE MAN, and has not heard it described. Developers, the designer and anyone who read the README do not count.
 - Comfortable with phone games. A mix of people who do and do not play puzzle or physics games.
 - Uses their own iPhone if possible (note the model and iOS version). Otherwise a test iPhone.
 
 ## Setup (before the participant arrives)
 
-1. Open https://scottyfncodes.github.io/FOREMAN/ in a **private Safari tab**, so there is no saved progress and the first-run coach shows. Check the title says "House 01 of 10" and "Start".
+1. Open https://scottyfncodes.github.io/FORE-MAN/ in a **private Safari tab**, so there is no saved progress and the first-run coach shows. Check the title says "House 01 of 10" and "Start".
 2. Sound on, brightness at the participant's normal level. Portrait.
 3. Turn on iOS screen recording with the microphone. Start a stopwatch app on a second device for caddie timing.
 4. Have the observation sheet ready, with one copy per participant.
