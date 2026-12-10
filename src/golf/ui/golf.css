@@ -1000,36 +1000,6 @@
   border-radius: 0 10px 10px 0;
 }
 
-.dd-prize {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 14px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--dd-paper-2);
-}
-
-.dd-prize-label {
-  font-family: var(--head);
-  font-weight: 800;
-  font-size: 13px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--dd-ink-2);
-}
-
-.dd-prize-ball {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.dd-prize-ball b {
-  font-family: var(--head);
-  font-size: 20px;
-}
-
 .dd-facts {
   display: grid;
   grid-template-columns: 1fr auto;
@@ -1492,7 +1462,6 @@ html:has(.dd-title) body {
   background: #6e9f45;
 }
 
-
 /* Hidden balls: one slot each. Found ones show the ball; the rest stay a question. */
 .dd-finds {
   display: flex;
@@ -1614,7 +1583,6 @@ html:has(.dd-title) body {
 .sheet-actions .btn.lg:has(small) { flex-direction: column; gap: 2px; padding-block: 8px; }
 .sheet-actions .btn small { font-size: 13px; font-weight: 600; letter-spacing: 0.02em; text-transform: none; }
 
-
 /* ---------- over the top ---------- */
 .dd-shout { position: absolute; left: 50%; top: 41%; z-index: 30; pointer-events: none; text-align: center; transform: translate(-50%, -50%) rotate(var(--tilt, -5deg)); animation: dd-shout 1500ms cubic-bezier(0.2, 1.5, 0.3, 1) forwards; white-space: nowrap; }
 .dd-shout b { display: block; font-size: var(--fs, 64px); line-height: 0.92; font-weight: 900; letter-spacing: 0.02em; color: #ffe08a; -webkit-text-stroke: 3px #131416; paint-order: stroke fill; text-shadow: 0 6px 0 #131416, 0 0 26px rgba(255, 176, 32, 0.55); }
@@ -1638,7 +1606,7 @@ html:has(.dd-title) body {
 @keyframes dd-rattle { 0%, 100% { translate: 0 0; } 20% { translate: -3px 2px; } 40% { translate: 3px -2px; } 60% { translate: -2px -1px; } 80% { translate: 2px 1px; } }
 @keyframes dd-rattle-hard { 0%, 100% { translate: 0 0; rotate: 0deg; } 15% { translate: -7px 4px; rotate: -0.6deg; } 30% { translate: 6px -5px; rotate: 0.5deg; } 45% { translate: -5px -3px; } 60% { translate: 5px 3px; rotate: -0.3deg; } 80% { translate: -2px 1px; } }
 .dd-chain.huge { scale: 1.35; }
-.dd-chain.huge b, .dd-chain.huge .dd-chain-n { color: #ffd23f; }
+.dd-chain.huge b { color: #ffd23f; }
 .dd-stamp.gold b { color: #ffd23f; text-shadow: 0 6px 0 #131416, 0 0 34px rgba(255, 200, 40, 0.7); }
 .dd-confetti { position: absolute; inset: 0; z-index: 28; pointer-events: none; overflow: hidden; }
 .dd-confetti i { position: absolute; top: -24px; display: block; animation: dd-confetti linear forwards; }
