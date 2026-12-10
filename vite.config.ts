@@ -1,9 +1,9 @@
 import { defineConfig } from 'vitest/config';
 
-// GitHub Pages serves the site from https://<user>.github.io/FOREMAN/
+// GitHub Pages serves the site from https://<user>.github.io/FORE-MAN/ (the repository name)
 // so every asset URL has to be prefixed with the repository name.
 export default defineConfig({
-  base: '/FOREMAN/',
+  base: '/FORE-MAN/',
   build: {
     target: 'es2019',
     sourcemap: false,

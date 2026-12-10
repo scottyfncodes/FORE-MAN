@@ -1,4 +1,4 @@
-/* Foreman puzzle screens: a toybox over a bright little lot.
+/* FORE MAN puzzle screens: a toybox over a bright little lot.
    Cream card stock with ink type. Safety yellow means "do this"; brick red
    means "how much is down". Nothing glows, nothing floats on glass. */
 
@@ -1169,15 +1169,18 @@
   align-items: flex-start;
 }
 
+/* The FORE MAN lockup: drawn outlines (src/brand/wordmark.svg), so it sets the same on every phone. */
 .dd-wordmark {
   margin: 0;
-  font-size: clamp(40px, 13vw, 76px);
-  font-weight: 800;
-  line-height: 0.92;
-  letter-spacing: 0.04em;
+  width: clamp(118px, 38vw, 212px);
+  line-height: 0;
   color: var(--dd-ink);
-  padding-bottom: 8px;
-  border-bottom: 5px solid var(--dd-yellow);
+}
+
+.dd-wordmark svg {
+  display: block;
+  width: 100%;
+  height: auto;
 }
 
 .dd-title-panel {

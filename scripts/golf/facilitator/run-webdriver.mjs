@@ -20,7 +20,7 @@ import { runFacilitatorSession } from './session.mjs';
 import { FIND } from './find.mjs';
 
 const TARGET = process.env.TARGET ?? 'simulator';
-const BASE = process.env.SMOKE_URL ?? 'http://localhost:4173/FOREMAN/';
+const BASE = process.env.SMOKE_URL ?? 'http://localhost:4173/FORE-MAN/';
 const OUT = process.env.OUT ?? join('facilitator-report', TARGET);
 mkdirSync(OUT, { recursive: true });
 const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf';
@@ -46,7 +46,7 @@ if (TARGET === 'browserstack') {
       realMobile: 'true',
       local: 'true',
       localIdentifier: process.env.BROWSERSTACK_LOCAL_IDENTIFIER,
-      projectName: 'FOREMAN',
+      projectName: 'FORE-MAN',
       buildName: process.env.BS_BUILD ?? 'playtest acceptance',
       sessionName: 'facilitator session',
     },

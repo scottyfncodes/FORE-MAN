@@ -12,7 +12,7 @@
  * Requires `pnpm preview` (or SMOKE_URL). */
 import { chromium, devices } from '@playwright/test';
 
-const BASE = process.env.SMOKE_URL ?? 'http://localhost:4173/FOREMAN/';
+const BASE = process.env.SMOKE_URL ?? 'http://localhost:4173/FORE-MAN/';
 const fail = (m) => { console.error(`FAIL: ${m}`); process.exitCode = 1; };
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const PULSE = 'https://haveanapp-pulse-collect.vercel.app/p.js';

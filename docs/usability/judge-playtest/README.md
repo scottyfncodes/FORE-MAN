@@ -68,7 +68,7 @@ In the log a corner lean is `lean.corner` ("left" or "right"). `across` and `up`
 
 ## Procedure (proposed)
 
-5 or 6 participants who have not played or seen FOREMAN, each on their own iPhone, about 25 minutes. Reuse the Phase 1 [moderator script](../phase1/moderator-script.md) for recruiting, the intro and the moderator rules, with two changes: **no screen or voice recording** (skip setup step 3 and leave the recording question out of the intro), and the consent below in place of its recording consent.
+5 or 6 participants who have not played or seen FORE MAN, each on their own iPhone, about 25 minutes. Reuse the Phase 1 [moderator script](../phase1/moderator-script.md) for recruiting, the intro and the moderator rules, with two changes: **no screen or voice recording** (skip setup step 3 and leave the recording question out of the intro), and the consent below in place of its recording consent.
 
 ### Consent and the record
 

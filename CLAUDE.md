@@ -1,7 +1,7 @@
-# Working on Foreman
+# Working on FORE MAN
 
 Run `pnpm check` (typecheck, unit tests, build) before pushing. `main` deploys to GitHub Pages:
-https://scottyfncodes.github.io/FOREMAN/
+https://scottyfncodes.github.io/FORE-MAN/
 
 ## Design guardrails
 

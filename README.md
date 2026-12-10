@@ -1,8 +1,10 @@
-# Foreman
+<img src="public/favicon.svg" width="96" height="96" alt="FORE MAN app icon: a golf pin flying a yellow house as its flag">
+
+# FORE MAN
 
 Golf shots knocking down houses, as a shot-budget puzzle game for the phone browser. A worn-out driving range in West Texas, a pro in a straw hat, a caddie who has seen it all, and a street's worth of brick houses standing where the 150 marker should be.
 
-**Play it:** https://scottyfncodes.github.io/FOREMAN/
+**Play it:** https://scottyfncodes.github.io/FORE-MAN/
 
 Add it to your iPhone Home Screen (Share → Add to Home Screen) for full-screen play. Progress is saved on the device.
 
@@ -29,6 +31,14 @@ Add it to your iPhone Home Screen (Share → Add to Home Screen) for full-screen
 - **Rendering** (`src/golf/render/`): three.js, instanced parts, pooled effects. The setting comes from `src/foreman/render/range.ts`.
 - **Save**: `demo-day:golf` (version 2): stars, best shots, finds and the bag. Every attempt starts on a standing house, so house damage is not saved; old per-house damage keys are cleared on load.
 - Procedural Web Audio sound. PWA manifest and service worker.
+
+## Brand
+
+FORE MAN is two words, in capitals, everywhere a player sees it. The repository stays `FORE-MAN`.
+Until December 2026 the game was FOREMAN; save keys, data formats and `src/foreman/` keep that name on purpose.
+
+- **Icon** (`public/favicon.svg`): a golf pin flying a house as its flag, cream and safety yellow on graphite. It is the one master: `pnpm icons` renders the PWA, maskable, Apple touch and favicon PNGs and the share card from it.
+- **Wordmark** (`src/brand/wordmark.svg`): FORE over MAN on a safety-yellow rule, drawn as outlines from Barlow Condensed Black (SIL Open Font License) so it sets the same on every phone. The title screen and the share card use it.
 
 ## Development
 
