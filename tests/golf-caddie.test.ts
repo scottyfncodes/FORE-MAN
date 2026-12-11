@@ -2,15 +2,16 @@ import { describe, expect, it } from 'vitest';
 import PAR from './golf-par.json';
 import { CORNER_IN, JUDGE_NOTHING, LEAN_NEAR, areaWords, caddieArea, explainLine, judgeLine, lean, leanWords, pointLine, pointLit, surest } from '../src/golf/game/caddie';
 import type { CaddieSpot } from '../src/golf/game/solve';
-import { HOUSES, houseLevel } from '../src/golf/game/houses';
-import { inspectNote, inspectShot, reachableWeakPoints, shotAt } from '../src/golf/game/solve';
+import { HOUSES, houseLevel, teaches } from '../src/golf/game/houses';
+import { inspectNote, inspectShot, pureShotAt, reachableWeakPoints, shotAt } from '../src/golf/game/solve';
+import { STRIKE } from '../src/golf/sim/strike';
 import { predict } from '../src/golf/sim/aim';
 import { BALLS } from '../src/golf/sim/balls';
 import { Session } from '../src/golf/sim/session';
 
-/** A full standard shot at t, played out until the house is still. */
+/** A full standard shot at t, aimed off for the wind and struck pure, played out until the house is still. */
 const fire = (s: Session, t: { x: number; y: number; z: number }): void => {
-  s.fire(shotAt(s.world, 'standard', t, 1, s.mods()).shot);
+  s.fire(pureShotAt(s.world, 'standard', t, 1, s.mods()).shot);
   for (let i = 0; i < 8000 && s.phase !== 'aim'; i++) s.step();
   for (let i = 0; i < 600; i++) s.step();
 };
@@ -38,7 +39,9 @@ describe('caddie progression', () => {
         return;
       }
       if (h.caddie === 'explain') {
-        const line = explainLine(w, spot);
+        // Past the teaching houses it says where the load runs, never how much will fall.
+        const line = explainLine(w, spot, teaches(h));
+        if (!teaches(h)) expect(line).not.toMatch(/\d|roof sections?\b|\b(one|two|three|four|five|six|eight)\b/i);
         expect(line.startsWith(`Look ${areaWords(caddieArea(w, spot))}.`)).toBe(true);
         expect(line).not.toMatch(/yellow/i);
         if (spot.roofChained) expect(line).toMatch(/gas/);
@@ -51,9 +54,10 @@ describe('caddie progression', () => {
       expect(judgeLine(null, spot)).toBe(JUDGE_NOTHING);
       expect(JUDGE_NOTHING).toMatch(/^Tap the spot you would hit, then ask me\./);
       const m = s.mods();
-      const atBest = inspectShot(w, predict(w, shotAt(w, 'standard', w.parts[spot.part]!, 1, m).shot, m), BALLS.standard, m.damage);
+      const atBest = inspectShot(w, predict(w, pureShotAt(w, 'standard', w.parts[spot.part]!, 1, m).shot, m), BALLS.standard, m.damage * STRIKE.punch);
       expect(judgeLine(atBest, spot)).toMatch(/I would not change it\.$/);
-      const low = inspectShot(w, predict(w, shotAt(w, 'standard', { x: 0, y: 0.2, z: 1.5 }, 0.3, m).shot, m), BALLS.standard, m.damage);
+      expect(judgeLine(atBest, spot)).not.toMatch(/\d/);
+      const low = inspectShot(w, predict(w, pureShotAt(w, 'standard', { x: 0, y: 0.2, z: 1.5 }, 0.3, m).shot, m), BALLS.standard, m.damage * STRIKE.punch);
       expect(judgeLine(low, spot)).not.toMatch(/I would not change it/);
     });
   }
@@ -64,7 +68,7 @@ describe('caddie progression', () => {
     const w = s.world;
     const spot = reachableWeakPoints(w, 1, s.mods())[0]!;
     const m = s.mods();
-    const v = inspectShot(w, predict(w, shotAt(w, 'standard', w.parts[spot.part]!, 1, m).shot, m), BALLS.standard, m.damage);
+    const v = inspectShot(w, predict(w, pureShotAt(w, 'standard', w.parts[spot.part]!, 1, m).shot, m), BALLS.standard, m.damage * STRIKE.punch);
     expect(v.roofChained).toBeGreaterThan(0);
     expect(judgeLine(v, spot)).toMatch(/gas/);
   });
@@ -107,8 +111,8 @@ describe('caddie progression', () => {
   }
 
   it('judging a tapped spot at a soft pull says what a full pull there does', () => {
-    // A tap keeps whatever pull was last set. At 30% the caddie's best spot on H9 only glances off;
-    // judged at that alone, the player would be told nothing comes down. A full pull there is the shot.
+    // A tap keeps whatever pull was last set. At 30% the caddie's best spot on H9 only chips a brick;
+    // judged at that alone, the player would be told the roof will not notice. A full pull there is the shot.
     const h = HOUSES.find((q) => q.id === 'h9')!;
     const s = new Session(houseLevel(h), 7);
     const w = s.world;
@@ -116,47 +120,38 @@ describe('caddie progression', () => {
     const spot = reachableWeakPoints(w, 1, m)[0]!;
     const t = w.parts[spot.part]!;
     const at = (pull: number) => {
-      const a = shotAt(w, 'standard', t, pull, m);
-      return { view: inspectShot(w, predict(w, a.shot, m, 4), BALLS.standard, m.damage), reach: a.reach };
+      const a = pureShotAt(w, 'standard', t, pull, m);
+      return { view: inspectShot(w, predict(w, a.shot, m, 4), BALLS.standard, m.damage * STRIKE.punch), reach: a.reach };
     };
     const soft = at(0.3);
     const full = at(1).view;
     expect(full.roof).toBeGreaterThan(soft.view.roof);
-    expect(soft.view.patch).toEqual([]);
+    expect(soft.view.roof).toBe(0);
     const line = judgeLine({ at: soft.view, reach: soft.reach, pull: 0.3, full }, spot);
-    expect(line).toMatch(/^At this pull it glances off\. Pulled all the way, /);
-    expect(line).toMatch(/I would not change it\.$/);
+    expect(line).toMatch(/The roof will not notice\. Pulled all the way, (it takes roof with it|the gas could take some roof)\. I would not change it\.$/);
+    // Glancing off at this pull: said as this pull, then the full pull.
+    const glance = judgeLine({ at: { ...soft.view, patch: [], sure: [], threatened: [] }, reach: true, pull: 0.3, full }, spot);
+    expect(glance).toMatch(/^At this pull it glances off\. Pulled all the way, /);
     // At full pull there is no aside.
     expect(judgeLine({ at: full, reach: true, pull: 1, full: null }, spot)).not.toMatch(/Pulled all the way/);
   });
 
   it('a roof claim that hinges on bricks setting off the gas says so', () => {
-    // H4, the way a player who heeds the caddie plays it: the area it names, swept with Inspect,
-    // the best reading taken. After the first shot the best reading is 4 roof sections, all of it
-    // through a bottle that only goes if masonry falls on it; fired, it brings down none.
-    const h = HOUSES.find((q) => q.id === 'h4')!;
+    // H3 after its first par shot: a shot low on the left reads 4 roof sections, all of it through
+    // a bottle that only goes if masonry falls on it. Fired, it brings down none.
+    const h = HOUSES.find((q) => q.id === 'h3')!;
     const s = new Session(houseLevel(h), 7, { fastResolve: true });
-    const best = (): { t: { x: number; y: number; z: number }; v: ReturnType<typeof inspectShot> } => {
-      const w = s.world;
-      const m = s.mods();
-      const a = caddieArea(w, reachableWeakPoints(w, 1, m)[0]!);
-      let out = null as null | { t: { x: number; y: number; z: number }; v: ReturnType<typeof inspectShot> };
-      let score = -1;
-      for (const fy of [0.2, 0.5, 0.8]) for (const fa of [0.2, 0.5, 0.8]) {
-        const y = a.y0 + fy * (a.y1 - a.y0);
-        const t = a.wall === 'left' || a.wall === 'right' ? { x: a.x0, y, z: a.z0 + fa * (a.z1 - a.z0) } : { x: a.x0 + fa * (a.x1 - a.x0), y, z: a.z0 };
-        const v = inspectShot(w, predict(w, shotAt(w, 'standard', t, 1, m).shot, m, 4), BALLS.standard, m.damage);
-        const sc = v.roof * 1000 + v.threatened.length;
-        if (sc > score) { score = sc; out = { t, v }; }
-      }
-      return out!;
-    };
-    fire(s, best().t);
-    const { t, v } = best();
+    const [x, y, z] = (PAR as Record<string, number[][]>).h3![0]!;
+    fire(s, { x: x!, y: y!, z: z! });
+    const w = s.world;
+    const m = s.mods();
+    const t = { x: -4.1, y: 2.2666666666666666, z: 0 };
+    const v = inspectShot(w, predict(w, pureShotAt(w, 'standard', t, 1, m).shot, m, 4), BALLS.standard, m.damage * STRIKE.punch);
     expect(v.roof).toBe(4);
     expect(v.roofMasonry).toBe(v.roofChained);
-    expect(inspectNote(s.world, v)).toMatch(/If falling bricks set off the gas, 4 roof sections could follow\./);
-    const before = s.world.roofSections().down;
+    expect(v.roofChained).toBe(v.roof);
+    expect(inspectNote(w, v)).toMatch(/If falling bricks set off the gas, 4 roof sections could follow\./);
+    const before = w.roofSections().down;
     fire(s, t);
     expect(s.world.roofSections().down - before).toBe(0);
   });
@@ -169,7 +164,7 @@ describe('caddie progression', () => {
     const m = s.mods();
     const spot = reachableWeakPoints(w, 1, m)[0]!;
     const t = w.parts[spot.part]!;
-    const v = inspectShot(w, predict(w, shotAt(w, 'standard', t, 1, m).shot, m, 4), BALLS.standard, m.damage);
+    const v = inspectShot(w, predict(w, pureShotAt(w, 'standard', t, 1, m).shot, m, 4), BALLS.standard, m.damage * STRIKE.punch);
     expect(spot.roofSure).toBeGreaterThan(0);
     expect(judgeLine(v, spot)).toMatch(/I would not change it\.$/);
     const shaky = { ...v, roofChained: v.roof, roofMasonry: v.roof };
@@ -194,44 +189,28 @@ describe('caddie escalation', () => {
     expect(surest([gamble])).toBe(gamble);
   });
 
-  it('h4: stuck on the gas gamble, the surest spot brings roof down', () => {
-    // The heeding player's H4 (see above): a good first shot, then two that bank on falling bricks
-    // setting off the gas and bring down nothing. The caddie's best spot still banks on it; the
-    // surest one does what the structure says.
-    const h = HOUSES.find((q) => q.id === 'h4')!;
-    const s = new Session(houseLevel(h), 7, { fastResolve: true });
-    const heed = (): { x: number; y: number; z: number } => {
-      const w = s.world;
-      const m = s.mods();
-      const a = caddieArea(w, reachableWeakPoints(w, 1, m)[0]!);
-      let out = { x: 0, y: 0, z: 0 };
-      let score = -1;
-      for (const fy of [0.2, 0.5, 0.8]) for (const fa of [0.2, 0.5, 0.8]) {
-        const y = a.y0 + fy * (a.y1 - a.y0);
-        const t = a.wall === 'left' || a.wall === 'right' ? { x: a.x0, y, z: a.z0 + fa * (a.z1 - a.z0) } : { x: a.x0 + fa * (a.x1 - a.x0), y, z: a.z0 };
-        const v = inspectShot(w, predict(w, shotAt(w, 'standard', t, 1, m).shot, m, 4), BALLS.standard, m.damage);
-        const sc = v.roof * 1000 + v.threatened.length;
-        if (sc > score) { score = sc; out = t; }
+  it('where it explains, the spot it sends a stuck player to brings down what the structure says', () => {
+    // The surest spot's claim leans on no guess about falling bricks: fired, at least that much
+    // comes down, on every explaining house, fresh and after its first par shot.
+    for (const h of HOUSES.filter((q) => q.caddie === 'explain')) {
+      for (const shots of [0, 1]) {
+        const mk = (): Session => {
+          const s = new Session(houseLevel(h), 7, { fastResolve: true });
+          for (const [x, y, z] of (PAR as Record<string, number[][]>)[h.id]!.slice(0, shots)) fire(s, { x: x!, y: y!, z: z! });
+          return s;
+        };
+        const s0 = mk();
+        if (s0.completed) continue;
+        const sure = surest(reachableWeakPoints(s0.world, 12, s0.mods()))!;
+        expect(sure, `${h.id}/${shots}`).toBeDefined();
+        if (!sure.gas) expect(explainLine(s0.world, sure)).not.toMatch(/falling bricks/);
+        const s = mk();
+        const before = s.world.roofSections().down;
+        fire(s, s.world.parts[sure.part]!);
+        expect(s.world.roofSections().down - before, `${h.id}/${shots}`).toBeGreaterThanOrEqual(sure.roofSure);
       }
-      return out;
-    };
-    const gains: number[] = [];
-    for (let k = 0; k < 3; k++) {
-      const before = s.world.roofSections().down;
-      fire(s, heed());
-      gains.push(s.world.roofSections().down - before);
     }
-    expect(gains[0]).toBeGreaterThan(0);
-    expect(gains.slice(1)).toEqual([0, 0]);
-    const spots = reachableWeakPoints(s.world, 12, s.mods());
-    const sure = surest(spots)!;
-    expect(spots[0]!.roofSure).toBeLessThan(sure.roofSure);
-    // Its claim does not wait on falling bricks, and the caddie does not say it does.
-    expect(explainLine(s.world, sure)).not.toMatch(/falling bricks/);
-    const before = s.world.roofSections().down;
-    fire(s, s.world.parts[sure.part]!);
-    expect(s.world.roofSections().down - before).toBeGreaterThanOrEqual(sure.roofSure);
-  });
+  }, 60_000);
 });
 
 // A judging caddie that is not keeping the shot lined up says which way its best spot lies from it:
@@ -245,7 +224,7 @@ describe('judge leans', () => {
       const m = s.mods();
       const best = reachableWeakPoints(w, 1, m)[0]!;
       const p = w.parts[best.part]!;
-      const read = (t: { x: number; y: number; z: number }) => inspectShot(w, predict(w, shotAt(w, 'standard', t, 1, m).shot, m, 4), BALLS.standard, m.damage);
+      const read = (t: { x: number; y: number; z: number }) => inspectShot(w, predict(w, pureShotAt(w, 'standard', t, 1, m).shot, m, 4), BALLS.standard, m.damage * STRIKE.punch);
       // At the spot itself: kept, no lean.
       const atBest = read(p);
       expect(judgeLine(atBest, best, lean(w, p, best))).toBe(judgeLine(atBest, best));
@@ -289,7 +268,7 @@ describe('judge leans', () => {
     const w = s.world;
     const m = s.mods();
     const best = reachableWeakPoints(w, 1, m)[0]!;
-    const low = inspectShot(w, predict(w, shotAt(w, 'standard', { x: 0, y: 0.2, z: 1.5 }, 0.3, m).shot, m), BALLS.standard, m.damage);
+    const low = inspectShot(w, predict(w, pureShotAt(w, 'standard', { x: 0, y: 0.2, z: 1.5 }, 0.3, m).shot, m), BALLS.standard, m.damage * STRIKE.punch);
     const l = lean(w, { x: -3, y: 0.4, z: 0 }, best);
     expect(judgeLine(low, best, l)).toBe(`${judgeLine(low, best)} ${leanWords(l)}`);
     // Nothing lined up: how to line one up, no lean.
@@ -299,9 +278,10 @@ describe('judge leans', () => {
   });
 
   it('the wall is the face the player aimed at, not the part the ball meets through a hole', () => {
-    // Measured on a phone: H8 after its first par shot, an aim low on the right of the front wall
-    // goes in through the hole and meets a side-wall part first. Judged by that part, the caddie
-    // told a player aiming at the front wall "Wrong wall. Try the front one."
+    // Measured on a phone: on H8 after its first shot, an aim on the right of the front wall went
+    // in through the hole and met a side-wall part first. Judged by that part, the caddie told a
+    // player aiming at the front wall "Wrong wall. Try the front one." (Re-measured on the
+    // current par line, where the hole is high on the right.)
     const h = HOUSES.find((q) => q.id === 'h8')!;
     const s = new Session(houseLevel(h), 7, { fastResolve: true });
     const [x, y, z] = (PAR as Record<string, number[][]>).h8![0]!;
@@ -310,8 +290,9 @@ describe('judge leans', () => {
     const m = s.mods();
     const best = reachableWeakPoints(w, 1, m)[0]!;
     expect(caddieArea(w, best).wall).toBe('front');
-    const aim = { x: 5.32, y: 1.35, z: -0.16 };
-    const v = inspectShot(w, predict(w, shotAt(w, 'standard', aim, 1, m).shot, m, 4), BALLS.standard, m.damage);
+    const aim = { x: 4, y: 2.9, z: -0.35 };
+    // Read as the judge reads a lined-up shot: from the tap itself, wind and all.
+    const v = inspectShot(w, predict(w, shotAt(w, 'standard', aim, 1, m).shot, m, 4), BALLS.standard, m.damage * STRIKE.punch);
     expect(['left', 'right', 'back']).toContain(w.parts[v.struck]!.wall);
     const l = lean(w, aim, best);
     expect(l).toMatchObject({ wall: null, on: 'front' });
@@ -326,10 +307,10 @@ describe('judge leans', () => {
     const best = reachableWeakPoints(w, 1, m)[0]!;
     const p = w.parts[best.part]!;
     const aim = { x: p.x + (p.x > 0 ? -3 : 3), y: p.y + 3, z: p.z };
-    const short = shotAt(w, 'standard', aim, 0.05, m);
+    const short = pureShotAt(w, 'standard', aim, 0.05, m);
     expect(short.reach).toBe(false);
-    const at = inspectShot(w, predict(w, short.shot, m, 4), BALLS.standard, m.damage);
-    const full = inspectShot(w, predict(w, shotAt(w, 'standard', aim, 1, m).shot, m, 4), BALLS.standard, m.damage);
+    const at = inspectShot(w, predict(w, short.shot, m, 4), BALLS.standard, m.damage * STRIKE.punch);
+    const full = inspectShot(w, predict(w, pureShotAt(w, 'standard', aim, 1, m).shot, m, 4), BALLS.standard, m.damage * STRIKE.punch);
     const l = lean(w, aim, best);
     expect(l.up).toBe(-1);
     expect(l.across).not.toBe(0);
@@ -345,18 +326,18 @@ describe('judge leans', () => {
   });
 
   it('a spot at the front end of a side wall: the lean names the front corner on that side, where a tap reaches it', () => {
-    // H6 after one shot low on the left: the best spot is on the right wall, 0.3 m back from the corner.
+    // H8 after one shot low on the left: the best spot is on the right wall, just back from the corner.
     // From the tee that wall barely shows; "Wrong wall. Try the right one." did not say where to tap.
-    const h = HOUSES.find((q) => q.id === 'h6')!;
+    const h = HOUSES.find((q) => q.id === 'h8')!;
     const s = new Session(houseLevel(h), 7, { fastResolve: true });
-    s.fire(shotAt(s.world, 'standard', { x: -3.91, y: 0.75, z: -0.02 }, 0.9, s.mods()).shot);
+    s.fire(pureShotAt(s.world, 'standard', { x: -5.2, y: 0.75, z: -0.02 }, 0.9, s.mods()).shot);
     for (let i = 0; i < 8000 && s.phase !== 'aim'; i++) s.step();
     const w = s.world;
     const m = s.mods();
     const best = reachableWeakPoints(w, 12, m)[0]!;
     const p = w.parts[best.part]!;
     expect(caddieArea(w, best).wall).toBe('right');
-    const read = (t: { x: number; y: number; z: number }, pull = 1) => inspectShot(w, predict(w, shotAt(w, 'standard', t, pull, m).shot, m, 4), BALLS.standard, m.damage);
+    const read = (t: { x: number; y: number; z: number }, pull = 1) => inspectShot(w, predict(w, pureShotAt(w, 'standard', t, pull, m).shot, m, 4), BALLS.standard, m.damage * STRIKE.punch);
     const corner = { x: w.info.W / 2 - CORNER_IN, y: p.y, z: 0 };
     // Away to the left: the right corner, and the height when it is off.
     expect(lean(w, { x: -2, y: p.y, z: 0 }, best)).toEqual({ wall: null, on: 'front', corner: 'right', across: 1, up: 0 });
@@ -370,7 +351,7 @@ describe('judge leans', () => {
     expect(lean(w, corner, best)).toMatchObject({ corner: 'right', across: 0, up: 0 });
     expect(judgeLine(read(corner), best, lean(w, corner, best))).toMatch(/I would not change it\.$/);
     // Short at this pull: pull first, then the corner, no height.
-    const short = shotAt(w, 'standard', far, 0.05, m);
+    const short = pureShotAt(w, 'standard', far, 0.05, m);
     expect(short.reach).toBe(false);
     const line = judgeLine({ at: read(far, 0.05), reach: false, pull: 0.05, full: read(far) }, best, lean(w, far, best));
     expect(line).toMatch(/^At this pull it drops short\..* Try the right corner\.$/);

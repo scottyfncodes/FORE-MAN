@@ -62,6 +62,7 @@ export async function runFacilitatorSession(driver, { base, sheetMarkdown, log =
   const caption = () => driver.js(() => { const c = document.querySelector('.dd-caption'); return c && c.classList.contains('show') ? c.textContent : ''; });
   const waits = [];
   const ask = async () => {
+    await wait(() => window.__golf.show.atTee || window.__golf.session.completed, [], 'the camera back at the tee', GAME);
     const t0 = Date.now();
     await driver.tap('^Caddie$');
     await wait(() => !window.__golf.caddie.searching, [], 'the caddie', GAME);
@@ -73,7 +74,11 @@ export async function runFacilitatorSession(driver, { base, sheetMarkdown, log =
   };
   const over = () => driver.js(() => { const k = document.querySelector('.sheet-wrap .dd-kicker'); return k ? k.textContent : ''; });
   const shoot = async () => {
+    // A shot is taken once the camera is home at the tee (after a collapse it eases back), as a person's is.
+    await wait(() => window.__golf.session.phase === 'aim' && window.__golf.show.atTee, [], 'the camera back at the tee', GAME);
+    const before = await driver.js(() => window.__golf.session.shotsUsed);
     await driver.js(() => window.__golf.fire());
+    if ((await driver.js(() => window.__golf.session.shotsUsed)) === before) throw new Error('the shot did not go');
     await wait(() => window.__golf.session.phase === 'aim', [], 'the shot to settle', GAME);
     const end = await driver.js(() => window.__golf.session.completed || window.__golf.session.shotsLeft === 0);
     if (end) await wait(() => !!document.querySelector('.sheet-wrap .dd-kicker'), [], 'the end-of-house sheet', 10_000);
@@ -275,9 +280,10 @@ export async function runFacilitatorSession(driver, { base, sheetMarkdown, log =
     await tap('^The Street$');
 
     // ---- 2 to 5: house 6 under the lean
-    // House 6 after one shot low on the left: the best spot is at the front end of the right wall,
-    // so asking from the left of the front wall gets a corner verdict (as in caddie-touch-smoke).
-    const h6 = await playJudgeHouse('06', 'lean', PLAN, { midSummary: true, opening: { shot: { x: -3.91, y: 0.75, z: -0.02, pull: 0.9 }, aim: { x: -2, y: 3.65, z: 0.02 } } });
+    // House 6 after one soft shot on the left of the front wall: the best spot moves round onto the
+    // left wall, so asking from high on the front gets a corner verdict. The touch point is aimed off
+    // for the house's wind (solve.ts aimOff, worked out in the sim) so the pure strike lands at (-2, 1.4).
+    const h6 = await playJudgeHouse('06', 'lean', PLAN, { midSummary: true, opening: { shot: { x: -2.9918, y: 1.4275, z: -0.02, pull: 0.75 }, aim: { x: -2, y: 3.65, z: 0.02 } } });
     check(2, 'house 6: a corner verdict came up and the participant went to the corner', h6.said.some((x) => /Try the (left|right) corner/.test(x)), h6.said.filter((x) => /corner/.test(x)).join(' | '));
     check(2, `house 6 ended on its last shot ("${h6.ended}")`, !!h6.ended, h6.ended);
     check(2, 'house 6: the participant asked, heard and shot', h6.asks >= 3, `${h6.asks} asks`);

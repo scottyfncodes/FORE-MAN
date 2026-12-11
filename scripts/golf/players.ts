@@ -1,12 +1,14 @@
 import { ESCALATE_AFTER, caddieArea, lean, pointLit, surest, type CaddieArea, type CaddieMode } from '../../src/golf/game/caddie';
 import * as THREE from 'three';
-import { inspectShot, pickTarget, reachableWeakPoints, shotAt, type CaddieSpot } from '../../src/golf/game/solve';
+import { aimOff, inspectShot, pickTarget, pureShotAt, reachableWeakPoints, shotAt, type CaddieSpot } from '../../src/golf/game/solve';
+import { TEMPO, strikeAt } from '../../src/golf/game/tempo';
 import { aimPose } from '../../src/golf/render/pose';
 import { predict } from '../../src/golf/sim/aim';
 import { BALLS } from '../../src/golf/sim/balls';
 import { PartState } from '../../src/golf/sim/parts';
-import type { HouseDef } from '../../src/golf/game/houses';
-import type { Session } from '../../src/golf/sim/session';
+import { houseLevel, type HouseDef } from '../../src/golf/game/houses';
+import { Session } from '../../src/golf/sim/session';
+import type { Shot } from '../../src/golf/sim/world';
 
 // The bot players `pnpm compare` and `pnpm judge-study` share, so both play the same players on the same seeds.
 
@@ -313,4 +315,95 @@ export function leaning(s: Session, h: HouseDef, r: () => number, o: Leaning & {
     }
   }
   return pick;
+}
+
+// ---------------------------------------------------------------- the human-like player
+
+/** How far a human's release is off the beat (ms, one standard deviation): HUMAN_SIGMA overrides. */
+export const HUMAN_SIGMA = Number(process.env.HUMAN_SIGMA ?? 60);
+
+/** Share of the roof (tiles, decks, ridge) that is no longer up. */
+const roofShare = (s: Session): number => {
+  let all = 0;
+  let gone = 0;
+  for (const p of s.world.parts) if (p.kind === 'tile' || p.kind === 'deck' || p.kind === 'ridge') { all++; if (p.state !== PartState.Intact) gone++; }
+  return all ? gone / all : 0;
+};
+/** What the par bot rates a house by: mostly roof, a little of everything else. */
+export const parMetric = (s: Session): number => roofShare(s) * 0.85 + s.world.destruction() * 0.15;
+
+/** The house replayed from scratch with these exact shots: the par bot's copy to try things on. */
+function replay(h: HouseDef, fired: readonly Shot[], next?: { x: number; y: number; z: number }): Session {
+  const lv = houseLevel(h);
+  const s = new Session({ ...lv, shots: 99, par: 99, objectives: [{ kind: 'destruction', pct: 101 }] }, 7, { fastResolve: true });
+  for (const shot of fired) { s.fire(shot); settle(s); }
+  if (next) { s.fire(pureShotAt(s.world, 'standard', next, 1, s.mods()).shot); settle(s); }
+  return s;
+}
+
+/** The targets the par bot tries (par.tune.test.ts): gas, the weak points, a spread over the walls and the roof. */
+export function parCandidates(s: Session): Array<{ x: number; y: number; z: number }> {
+  const w = s.world;
+  const P = w.parts;
+  const out: Array<{ x: number; y: number; z: number }> = [];
+  const front = w.info.bounds.maxZ;
+  for (const p of P) if (p.state === PartState.Intact && p.tags.includes('tank')) out.push({ x: p.x, y: p.y, z: p.z });
+  for (const wp of w.weakPoints(5)) { const p = P[wp.part]!; out.push({ x: p.x, y: p.y, z: p.z }); }
+  const W = w.info.W;
+  for (const y of [w.info.wallTop - 0.25, w.info.wallTop + 0.9, w.info.ridgeY - 0.6]) for (let x = -W / 2 + 0.3; x <= W / 2; x += 1.2) out.push({ x, y, z: y > w.info.wallTop ? 0 : front });
+  for (const y of [0.9, 1.8, 3.6, 4.5, 6.3, 7.2]) {
+    if (y > w.info.wallTop - 0.3) continue;
+    for (let x = -W / 2 + 0.6; x <= W / 2 - 0.5; x += 1.5) out.push({ x, y, z: front });
+  }
+  return out;
+}
+
+/** The par bot's read of the house as these shots left it: the target that brings the most down, struck pure. */
+export function greedyTarget(h: HouseDef, fired: readonly Shot[]): { x: number; y: number; z: number } | null {
+  const base = replay(h, fired);
+  let best: { x: number; y: number; z: number } | null = null;
+  let bestScore = parMetric(base);
+  for (const c of parCandidates(base)) {
+    const sc = parMetric(replay(h, fired, c));
+    if (sc > bestScore + 1e-4) { bestScore = sc; best = c; }
+  }
+  return best;
+}
+
+/** A standard normal draw from a seeded uniform source (Box-Muller). */
+export const gauss = (r: () => number): number => Math.sqrt(-2 * Math.log(Math.max(1e-12, r()))) * Math.cos(2 * Math.PI * r());
+
+/** A well-mixed seeded source (mulberry32): the LCG above starts poorly mixed from small seeds, which narrows a normal drawn from it. */
+export const mulberry = (seed: number) => {
+  let a = seed >>> 0;
+  return (): number => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+};
+
+/**
+ * A human-like player on a house: reads it as well as the par bot does, aims off for the wind as
+ * the bot does, and lets go a little off the beat: a normal timing error of HUMAN_SIGMA ms, so most
+ * shots are pure and the rest hook or slice by however late or early they were.
+ */
+export function humanRun(h: HouseDef, r: () => number, shots = h.shots): { session: Session; strikes: number[] } {
+  const s = new Session({ ...houseLevel(h), shots }, 7, { fastResolve: true });
+  const fired: Shot[] = [];
+  const strikes: number[] = [];
+  const timing = mulberry(Math.floor(r() * 2 ** 32));
+  while (s.shotsLeft > 0 && !s.completed) {
+    const t = greedyTarget(h, fired) ?? { x: 0, y: s.world.info.wallTop / 2, z: s.world.info.bounds.maxZ };
+    const touch = aimOff(s.world, 'standard', t, 1, s.mods());
+    const strike = strikeAt(TEMPO.firstBeatMs + gauss(timing) * HUMAN_SIGMA);
+    const shot = shotAt(s.world, 'standard', touch, 1, s.mods(), strike).shot;
+    s.fire(shot);
+    settle(s);
+    fired.push(shot);
+    strikes.push(strike);
+  }
+  return { session: s, strikes };
 }

@@ -55,7 +55,12 @@ export type Cue =
   | 'earned'
   | 'special'
   | 'houseDown'
-  | 'wind';
+  | 'wind'
+  | 'pure'
+  | 'mishit'
+  | 'beat'
+  | 'sectionThud'
+  | 'jobTick';
 
 /** Flavour for cues that vary: a charge type or a material. */
 export type Variant = 'small' | 'heavy' | 'directional' | 'shaped' | 'wood' | 'brick' | 'concrete' | 'steel';
@@ -81,6 +86,8 @@ const MIN_GAP: Partial<Record<Cue, number>> = {
   swing: 0.1,
   thwack: 0.05,
   wind: 4,
+  sectionThud: 0.07,
+  jobTick: 0.05,
 };
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
@@ -336,6 +343,47 @@ export class AudioEngine {
           this.tone(330 * p, 0.09, 0.2 + s * 0.14, 0, 'sine', 150);
           this.sweepNoise(0.32 + s * 0.2, 0.04 + s * 0.06, 1200, 3200 + s * 1400, 0.25);
         }
+        break;
+      case 'pure':
+        // Struck pure: the sweet spot. A clean, bright crack with real weight under it and a ring
+        // that hangs in the air a moment. Strength is the pull.
+        {
+          const p = jit(0.03);
+          this.hit(0.018, 0.5, 5200, 'highpass');
+          this.tone(2950 * p, 0.05, 0.2, 0, 'triangle', 2100 * p);
+          this.sub(96, 0.18, 0.32 + s * 0.12);
+          this.tone(380 * p, 0.12, 0.24 + s * 0.1, 0, 'sine', 170);
+          this.sweepNoise(0.36 + s * 0.2, 0.05 + s * 0.05, 1400, 4200, 0.2);
+          this.blip(1760, 0.5, 0.07, 0.03, 'sine');
+          this.blip(2637, 0.4, 0.04, 0.05, 'sine');
+        }
+        break;
+      case 'mishit':
+        // Off the beat: off the toe or the heel. Duller, a buzz in the shaft, no ring.
+        {
+          const p = jit(0.06);
+          this.hit(0.03, 0.3, 2600, 'bandpass', 0, 1.2);
+          this.tone(210 * p, 0.14, 0.18 + s * 0.08, 0, 'sawtooth', 140);
+          this.hit(0.08, 0.12, 900, 'lowpass', 0.01);
+        }
+        break;
+      case 'beat':
+        // The swing's tempo, under the thumb: a soft wood tick on each beat.
+        this.blip(1180, 0.035, 0.07 + s * 0.05, 0, 'triangle');
+        this.hit(0.012, 0.06 + s * 0.04, 3000, 'bandpass', 0, 2);
+        break;
+      case 'sectionThud':
+        // A roof section hitting the ground: deep, wide, heavy, then its tiles and dust.
+        this.sub(36 * jit(0.08), 1.1, 0.42 + s * 0.12);
+        this.sub(72 * jit(0.06), 0.35, 0.2 + s * 0.1);
+        this.hit(0.1, 0.32, 1800, 'lowpass');
+        this.grains(0.5, 0.12, 'bandpass', 1400, 3800, 1.5, 0.04, 1.6);
+        this.bed(1.4, 0.2, 650, 140, 0.05);
+        break;
+      case 'jobTick':
+        // A section on the job bar: a bright tick that climbs as the bar fills (strength 0..1).
+        this.blip(660 * Math.pow(2, strength * 1.5), 0.09, 0.13, 0, 'triangle');
+        this.blip(990 * Math.pow(2, strength * 1.5), 0.12, 0.07, 0.03, 'sine');
         break;
       case 'ping':
         // Superball off a hard surface: a bright rising ping.

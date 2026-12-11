@@ -20,7 +20,8 @@ async function open(house) {
   const cdp = await ctx.newCDPSession(page);
   const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
   /** A thumb on the glass and off again, no pull: aims there, shoots nothing. */
-  const tap = async (x, y) => { await touch('touchStart', x, y); await page.waitForTimeout(60); await touch('touchEnd'); await page.waitForTimeout(150); };
+  // A touch counts once the camera is home at the tee, as it does for a player.
+  const tap = async (x, y) => { await page.waitForFunction(() => !window.__golf?.show || window.__golf.show.atTee, null, { timeout: 120_000 }); await touch('touchStart', x, y); await page.waitForTimeout(60); await touch('touchEnd'); await page.waitForTimeout(150); };
   const caption = () => page.evaluate(() => { const c = document.querySelector('.dd-caption'); return c?.classList.contains('show') ? c.textContent : ''; });
   const shots = () => page.evaluate(() => window.__golf.session.shotsUsed);
   /** Asks with the on-screen button and waits for the caddie to finish thinking. */
@@ -88,6 +89,9 @@ async function open(house) {
   console.log(`  h8 tap then ask: "${first}"`);
   /** A soft shot into the lawn short of the house: a shot that brings no roof down. */
   const whiff = async () => {
+    // A shot is taken once the camera is home; then only until the shot is over, so the caddie's
+    // after-shot line is still up when it is read.
+    await g.page.waitForFunction(() => (window.__golf.session.phase === 'aim' && (window.__golf.session.completed || window.__golf.session.failed || window.__golf.show.atTee)), null, { timeout: 180_000 });
     await g.page.evaluate(() => { window.__golf.aimAt(0, 0.12, 5, 0.15); window.__golf.fire(); });
     await g.page.waitForFunction(() => window.__golf.session.phase === 'aim', null, { timeout: 180_000 });
   };
@@ -111,12 +115,13 @@ async function open(house) {
   await g.ctx.close();
 }
 
-// ---- judge, a side-wall spot (house 6 after one shot low on the left): the best spot is at the front end
-// of the right wall, which barely shows; the lean sends the thumb to the right corner, and a tap there is kept
+// ---- judge, a side-wall spot (house 8 after one shot low on the left): the best spot is at the front end
+// of the right wall, which barely shows; the lean sends the thumb to the right corner, and a tap there,
+// aimed off for the wind, is kept. (The touch points are aimOff's, worked out in the sim for this wind.)
 {
-  const g = await open('h6');
-  await g.page.evaluate(() => { window.__golf.aimAt(-3.91, 0.75, -0.02, 0.9); window.__golf.fire(); });
-  await g.page.waitForFunction(() => window.__golf.session.phase === 'aim', null, { timeout: 180_000 });
+  const g = await open('h8');
+  await g.page.evaluate(() => { window.__golf.aimAt(-6.6214, 0.7128, -0.02, 0.9); window.__golf.fire(); });
+  await g.page.waitForFunction(() => (window.__golf.session.phase === 'aim' && (window.__golf.session.completed || window.__golf.session.failed || window.__golf.show.atTee)), null, { timeout: 180_000 });
   await g.page.waitForFunction(() => window.__golf.caddie.ready, null, { timeout: 120_000 });
   await g.page.waitForTimeout(2500);
   /** Where a world point is on the screen. */
@@ -125,15 +130,15 @@ async function open(house) {
     const v = cam.position.clone().set(x, y, z).project(cam);
     return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight];
   }, [x, y, z]);
-  const W = await g.page.evaluate(() => window.__golf.session.world.info.W);
   await g.tap(...(await screen(-2, 3.65, 0)));
   const far = await g.ask();
   if (!/ Try the right corner(, and lower)?\.$/.test(far)) fail(`side-wall spot, a tap far from it: ${far}`);
-  console.log(`  h6 side-wall spot, tap on the left: "${far}"`);
-  await g.tap(...(await screen(W / 2 - 0.3, 1.65, 0)));
+  console.log(`  h8 side-wall spot, tap on the left: "${far}"`);
+  // The right corner, upwind of it by as much as the wind carries the ball.
+  await g.tap(...(await screen(4.86, 0.72, 0)));
   const there = await g.ask();
   if (!/I would not change it\.$|You are close\.$|Try (higher|lower)\.$/.test(there)) fail(`side-wall spot, a tap at the right corner: ${there}`);
-  console.log(`  h6 side-wall spot, tap at the right corner: "${there}"`);
+  console.log(`  h8 side-wall spot, tap at the right corner, aimed off: "${there}"`);
   if (await g.shots() !== 1) fail('side-wall spot: asking fired a shot');
   if (g.errors.length) fail(`page errors: ${g.errors.slice(0, 3).join(' | ')}`);
   await g.ctx.close();

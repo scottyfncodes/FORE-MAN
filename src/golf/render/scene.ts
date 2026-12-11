@@ -11,13 +11,15 @@ import { buildEnv, type Env } from './env';
 import { Fx } from './fx';
 import { buildBird, buildCat, buildGolfer, buildModel, buildSquirrel } from './models';
 import { aimPose } from './pose';
-import { patchSurface, surfaceAttribute } from './surface';
+import { interiorShade, patchInterior, patchSurface, surfaceAttribute, type InteriorShade } from './surface';
 
 /**
  * Renders a golf demolition world with three.js. Reads the simulation, never
  * writes to it. Bricks and other box parts are instanced (one draw call per
  * size and material class); furniture and garden pieces are single merged
- * meshes. The front of the house turns see-through while a ball is inside.
+ * meshes. Walls stay solid: the inside shows only through glass and through
+ * the holes a ball knocks, and it is shaded darker than the facade so a hole
+ * reads as a hole from the tee.
  */
 
 export interface ViewState {
@@ -27,8 +29,10 @@ export interface ViewState {
   pitch: number;
   power: number;
   prediction: Prediction | null;
+  /** The whole flight to the first thing it touches, with the contact ring; or only the first stretch of it. */
   guideFull: boolean;
-  guideShare: number;
+  /** Without the full guide: how much of the flight to show (m along it), fading out. */
+  guideStretch: number;
   golfers: number;
   /** The structural inspection view, when it is on. */
   inspect?: Inspection | null;
@@ -39,6 +43,18 @@ export interface ViewState {
   weak?: number[];
   /** The point the player is aiming at, marked while aiming. */
   target?: { x: number; y: number; z: number } | null;
+  /** A roof section giving way: the camera eases toward it (CollapseView), until it is cleared. */
+  collapse?: CollapseView | null;
+  /** The house coming down at the end: a wide view of all of it. */
+  finale?: boolean;
+}
+
+/** Where a collapse is and how big (pieces in it): a bigger one is framed wider. */
+export interface CollapseView {
+  x: number;
+  y: number;
+  z: number;
+  size: number;
 }
 
 /**
@@ -133,10 +149,10 @@ export class GolfRenderer {
   private baseColor: number[] = [];
   private flashes = new Map<number, number>();
   private finalDone = new Set<number>();
-  private ghostMats: THREE.MeshStandardMaterial[] = [];
-  private ghostGlass!: THREE.MeshStandardMaterial;
-  private ghost = 0;
-  private ghostHold = 0;
+  /** The shade inside the house, shared by every house material (surface.ts). */
+  private readonly shade: InteriorShade = interiorShade();
+  /** The range flag: shows the wind. */
+  private flag: { group: THREE.Group; cloth: THREE.Mesh; base: Float32Array } | null = null;
   private ballMeshes: THREE.Mesh[] = [];
   private ballMats = new Map<BallId, THREE.MeshStandardMaterial>();
   private readonly ballGeo = new THREE.SphereGeometry(1, 20, 14);
@@ -148,8 +164,6 @@ export class GolfRenderer {
   private pathPhase: ViewState['phase'] = 'aim';
   private pathTick = 0;
   private landing: THREE.Mesh;
-  /** Where the next shot first touches something: shown on every shot. */
-  private landingDot: THREE.Group;
   private seamGlint: THREE.Mesh;
   private golfers: Array<{ body: THREE.Group; swing: THREE.Group; t: number; firing: boolean; delay: number }> = [];
   private birds: Array<{ g: THREE.Group; fled: boolean; vx: number; vy: number; vz: number; t: number }> = [];
@@ -227,15 +241,6 @@ export class GolfRenderer {
     this.landing.renderOrder = 6;
     this.landing.visible = false;
     this.scene.add(this.landing);
-    this.landingDot = new THREE.Group();
-    const rim = new THREE.Mesh(new THREE.CircleGeometry(0.11, 24), new THREE.MeshBasicMaterial({ color: 0x1d1603, depthTest: false, transparent: true, opacity: 0.85 }));
-    const dot = new THREE.Mesh(new THREE.CircleGeometry(0.075, 24), new THREE.MeshBasicMaterial({ color: 0xf2b705, depthTest: false, transparent: true }));
-    rim.renderOrder = 6;
-    dot.renderOrder = 7;
-    dot.position.z = 0.002;
-    this.landingDot.add(rim, dot);
-    this.landingDot.visible = false;
-    this.scene.add(this.landingDot);
     this.seamGlint = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, opacity: 0.95 }));
     this.seamGlint.renderOrder = 6;
     this.seamGlint.visible = false;
@@ -325,8 +330,10 @@ export class GolfRenderer {
     this.fx.clear();
     this.flashes.clear();
     this.finalDone.clear();
-    this.ghost = 0;
-    this.ghostHold = 0;
+    const box = world.info.interior;
+    this.shade.uInMin.value.set(box.minX, box.minY, box.minZ);
+    this.shade.uInMax.value.set(box.maxX, world.info.wallTop, box.maxZ);
+    this.buildFlag();
     this.inspectHex = new Int32Array(world.parts.length).fill(-1);
     this.inspectKey = -1;
     this.pathPts = [];
@@ -362,24 +369,18 @@ export class GolfRenderer {
     i.mesh.instanceMatrix.needsUpdate = true;
   }
 
-  private isGhost(p: Part): boolean {
-    return p.wall === 'front' || p.tags.includes('roof-front') || p.tags.includes('porch-roof');
-  }
-
   private buildHouse(): void {
     const parts = this.world.parts;
     this.inst = new Array(parts.length).fill(null);
     this.models = new Array(parts.length).fill(null);
     this.baseColor = parts.map((p) => p.color);
     const solid = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0 });
-    const ghost = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0, transparent: true, opacity: 1 });
-    // Brick, tile, timber and plaster detail is worked out in the shader from each instance's own box.
-    patchSurface(solid);
-    patchSurface(ghost);
+    // Brick, tile, timber and plaster detail is worked out in the shader from each instance's own box,
+    // and everything inside the rooms is shaded darker than the facade.
+    patchSurface(solid, this.shade);
     const glass = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.42 });
-    this.ghostGlass = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.42 });
-    this.ghostMats = [ghost];
     const modelMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 });
+    patchInterior(modelMat, this.shade);
     const groups = new Map<string, Part[]>();
     for (const p of parts) {
       if (p.kind === 'foliage' || p.kind === 'trunk' || p.kind === 'branch') continue;
@@ -395,7 +396,7 @@ export class GolfRenderer {
           continue;
         }
       }
-      const cls = p.kind === 'glass' ? (this.isGhost(p) ? 'gg' : 'g') : this.isGhost(p) ? 'sg' : 's';
+      const cls = p.kind === 'glass' ? 'g' : 's';
       const k = `${cls}|${p.hx.toFixed(3)}|${p.hy.toFixed(3)}|${p.hz.toFixed(3)}|${SHELL_KINDS.has(p.kind) ? 1 : 0}`;
       let list = groups.get(k);
       if (!list) groups.set(k, (list = []));
@@ -410,12 +411,12 @@ export class GolfRenderer {
       const d = Math.max(0.01, p0.hz * 2 - gap);
       const minDim = Math.min(w, h, d);
       const geo = SHELL_KINDS.has(p0.kind) || p0.kind === 'tile' || p0.kind === 'column' ? new RoundedBoxGeometry(w, h, d, 2, Math.min(0.035, minDim * 0.22)) : new THREE.BoxGeometry(w, h, d);
-      const mat = cls === 's' ? solid : cls === 'sg' ? ghost : cls === 'g' ? glass : this.ghostGlass;
+      const mat = cls === 's' ? solid : glass;
       const mesh = new THREE.InstancedMesh(geo, mat, list.length);
-      mesh.castShadow = cls === 's' || cls === 'sg';
-      mesh.receiveShadow = cls === 's' || cls === 'sg';
+      mesh.castShadow = cls === 's';
+      mesh.receiveShadow = cls === 's';
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      if (cls === 's' || cls === 'sg') geo.setAttribute('aSurf', surfaceAttribute(list));
+      if (cls === 's') geo.setAttribute('aSurf', surfaceAttribute(list));
       list.forEach((p, i) => {
         tmpQ.setFromAxisAngle(X_AXIS, p.rot);
         tmpM.compose(tmpV.set(p.x, p.y, p.z), tmpQ, tmpS.set(1, 1, 1));
@@ -494,6 +495,16 @@ export class GolfRenderer {
   }
 
   /** A found special ball pops out of its brick, spins, and shrinks away into the bag. */
+  /** A roof section hits the ground: a wide burst of dust along it and a ring of it rolling out. */
+  sectionLanded(x: number, y: number, z: number): void {
+    const gy = Math.max(0.15, y);
+    for (let k = -1; k <= 1; k++) this.fx.puff(x + k * 1.1, gy, z + (k % 2) * 0.4, 3, 1.5, 0.35);
+    this.fx.burst('dust', x, gy + 0.2, z, 16, 3.2, 0.09);
+    this.fx.burst('tile', x, gy + 0.2, z, 10, 2.6, 0.08);
+    this.fx.ring(x, 0.08, z, 0, 1, 0, 2.6, 0xe9d3a8, 0.6);
+    this.fx.shake = Math.min(1, this.fx.shake + 0.22);
+  }
+
   revealBall(x: number, y: number, z: number, id: BallId): void {
     const mesh = new THREE.Mesh(this.ballGeo, this.ballMats.get(id));
     mesh.position.set(x, y, z);
@@ -735,7 +746,6 @@ export class GolfRenderer {
 
     // Balls and trails.
     let bi = 0;
-    let anyInside = false;
     const focus = new THREE.Vector3();
     let fw = 0;
     for (const b of w.balls) {
@@ -748,7 +758,6 @@ export class GolfRenderer {
       m.scale.setScalar(b.def.radius);
       m.rotation.x += dt * Math.hypot(b.vx, b.vz) * 2;
       this.fx.trailDot(b.x, b.y, b.z, b.def.radius * 0.75);
-      if (b.room) anyInside = true;
       const wgt = b.room ? 3 : 1;
       focus.addScaledVector(tmpV.set(b.x, b.y, b.z), wgt);
       fw += wgt;
@@ -760,17 +769,9 @@ export class GolfRenderer {
       this.lastFocus.copy(focus);
     }
 
-    // Cutaway: the front of the house fades while a ball is inside (or on request).
-    if (anyInside) this.ghostHold = 1.4;
-    else this.ghostHold = Math.max(0, this.ghostHold - dt);
-    const ghostTarget = this.ghostHold > 0 ? 1 : 0;
-    this.ghost += (ghostTarget - this.ghost) * Math.min(1, dt * 6);
-    const op = 1 - 0.9 * this.ghost;
-    for (const gm of this.ghostMats) {
-      gm.opacity = op;
-      gm.depthWrite = op > 0.98;
-    }
-    this.ghostGlass.opacity = 0.42 * op;
+    // The rooms are dark under a roof; as the roof comes down, the daylight gets in.
+    this.shade.uInDark.value = 1 - 0.75 * w.roofDown();
+    this.updateFlag(dt);
 
     // Tee: the ball waiting on the tee, and the golfers.
     const spots = golferSpots(w.info, Math.max(1, view.golfers));
@@ -857,7 +858,7 @@ export class GolfRenderer {
 
     this.fx.update(dt);
     if (this.wideT > 0) this.wideT -= dt;
-    this.updateCamera(dt, view, fw > 0 ? focus : null, anyInside);
+    this.updateCamera(dt, view, fw > 0 ? focus : null);
   }
 
   private recordPath(dt: number, view: ViewState): void {
@@ -896,17 +897,16 @@ export class GolfRenderer {
     const pred = view.prediction;
     const show = view.phase === 'aim' && !!pred;
     this.landing.visible = false;
-    this.landingDot.visible = false;
     this.seamGlint.visible = false;
     if (!show || !pred) {
       this.guideDots.count = 0;
       return;
     }
     const pts = pred.points;
-    // Total arc length, then dots every 0.55 m up to the share shown.
+    // Total arc length, then dots every 0.55 m up to what is shown: all of it, or the first stretch.
     let total = 0;
     for (let i = 1; i < pts.length; i++) total += Math.hypot((pts[i] as { x: number }).x - (pts[i - 1] as { x: number }).x, (pts[i] as { y: number }).y - (pts[i - 1] as { y: number }).y, (pts[i] as { z: number }).z - (pts[i - 1] as { z: number }).z);
-    const shown = view.guideFull ? total : total * view.guideShare;
+    const shown = view.guideFull ? total : Math.min(total, view.guideStretch);
     let acc = 0;
     let next = 0.9;
     let n = 0;
@@ -916,6 +916,7 @@ export class GolfRenderer {
       const seg = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
       while (acc + seg >= next && next <= shown && n < 80) {
         const t = (next - acc) / seg;
+        // The first stretch fades out as it goes: a start line and a height, not a landing.
         const fade = view.guideFull ? 1 : 1 - next / Math.max(0.01, shown);
         const s = 0.045 * (0.45 + 0.55 * fade);
         tmpM.makeScale(s, s, s);
@@ -927,51 +928,79 @@ export class GolfRenderer {
     }
     this.guideDots.count = n;
     this.guideDots.instanceMatrix.needsUpdate = true;
+    // Only the full guide says where the ball meets the house. Past the teaching houses, that is the read.
     const c = pred.contact;
-    if (!view.guideFull) {
-      // The landing dot: on the first thing the ball touches, or on the lawn if it lands short.
-      const end = pts[pts.length - 1];
-      const at = c ? { x: c.px, y: c.py, z: c.pz, nx: c.nx, ny: c.ny, nz: c.nz } : end && end.y < 0.5 ? { x: end.x, y: 0, z: end.z, nx: 0, ny: 1, nz: 0 } : null;
-      if (at) {
-        this.landingDot.visible = true;
-        this.landingDot.position.set(at.x + at.nx * 0.03, at.y + at.ny * 0.03, at.z + at.nz * 0.03);
-        this.landingDot.lookAt(at.x + at.nx, at.y + at.ny, at.z + at.nz);
-        // Hold a steady size on screen (about 14 px across on a phone), wherever the camera is.
-        const k = Math.max(1, this.camera.position.distanceTo(this.landingDot.position) / 14);
-        this.landingDot.scale.setScalar(k * (1 + Math.sin(this.time * 4) * 0.06));
-      }
-    }
-    if (view.guideFull && c) {
-      this.landing.visible = true;
-      this.landing.position.set(c.px + c.nx * 0.03, c.py + c.ny * 0.03, c.pz + c.nz * 0.03);
-      this.landing.lookAt(c.px + c.nx, c.py + c.ny, c.pz + c.nz);
-      const onSeam = !!pred.seam?.other;
-      (this.landing.material as THREE.MeshBasicMaterial).color.setHex(onSeam ? 0xffffff : 0xf2b705);
-      this.landing.scale.setScalar(onSeam ? 1.3 + Math.sin(this.time * 10) * 0.12 : 1);
-      if (onSeam && pred.seam?.other) {
-        const a = c.part;
-        const b = pred.seam.other;
-        const horizontal = Math.abs(a.y - b.y) > 0.05;
-        const along = a.wall === 'left' || a.wall === 'right' ? 'z' : 'x';
-        this.seamGlint.visible = true;
-        this.seamGlint.position.set(horizontal ? c.px : (a.x + b.x) / 2, horizontal ? (a.y + b.y) / 2 : c.py, c.pz + c.nz * 0.03);
-        if (horizontal) this.seamGlint.scale.set(along === 'x' ? 0.7 : 0.03, 0.025, along === 'z' ? 0.7 : 0.03);
-        else this.seamGlint.scale.set(0.025, 0.36, 0.03);
-      }
-    } else if (c && pred.seam?.other) {
-      // Without the full guide: only a faint shimmer on the joint, and no landing ring.
+    if (!view.guideFull || !c) return;
+    this.landing.visible = true;
+    this.landing.position.set(c.px + c.nx * 0.03, c.py + c.ny * 0.03, c.pz + c.nz * 0.03);
+    this.landing.lookAt(c.px + c.nx, c.py + c.ny, c.pz + c.nz);
+    const onSeam = !!pred.seam?.other;
+    (this.landing.material as THREE.MeshBasicMaterial).color.setHex(onSeam ? 0xffffff : 0xf2b705);
+    this.landing.scale.setScalar(onSeam ? 1.3 + Math.sin(this.time * 10) * 0.12 : 1);
+    if (onSeam && pred.seam?.other) {
       const a = c.part;
       const b = pred.seam.other;
       const horizontal = Math.abs(a.y - b.y) > 0.05;
       const along = a.wall === 'left' || a.wall === 'right' ? 'z' : 'x';
       this.seamGlint.visible = true;
-      (this.seamGlint.material as THREE.MeshBasicMaterial).opacity = 0.25 + Math.sin(this.time * 6) * 0.12;
       this.seamGlint.position.set(horizontal ? c.px : (a.x + b.x) / 2, horizontal ? (a.y + b.y) / 2 : c.py, c.pz + c.nz * 0.03);
-      if (horizontal) this.seamGlint.scale.set(along === 'x' ? 0.45 : 0.02, 0.018, along === 'z' ? 0.45 : 0.02);
-      else this.seamGlint.scale.set(0.018, 0.24, 0.02);
-      return;
+      if (horizontal) this.seamGlint.scale.set(along === 'x' ? 0.7 : 0.03, 0.025, along === 'z' ? 0.7 : 0.03);
+      else this.seamGlint.scale.set(0.025, 0.36, 0.03);
     }
-    (this.seamGlint.material as THREE.MeshBasicMaterial).opacity = 0.95;
+  }
+
+  // ------------------------------------------------------------------ flag
+
+  /**
+   * The range flag: a yellow flag on a pole at the front corner of the lot, the one honest wind
+   * gauge on the range. It hangs limp in still air and streams downwind as the wind builds.
+   */
+  private buildFlag(): void {
+    if (this.flag) this.scene.remove(this.flag.group);
+    const info = this.world.info;
+    const g = new THREE.Group();
+    const poleH = 3.9;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, poleH, 8), new THREE.MeshStandardMaterial({ color: 0xe9e4d6, roughness: 0.6 }));
+    pole.position.y = poleH / 2;
+    pole.castShadow = true;
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), new THREE.MeshStandardMaterial({ color: 0xe9e4d6, roughness: 0.6 }));
+    cap.position.y = poleH + 0.04;
+    const geo = new THREE.PlaneGeometry(1.15, 0.72, 12, 4);
+    geo.translate(0.575, 0, 0);
+    const cloth = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xf2b705, roughness: 0.75, side: THREE.DoubleSide }));
+    cloth.position.y = poleH - 0.38;
+    cloth.castShadow = true;
+    g.add(pole, cap, cloth);
+    // The front corner on the side the tee sees best, out on the lawn.
+    g.position.set(-(info.W / 2 + 1.1), 0, info.interior.maxZ + 3.2);
+    this.scene.add(g);
+    this.flag = { group: g, cloth, base: Float32Array.from(geo.attributes.position!.array as Float32Array) };
+  }
+
+  private updateFlag(_dt: number): void {
+    const f = this.flag;
+    if (!f) return;
+    const wind = this.world.wind;
+    const strength = Math.hypot(wind.x, wind.z);
+    // Point downwind; in still air it hangs from the pole.
+    if (strength > 0.01) f.cloth.rotation.y = Math.atan2(-wind.z, wind.x);
+    const lift = Math.min(1, strength / 3);
+    const droop = (1 - lift) * 1.35 + 0.12;
+    const pos = f.cloth.geometry.attributes.position as THREE.BufferAttribute;
+    const base = f.base;
+    const flutter = this.reducedMotion ? 0 : 1;
+    for (let i = 0; i < pos.count; i++) {
+      const bx = base[i * 3] as number;
+      const by = base[i * 3 + 1] as number;
+      const u = bx / 1.15;
+      // Swing the cloth down about the pole, then ripple it along its length, more at the free end.
+      const x = bx * Math.cos(droop);
+      const y = by - bx * Math.sin(droop);
+      const wave = Math.sin(this.time * (5 + lift * 7) - u * 7) * (0.03 + 0.09 * lift) * u * flutter;
+      pos.setXYZ(i, x, y + wave * 0.3, wave);
+    }
+    pos.needsUpdate = true;
+    f.cloth.geometry.computeVertexNormals();
   }
 
   private updateCritters(dt: number): void {
@@ -1033,13 +1062,42 @@ export class GolfRenderer {
     return { pos: new THREE.Vector3(p.pos.x, p.pos.y, p.pos.z), look: new THREE.Vector3(p.look.x, p.look.y, p.look.z), fov: p.fov };
   }
 
-  private updateCamera(dt: number, view: ViewState, focus: THREE.Vector3 | null, inside: boolean): void {
+  /**
+   * Where the camera wants to be. Aiming: behind the tee. In flight: drifting a little toward the
+   * ball. A roof section going: eased in toward it, further back the bigger the collapse, until
+   * the play screen clears it and it goes home to the tee. The finale: wide, the whole house.
+   * With reduced motion the camera stays at the tee.
+   */
+  private updateCamera(dt: number, view: ViewState, focus: THREE.Vector3 | null): void {
     const aim = this.aimPose(view.zoom);
     let pos = aim.pos.clone();
     let look = aim.look.clone();
     let fov = aim.fov;
     let rate = 3;
-    if (view.phase === 'done') {
+    const still = this.reducedMotion;
+    if (still) {
+      // Hold the tee view; nothing chases anything.
+    } else if (view.finale) {
+      // Back, up and a little round to the side: the whole house, with some depth to it as it goes.
+      const wide = this.aimPose(false);
+      pos = wide.pos.clone().add(tmpV.set(this.world.info.W * 0.32, 2.2, 5.5));
+      look = wide.look.clone().add(tmpV.set(0, -0.4, 0));
+      fov = wide.fov + 5;
+      rate = 1.3;
+    } else if (view.collapse) {
+      const c = view.collapse;
+      // Look just under where it went from, so the section sits in the clear middle of the screen
+      // (between the counters and the tray) with room to fall.
+      const at = new THREE.Vector3(c.x, Math.max(1.2, c.y - 0.8), c.z);
+      // From where the tee camera sees it, closer in: the bigger the collapse, the further back.
+      const dir = aim.pos.clone().sub(at).normalize();
+      const dist = Math.min(17, 8.5 + c.size * 0.045);
+      pos = at.clone().addScaledVector(dir, dist);
+      pos.y = Math.max(pos.y, at.y + 1.8);
+      look = at;
+      fov = aim.fov - 4;
+      rate = 2.2;
+    } else if (view.phase === 'done') {
       // Level over: step back and take in what is left of the house.
       const wide = this.aimPose(false);
       pos = wide.pos.clone().add(new THREE.Vector3(0, 1.5, 3));
@@ -1048,13 +1106,7 @@ export class GolfRenderer {
       rate = 1.6;
     } else if (view.phase === 'flight') {
       const f = focus ?? this.lastFocus;
-      if (inside && focus) {
-        // Interior: come in close on the front and look into the room.
-        pos = new THREE.Vector3(f.x * 0.75 + 1, Math.max(f.y + 1.6, 2.6), 9.5);
-        look = new THREE.Vector3(f.x, f.y, f.z);
-        fov = 44;
-        rate = 2.4;
-      } else if (focus) {
+      if (focus) {
         const toward = Math.min(0.42, Math.max(0, (this.world.info.tee.z - f.z) / 40));
         pos.lerp(new THREE.Vector3(f.x * 0.4, Math.max(3, f.y + 2.5), f.z + 14), toward);
         look.lerp(f, 0.55);
@@ -1068,7 +1120,7 @@ export class GolfRenderer {
         rate = 2;
       }
     }
-    if (!this.camInit) {
+    if (!this.camInit || still) {
       this.camPos.copy(pos);
       this.camLook.copy(look);
       this.camFov = fov;
@@ -1089,6 +1141,12 @@ export class GolfRenderer {
       this.camera.fov = this.camFov;
       this.camera.updateProjectionMatrix();
     }
+  }
+
+  /** The camera is back at the tee: a touch picks what it looks like it picks. */
+  atTee(): boolean {
+    const aim = this.aimPose(false);
+    return this.camPos.distanceTo(aim.pos) < 0.2 && this.camLook.distanceTo(aim.look) < 0.2 && Math.abs(this.camFov - aim.fov) < 0.5;
   }
 
   /** Jump the camera to its target pose (after a restart or resize). */

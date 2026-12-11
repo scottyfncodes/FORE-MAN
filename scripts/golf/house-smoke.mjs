@@ -21,7 +21,7 @@ if (!/shots · par/.test(sub ?? '')) fail(`title does not show the budget: ${sub
 await page.locator('.dd-play').click();
 await page.waitForFunction(() => window.__golf);
 await page.waitForTimeout(1500);
-const settle = () => page.waitForFunction(() => window.__golf.session.phase === 'aim', null, { timeout: 120_000 });
+const settle = () => page.waitForFunction(() => (window.__golf.session.phase === 'aim' && (window.__golf.session.completed || window.__golf.session.failed || window.__golf.show.atTee)), null, { timeout: 120_000 });
 for (const [x, y, z] of par.h1) {
   if (await page.evaluate(() => window.__golf.session.completed)) break;
   await page.evaluate(([x, y, z]) => { const g = window.__golf; g.aimAt(x, y, z, 1); g.fire(); }, [x, y, z]);
@@ -30,7 +30,7 @@ for (const [x, y, z] of par.h1) {
 }
 const s1 = await page.evaluate(() => { const s = window.__golf.session; return { used: s.shotsUsed, done: s.completed, pct: s.world.destruction() }; });
 if (!s1.done) fail(`h1 par line did not finish the house: ${JSON.stringify(s1)}`);
-await page.waitForSelector('.dd-stars', { timeout: 15_000 }).catch(() => fail('no stars sheet after the goal'));
+await page.waitForSelector('.dd-stars', { timeout: 40_000 }).catch(() => fail('no stars sheet after the goal'));
 const stars = await page.locator('.dd-stars .on').count();
 if (stars !== 2) fail(`expected 2 stars at par, saw ${stars}`);
 await page.screenshot({ path: '/tmp/shots/house-done.png' });

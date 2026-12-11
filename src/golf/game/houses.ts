@@ -32,6 +32,10 @@ export interface HouseDef {
   /** Special balls hidden in its bricks, and the kinds they can be. */
   hidden: number;
   pool: SpecialId[];
+  /**
+   * Wind on the range (m/s² on the ball: x across, left to right; z toward the tee). None on the
+   * first three houses; it builds from the fourth. The aim does not allow for it: the player does.
+   */
   wind?: { x: number; z: number };
 }
 
@@ -86,8 +90,8 @@ export const HOUSES: HouseDef[] = [
     spec: rigged(house({ storeys: 2, porch: false, chimney: false, palette: pal('sand') }), 4, 0.6),
     yard: yardBasic,
     roof: 6,
-    shots: 6,
-    par: 4,
+    shots: 5,
+    par: 3,
     caddie: 'explain',
     hidden: 4,
     pool: ['power', 'heavy', 'super'],
@@ -100,11 +104,12 @@ export const HOUSES: HouseDef[] = [
     spec: rigged(house({ storeys: 2, palette: pal('honey'), teeX: 3 }), 4, 0.6),
     yard: { ...yardBasic, trees: [{ x: -8, z: 7, s: 1 }] },
     roof: 6,
-    shots: 6,
-    par: 4,
+    shots: 5,
+    par: 3,
     caddie: 'explain',
     hidden: 4,
     pool: ['power', 'heavy', 'super'],
+    wind: { x: 1.7, z: 0 },
   },
   {
     id: 'h5',
@@ -119,6 +124,7 @@ export const HOUSES: HouseDef[] = [
     caddie: 'explain',
     hidden: 5,
     pool: ['power', 'heavy', 'super', 'multi'],
+    wind: { x: -2.0, z: 0 },
   },
   {
     id: 'h6',
@@ -133,6 +139,7 @@ export const HOUSES: HouseDef[] = [
     caddie: 'judge',
     hidden: 5,
     pool: ['power', 'heavy', 'super', 'multi'],
+    wind: { x: 2.4, z: 0.5 },
   },
   {
     id: 'h7',
@@ -147,6 +154,7 @@ export const HOUSES: HouseDef[] = [
     caddie: 'judge',
     hidden: 6,
     pool: ['power', 'heavy', 'super', 'multi', 'blast'],
+    wind: { x: -2.6, z: 0 },
   },
   {
     id: 'h8',
@@ -161,6 +169,7 @@ export const HOUSES: HouseDef[] = [
     caddie: 'judge',
     hidden: 6,
     pool: ['power', 'heavy', 'super', 'multi', 'blast'],
+    wind: { x: 2.6, z: -0.4 },
   },
   {
     id: 'h9',
@@ -175,12 +184,13 @@ export const HOUSES: HouseDef[] = [
     caddie: 'judge',
     hidden: 7,
     pool: ['power', 'heavy', 'super', 'multi', 'blast'],
+    wind: { x: -2.9, z: 0.5 },
   },
   {
     id: 'h10',
     number: '10',
     name: 'Demo Day',
-    hint: 'The biggest house on the street, a breeze from the left, and every trick you have learned.',
+    hint: 'The biggest house on the street, the stiffest wind on the range, and every trick you have learned.',
     spec: rigged(house({ storeys: 3, width: 14.4, depth: 8.4, palette: pal('honey'), zones: [reinforced('front', -7.2, 7.2, 0.6, 1.2), oldPatch('left', -8.1, -0.3, 0.6, 9)] }), 9, 1.0),
     yard: yardParty,
     roof: 8,
@@ -189,9 +199,22 @@ export const HOUSES: HouseDef[] = [
     caddie: 'judge',
     hidden: 8,
     pool: ['power', 'heavy', 'super', 'multi', 'blast'],
-    wind: { x: 0.4, z: 0 },
+    wind: { x: 3.0, z: 0 },
   },
 ];
+
+/** How many houses at the start of the street teach: no wind, the whole flight in the guide, Inspect's forecast of what falls. */
+export const TEACHING_HOUSES = 3;
+
+/**
+ * The first houses teach the read: the guide shows the whole flight to where the ball lands,
+ * Inspect forecasts what falls, and the caddie counts. After them the guide shows only the first
+ * stretch, the wind blows, Inspect shows the load and nothing says how much will fall.
+ */
+export function teaches(h: HouseDef): boolean {
+  const i = HOUSES.indexOf(h);
+  return i >= 0 && i < TEACHING_HOUSES;
+}
 
 export function getHouse(id: string): HouseDef | undefined {
   return HOUSES.find((h) => h.id === id);
@@ -214,11 +237,12 @@ export function houseObjective(h: HouseDef): Objective {
 
 /**
  * Stars for a house: one for reaching the goal inside the shot budget, two for doing it at
- * par, three for beating par (or for the single shot, where par is one).
+ * par, three for beating par (or for the single shot, where par is one) with every shot
+ * struck pure. Three stars takes both the right read and clean strikes.
  */
-export function houseStars(h: HouseDef, used: number): number {
-  if (used < h.par || (used === h.par && h.par === 1)) return 3;
-  return used === h.par ? 2 : 1;
+export function houseStars(h: HouseDef, used: number, allPure: boolean): number {
+  if ((used < h.par || (used === h.par && h.par === 1)) && allPure) return 3;
+  return used <= h.par ? 2 : 1;
 }
 
 /** The house as a level the session can run: a shot budget and one goal. */

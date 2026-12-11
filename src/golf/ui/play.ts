@@ -3,19 +3,21 @@ import { h } from '../../ui/dom';
 import { ICON } from '../../ui/icons';
 import { sheet } from '../../ui/screens/common';
 import { isCancel, pullFrom } from '../game/controls';
-import { HOUSES, getHouse, hiddenBalls, houseLevel, houseStars, roofJob, type HouseDef } from '../game/houses';
+import { HOUSES, getHouse, hiddenBalls, houseLevel, houseStars, roofJob, teaches, type HouseDef } from '../game/houses';
+import { TEMPO, pulseAt, strikeAt } from '../game/tempo';
 import { TAG_LABEL, TAG_ORDER, type ShotTag, type Tier } from '../game/quality';
 import { SPECIALS, stash, type SpecialId } from '../game/rewards';
 import { ESCALATE_AFTER, EXPLAIN_NOTHING, aimFace, caddieArea, explainLine, judgeLine, lean, pointLine, pointLit, surest, type CaddieMode, type Judged } from '../game/caddie';
 import { impactView, inspectNote, inspectSteps, pickTarget, reachableWeakPointsSteps, shotAt, type AimedShot, type CaddieSpot, type InspectView } from '../game/solve';
-import { GolfRenderer, type Inspection, type ViewState } from '../render/scene';
-import { predict, type Prediction } from '../sim/aim';
+import { GolfRenderer, type CollapseView, type Inspection, type ViewState } from '../render/scene';
+import { crossing, predict, type Prediction } from '../sim/aim';
 import { BALLS, BALL_ORDER, type BallId } from '../sim/balls';
 import { CAMPAIGN, POWERUPS, SANDBOX, getLevel, objectiveText, type LevelDef, type Objective, type PowerUpId } from '../sim/levels';
 import { MATERIALS } from '../sim/materials';
 import { PartState, type Part } from '../sim/parts';
-import { Session, type ShotReport } from '../sim/session';
-import { DT, World, type ShotMods, type SimEvent } from '../sim/world';
+import { SCORING, Session, type ShotReport } from '../sim/session';
+import { STRIKE, strikeEffect } from '../sim/strike';
+import { DT, World, isRoofSection, type ShotMods, type SimEvent } from '../sim/world';
 import { GICON, ballSwatch } from './icons';
 import { at, playtestFlags, playtestLog, summarize, type HouseSummary } from './playtest';
 
@@ -39,6 +41,17 @@ const SETTLE_MS = 100;
 const FRAME_SLICE_MS = 6;
 /** A pull at least this hard counts as all the way, for the judging caddie's full-pull aside. */
 const FULL_PULL = 0.97;
+/** Slow motion runs the world at this share of real time, unless a collapse asks for slower. */
+const SLOW_RATE = 0.3;
+/** Past the teaching houses the guide shows only this much of the flight (m): a start line and a height. */
+const GUIDE_STRETCH = 8.5;
+/** The pull ring (px): the power arc's radius, and the sweet-spot band's, outside it. */
+const RING_R = 30;
+const BAND_R = 46;
+/** How far out the pulse starts (px beyond the band), half a beat before it meets it. */
+const PULSE_RUN = 50;
+/** Wind as the readout gives it: m/s² on the ball to miles per hour on the range. */
+const MPH_PER = 4.5;
 
 /** A shot the player has lined up, as the judging caddie reads it: where, how hard, which ball, which power-ups, on which house. */
 interface Proposal {
@@ -88,6 +101,12 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   const level = houseDef ? houseLevel(houseDef) : levelFor(id);
   const houseRec = houseDef ? store.houseRec(houseDef.id) : null;
   if (houseDef) store.enterHouse(houseDef);
+  /**
+   * The first houses teach: the whole flight in the guide, Inspect's forecast of what falls, a
+   * caddie that counts. Past them the guide shows only the first stretch, Inspect shows only the
+   * load, and nobody says how much will fall. Other modes keep the full guide.
+   */
+  const teach = !houseDef || teaches(houseDef);
 
   const build = (): Session => {
     if (houseDef) {
@@ -125,7 +144,9 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   let houseVersion = 0;
   let prediction: Prediction | null = null;
   let predDirty = true;
+  /** Slow motion: how long is left of it (s of real time), and how slow (share of real time). */
   let slowmo = 0;
+  let slowRate = SLOW_RATE;
   let paused = false;
   let modal = kind === 'challenge';
   let resultShown = false;
@@ -183,6 +204,22 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   let keyAim = false;
   /** The player has picked a target at least once (until then no mark is shown). */
   let aimedOnce = false;
+  /** The beat's clock for this pull (ms, performance.now() at the touch), and the next beat to tick. */
+  let tempoT0 = 0;
+  let nextBeat = 0;
+  /** The keyboard swing has its own clock, from the moment Space or Enter goes down. */
+  let keyT0 = 0;
+  /** Time stopped by the automation hook (__golf.hold), for frame-exact screenshots. */
+  let held = false;
+  /** The camera is with a roof section going (CollapseView), and when that collapse last moved. */
+  let collapseView: CollapseView | null = null;
+  let collapseAt = 0;
+  /** Roof sections that have hit the ground (or broken up) this attempt: the job bar counts these. */
+  const landed = new Set<number>();
+  /** The house is coming down at the end (the finale), and when it started. */
+  let finale = false;
+  let finaleAt = 0;
+  let finaleDone: (() => void) | null = null;
 
   // ---------------------------------------------------------------- HUD
 
@@ -191,7 +228,23 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     h('button', { class: 'dd-tool', 'aria-label': label, ...extra, onClick }, h('span', { class: 'icon', html: icon }), h('span', { class: 'dd-tool-label', text: label })) as HTMLButtonElement;
   const inspectBtn = tool('Inspect', GICON.inspect, () => toggleInspect(), { 'aria-pressed': 'false' });
   const caddieBtn = tool('Caddie', GICON.flag, () => askCaddie());
-  const tools = h('div', { class: 'dd-tools' }, inspectBtn, kind === 'challenge' ? null : caddieBtn);
+  // The wind, where there is any: which way and how hard, beside the flag on the range.
+  const wind = level.wind && Math.hypot(level.wind.x, level.wind.z) > 0.05 ? level.wind : null;
+  const windWords = (w: { x: number; z: number }): string => {
+    const across = Math.abs(w.x) >= Math.abs(w.z) * 0.6 ? (w.x > 0 ? 'left to right' : 'right to left') : '';
+    const along = Math.abs(w.z) >= 0.3 ? (w.z > 0 ? 'into you' : 'behind you') : '';
+    return [across, along].filter(Boolean).join(', ');
+  };
+  const windChip = wind
+    ? h(
+        'div',
+        { class: 'dd-wind', role: 'img', 'aria-label': `Wind ${Math.round(Math.hypot(wind.x, wind.z) * MPH_PER)} miles an hour, ${windWords(wind)}` },
+        h('span', { class: 'dd-wind-arrow', html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h14M12 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>', style: `transform: rotate(${Math.round((Math.atan2(wind.z, wind.x) * 180) / Math.PI)}deg)` }),
+        h('b', { text: String(Math.round(Math.hypot(wind.x, wind.z) * MPH_PER)) }),
+        h('span', { class: 'dd-wind-unit', text: 'mph' }),
+      )
+    : null;
+  const tools = h('div', { class: 'dd-tools' }, inspectBtn, kind === 'challenge' ? null : caddieBtn, windChip);
   const titleEl = h('div', { class: 'dd-hud-title' });
   const objText = h('span', { class: 'dd-obj-text' });
   const objCount = h('b', { class: 'dd-obj-count' });
@@ -211,7 +264,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     h('div', { class: 'dd-legend-row' }, h('span', { text: 'Load' }), h('i', { class: 'dd-legend-ramp', 'aria-hidden': 'true' }), h('span', { text: 'At its limit' })),
     h(
       'div',
-      { class: 'dd-legend-keys' },
+      { class: `dd-legend-keys${teach ? '' : ' hidden'}` },
       h('span', { class: 'dd-legend-item' }, h('i', { class: 'dd-legend-key hit', 'aria-hidden': 'true' }), 'Ball hits'),
       h('span', { class: 'dd-legend-item' }, h('i', { class: 'dd-legend-key rests', 'aria-hidden': 'true' }), 'Will fall'),
       h('span', { class: 'dd-legend-item' }, h('i', { class: 'dd-legend-key patch', 'aria-hidden': 'true' }), 'Knocked out'),
@@ -235,7 +288,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   const chainNum = h('b');
   const chainEl = h('div', { class: 'dd-chain', 'aria-hidden': 'true' }, h('span', { text: 'Chain' }), chainNum);
   const banner = h('div', { class: 'dd-banner', role: 'status' });
-  const coach = h('div', { class: 'dd-coach hidden', 'aria-hidden': 'true' }, h('span', { class: 'dd-coach-hand' }), h('b', {}, 'Touch a spot,', h('br'), 'pull back, let go'));
+  const coach = h('div', { class: 'dd-coach hidden', 'aria-hidden': 'true' }, h('span', { class: 'dd-coach-hand' }), h('b', {}, 'Touch a spot,', h('br'), 'pull back, let go', h('br'), 'on the beat'));
 
   // The pull: a band from where the thumb went down to where it is, a power ring, and the number.
   const SVGNS = 'http://www.w3.org/2000/svg';
@@ -255,10 +308,27 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   knob.setAttribute('r', '9');
   const label = document.createElementNS(SVGNS, 'text');
   label.setAttribute('class', 'dd-pull-label');
-  svg.append(band, ringBack, ring, knob, label);
-  const RING_LEN = 2 * Math.PI * 30;
+  // The strike: a sweet-spot band around the power ring, and a pulse that closes in on it once a
+  // beat (game/tempo.ts). Let go while the pulse is in the band: PURE.
+  const bandW = Math.max(8, STRIKE.pure * PULSE_RUN * 2);
+  const sweetUnder = document.createElementNS(SVGNS, 'circle');
+  sweetUnder.setAttribute('class', 'dd-sweet-under');
+  sweetUnder.setAttribute('r', String(BAND_R));
+  sweetUnder.setAttribute('stroke-width', String(bandW + 4));
+  const sweet = document.createElementNS(SVGNS, 'circle');
+  sweet.setAttribute('class', 'dd-sweet');
+  sweet.setAttribute('r', String(BAND_R));
+  sweet.setAttribute('stroke-width', String(bandW));
+  const pulseUnder = document.createElementNS(SVGNS, 'circle');
+  pulseUnder.setAttribute('class', 'dd-pulse-under');
+  const pulse = document.createElementNS(SVGNS, 'circle');
+  pulse.setAttribute('class', 'dd-pulse');
+  svg.append(band, sweetUnder, sweet, ringBack, ring, pulseUnder, pulse, knob, label);
+  const RING_LEN = 2 * Math.PI * RING_R;
+  /** How the last shot was struck, near where the thumb let go: PURE, or early or late and by how much. */
+  const strikeCall = h('div', { class: 'dd-strike', 'aria-live': 'polite' });
 
-  const el = h('main', { class: `screen golf-play dd dd-${kind}` }, canvas, svg, chainEl, headline, banner, coach, top, bottom);
+  const el = h('main', { class: `screen golf-play dd dd-${kind}` }, canvas, svg, strikeCall, chainEl, headline, banner, coach, top, bottom);
 
   // ------------------------------------------------------------ the tray
 
@@ -311,6 +381,8 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   };
 
   let captionTimer = 0;
+  /** Counts shots fired: a line the caddie meant for one shot is dropped once the next is away. */
+  let shotSeq = 0;
   const say = (text: string, ms = 2600): void => {
     caption.textContent = text;
     caption.classList.add('show');
@@ -358,12 +430,25 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
    */
   const updateInspection = (now: number, until: number): void => {
     const w = session.world;
+    if (!teach) {
+      // Past the teaching houses Inspect is the load map alone: where the stress is, not what will
+      // happen, and no mark where the ball lands (that is the read, wind and all).
+      const key = `load|${houseVersion}`;
+      if (key !== inspectedKey) {
+        inspectedKey = key;
+        inspection = { version: inspection.version + 1, patch: [], sure: [], chained: [], at: null };
+        legendNote.textContent = 'The load on every part, as the house stands. Pale carries little; deep red is close to its limit. What falls is yours to read.';
+        legendNote.classList.remove('settling');
+      }
+      return;
+    }
     const sig = `${aim.target.x},${aim.target.y},${aim.target.z},${aim.pull},${ball}`;
     if (sig !== aimSig) {
       aimSig = sig;
       aimMovedAt = now;
     }
-    const impact = impactView(w, prediction, BALLS[ball], session.mods().damage);
+    // Read as struck pure: the ball goes where the guide goes, with the punch a pure strike adds.
+    const impact = impactView(w, prediction, BALLS[ball], session.mods().damage * STRIKE.punch);
     const key = `${houseVersion}|${prediction ? 1 : 0}|${impact.struck}|${impact.patch.join()}`;
     if (key !== inspectedKey) {
       inspectedKey = key;
@@ -417,15 +502,18 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
    */
   function* judgeSteps(p: Proposal): Generator<void, Judged, void> {
     const w = session.world;
-    const read = function* (pull: number): Generator<void, { view: InspectView; reach: boolean }, void> {
+    const read = function* (pull: number): Generator<void, { view: InspectView; reach: boolean; landed: { x: number; y: number; z: number } | null }, void> {
       const aimed = shotAt(w, p.ball, p, pull, p.mods);
       yield;
       const pr = predict(w, aimed.shot, p.mods, 4);
-      return { view: yield* inspectSteps(w, impactView(w, pr, BALLS[p.ball], p.mods.damage)), reach: aimed.reach };
+      // Where it really crosses the face aimed at: in a wind, not where the thumb is.
+      const c = aimed.reach ? crossing(w, aimed.shot, p.z, p.mods) : null;
+      const landed = c ? { x: c.x, y: c.y, z: p.z } : null;
+      return { view: yield* inspectSteps(w, impactView(w, pr, BALLS[p.ball], p.mods.damage * STRIKE.punch)), reach: aimed.reach, landed };
     };
     const at = yield* read(p.pull);
     const full = p.pull < FULL_PULL ? (yield* read(1)).view : null;
-    return { at: at.view, reach: at.reach, pull: p.pull, full };
+    return { at: at.view, reach: at.reach, pull: p.pull, full, landed: at.landed };
   }
 
   /**
@@ -463,8 +551,9 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     perf.askToAnswer = performance.now() - askedAt;
     caddieBtn.classList.remove('on');
     if (caddieMode === 'judge') {
-      // Not a shot it would keep: which way the best spot lies from it (a direction, never a place).
-      const toward = judged && shot && best ? lean(w, shot, best) : null;
+      // Not a shot it would keep: which way the best spot lies from where the ball would cross the
+      // face aimed at (a direction, never a place). Not from the thumb: in a wind they are not the same.
+      const toward = judged && shot && best ? lean(w, judged.landed ?? shot, best) : null;
       const text = judgeLine(judged, best, plainJudge ? null : toward);
       say(text, 6500);
       ptAnswer(text, {
@@ -484,7 +573,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     }
     if (caddieMode === 'explain') {
       const spot = escalate ? surest(spots) : best;
-      const text = spot ? explainLine(w, spot) : EXPLAIN_NOTHING;
+      const text = spot ? explainLine(w, spot, teach) : EXPLAIN_NOTHING;
       say(text, 6500);
       ptAnswer(text, { spot: spot ? { part: spot.part, roof: spot.roof, sure: spot.roofSure, wall: caddieArea(w, spot).wall } : null, escalated: escalate });
       return;
@@ -572,7 +661,9 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       const left = session.shotsLeft;
       titleEl.replaceChildren(h('span', { class: 'dd-no', text: houseDef.number }), h('b', { text: houseDef.name }), h('span', { class: `dd-down${left <= 1 ? ' last' : ''}` }, `${left} `, h('span', { class: 'dd-down-word', text: `shot${left === 1 ? '' : 's'} ` }), 'left'));
       const done = session.completed;
-      const { down, total } = session.world.roofSections();
+      // The bar counts sections on the ground: each one ticks in as it lands, not as it lets go.
+      const { total } = session.world.roofSections();
+      const down = landed.size;
       if (done) objText.textContent = `Done in ${session.shotsUsed}.`;
       else objText.replaceChildren(`${roofJob(houseDef)} · `, h('span', { class: 'dd-nowrap', text: `par ${houseDef.par}` }));
       objCount.textContent = `${down}/${total}`;
@@ -642,41 +733,96 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   // -------------------------------------------------------------- pulling
 
   let drag: { id: number; y0: number; x0: number; armed: boolean } | null = null;
-  const blocked = (): boolean => modal || paused || resultShown || session.phase !== 'aim' || session.shotsLeft <= 0 || (kind === 'house' && (session.completed || session.failed));
+  const blocked = (): boolean =>
+    modal || paused || resultShown || finale || session.phase !== 'aim' || session.shotsLeft <= 0 || (kind === 'house' && (session.completed || session.failed)) || !!collapseView || !renderer.atTee();
 
   /** What is under a screen point (see pickTarget: an opening means the opening). */
   const pick = (sx: number, sy: number): { x: number; y: number; z: number } | null => pickTarget(session.world, renderer.ray(sx, sy));
 
+  /** Where the pull ring sits: where the thumb went down, or (keyboard) on the aim mark. */
+  const ringAt = (): { x: number; y: number } | null => (drag ? { x: drag.x0, y: drag.y0 } : keyMode && keyAim && aimedOnce ? renderer.project(aim.target.x, aim.target.y, aim.target.z) : null);
+  /** The beat clock for whatever is aiming now. */
+  const tempoNow = (now: number): number => now - (drag ? tempoT0 : keyT0);
+  /** Space or Enter is held: the keyboard's swing, timed like a held pull. */
+  let keySwing = false;
+  /** The last aim came from the keyboard: the pull ring then sits on the aim mark (a thumb carries its own). */
+  let keyMode = false;
+
   const drawPull = (x: number, y: number): void => {
-    if (!drag) return;
+    const at = ringAt();
+    if (!at) return;
     svg.classList.add('on');
-    band.setAttribute('x1', String(drag.x0));
-    band.setAttribute('y1', String(drag.y0));
+    band.setAttribute('x1', String(at.x));
+    band.setAttribute('y1', String(at.y));
     band.setAttribute('x2', String(x));
     band.setAttribute('y2', String(y));
-    for (const c of [ringBack, ring]) {
-      c.setAttribute('cx', String(drag.x0));
-      c.setAttribute('cy', String(drag.y0));
+    for (const c of [ringBack, ring, sweetUnder, sweet, pulse, pulseUnder]) {
+      c.setAttribute('cx', String(at.x));
+      c.setAttribute('cy', String(at.y));
     }
     knob.setAttribute('cx', String(x));
     knob.setAttribute('cy', String(y));
     ring.setAttribute('stroke-dasharray', `${RING_LEN * aim.pull} ${RING_LEN}`);
+    const armed = drag ? drag.armed : true;
     svg.classList.toggle('max', aim.pull >= 0.999);
-    svg.classList.toggle('cancel', !drag.armed);
-    svg.classList.toggle('short', drag.armed && !!aimed && !aimed.reach);
-    label.setAttribute('x', String(drag.x0));
-    label.setAttribute('y', String(drag.y0 - 44));
-    label.textContent = !drag.armed ? 'Pull back' : aimed && !aimed.reach ? 'Too soft' : `${Math.round(aim.pull * 100)}%`;
+    svg.classList.toggle('cancel', !armed);
+    svg.classList.toggle('short', armed && !!aimed && !aimed.reach);
+    svg.classList.toggle('keys', !drag);
+    label.setAttribute('x', String(at.x));
+    label.setAttribute('y', String(at.y - BAND_R - 16));
+    label.textContent = !armed ? 'Pull back' : aimed && !aimed.reach ? 'Too soft' : `${Math.round(aim.pull * 100)}%`;
+  };
+
+  /**
+   * The pulse, every frame while a pull is on: it waits at the edge, closes in on the band once a
+   * beat and passes inside the ring after it. The band lights while a release would be pure. With
+   * reduced motion the pulse does not move: the band itself brightens toward the beat. A soft tick
+   * on each beat, so the tempo can be heard as well as seen.
+   */
+  let pulseShown = false;
+  /** No swing on: the ring (keyboard aiming) shows the pull alone. */
+  const hidePulse = (): void => {
+    pulseShown = false;
+    for (const c of [pulse, pulseUnder]) c.setAttribute('r', '0');
+    sweet.classList.remove('lit');
+    sweet.style.opacity = '';
+  };
+  const drawTempo = (now: number): void => {
+    if (!ringAt()) return;
+    pulseShown = true;
+    const t = tempoNow(now);
+    const { approach, inBand } = pulseAt(t);
+    sweet.classList.toggle('lit', inBand);
+    if (calm()) {
+      pulse.setAttribute('r', '0');
+      pulseUnder.setAttribute('r', '0');
+      sweet.style.opacity = String(0.25 + 0.75 * Math.max(0, 1 - Math.abs(approach) / 0.35));
+    } else {
+      sweet.style.opacity = '';
+      const r = Math.max(4, BAND_R + approach * PULSE_RUN);
+      const fade = approach >= 0 ? 1 : Math.max(0, 1 + approach * 3);
+      const waiting = t < TEMPO.firstBeatMs - TEMPO.periodMs / 2;
+      for (const c of [pulse, pulseUnder]) {
+        c.setAttribute('r', String(r));
+        c.style.opacity = String(fade * (waiting ? 0.45 : 1));
+      }
+    }
+    if (t >= nextBeat) {
+      if (!drag || drag.armed) app.play('beat', 0.6);
+      while (nextBeat <= t) nextBeat += TEMPO.periodMs;
+    }
   };
 
   const endPull = (): void => {
     drag = null;
-    svg.classList.remove('on', 'max', 'cancel', 'short');
+    svg.classList.remove('on', 'max', 'cancel', 'short', 'keys');
+    sweet.classList.remove('lit');
     el.classList.remove('pulling');
   };
 
-  // Touch: the spot under the thumb becomes the target. Pull back: power. Let go: shoot.
-  // Letting go without a pull keeps the new target, so aiming and shooting can be separate.
+  // Touch: the spot under the thumb becomes the target, and the beat starts. Pull back: power.
+  // Let go: the shot, struck as well as the release was timed. Letting go without a pull keeps the
+  // new target, so aiming and shooting can be separate.
   canvas.addEventListener('pointerdown', (ev) => {
     if (drag || blocked()) return;
     canvas.setPointerCapture(ev.pointerId);
@@ -687,9 +833,13 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     // The house's intro gives way once the player starts aiming: on the big houses it covers the ridge.
     hint.classList.add('gone');
     drag = { id: ev.pointerId, x0: ev.clientX, y0: ev.clientY, armed: false };
+    keyMode = false;
+    tempoT0 = performance.now();
+    nextBeat = TEMPO.firstBeatMs;
     el.classList.add('pulling');
     predDirty = true;
     drawPull(ev.clientX, ev.clientY);
+    drawTempo(tempoT0);
   });
   canvas.addEventListener('pointermove', (ev) => {
     if (!drag || drag.id !== ev.pointerId) return;
@@ -706,8 +856,9 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   canvas.addEventListener('pointerup', (ev) => {
     if (!drag || drag.id !== ev.pointerId) return;
     const go = drag.armed;
+    const strike = strikeAt(performance.now() - tempoT0);
     endPull();
-    if (go) fire();
+    if (go) fire(strike);
     else predDirty = true;
   });
   canvas.addEventListener('pointercancel', (ev) => {
@@ -739,7 +890,13 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
         break;
       case ' ':
       case 'Enter':
-        if (!ev.repeat) fire();
+        // Held like a pull: the beat starts on the press and the shot goes on the release (onKeyUp).
+        if (!ev.repeat && !keySwing && session.phase === 'aim' && !blocked()) {
+          keySwing = true;
+          keyT0 = performance.now();
+          nextBeat = TEMPO.firstBeatMs;
+          app.buzz(6);
+        }
         break;
       case 'x':
         toggleInspect();
@@ -759,13 +916,22 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     }
     if (handled) {
       keyAim = true;
+      keyMode = true;
       aimedOnce = true;
       hint.classList.add('gone');
       predDirty = true;
       ev.preventDefault();
     }
   };
+  const onKeyUp = (ev: KeyboardEvent): void => {
+    if ((ev.key !== ' ' && ev.key !== 'Enter') || !keySwing) return;
+    keySwing = false;
+    ev.preventDefault();
+    if (modal || resultShown || paused) return;
+    fire(strikeAt(performance.now() - keyT0));
+  };
   window.addEventListener('keydown', onKey);
+  window.addEventListener('keyup', onKeyUp);
 
   // Stop the page from scrolling, zooming or swiping back under the game; sheets still scroll.
   const stopTouch = (ev: TouchEvent): void => {
@@ -778,18 +944,31 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
 
   // --------------------------------------------------------------- fire
 
-  const fire = (): void => {
+  /**
+   * Takes the shot lined up, struck as timed: `strike` is the release against the beat (game/tempo.ts),
+   * or undefined for a plain, straight hit (the Shoot button for screen readers and switch controls,
+   * which cannot see the pulse; a plain hit is never pure).
+   */
+  const fire = (strike?: number): void => {
     if (blocked()) return;
-    const shot = shotAt(session.world, ball, aim.target, aim.pull, session.mods()).shot;
+    const shot = shotAt(session.world, ball, aim.target, aim.pull, session.mods(), strike).shot;
     session.focus = new Set([...pins, ...weak]);
     if (!session.fire(shot)) {
       app.play('error');
       return;
     }
-    ptFired = { aim: at(aim.target), face: aimFace(session.world, aim.target), pull: aim.pull, ball, asks: ptAsks };
+    ptFired = { aim: at(aim.target), face: aimFace(session.world, aim.target), pull: aim.pull, ball, asks: ptAsks, strike };
     ptAsks = 0;
-    app.play(ball === 'standard' ? 'thwack' : 'special', shot.power);
-    app.buzz(8);
+    const effect = strikeEffect(strike);
+    if (effect.kind === 'pure') app.play('pure', shot.power);
+    else if (effect.kind === 'plain') app.play(ball === 'standard' ? 'thwack' : 'special', shot.power);
+    else app.play('mishit', shot.power);
+    if (ball !== 'standard' && effect.kind !== 'plain') app.play('special', shot.power * 0.6);
+    app.buzz(effect.kind === 'pure' ? [6, 20, 14] : 8);
+    callStrike(strike);
+    shotSeq++;
+    window.clearTimeout(captionTimer);
+    caption.classList.remove('show');
     hypeAt = 0;
     booms = 0;
     if (kind === 'house') {
@@ -814,6 +993,38 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       store.save();
     }
     renderAll();
+  };
+
+  /**
+   * The strike, called on the lawn above the tray: PURE in gold, or EARLY or LATE
+   * with which way it curves, and a strip with the band in the middle and a tick where the
+   * release was, so a miss shows how much it missed by.
+   */
+  let strikeTimer = 0;
+  const callStrike = (strike: number | undefined): void => {
+    if (strike === undefined) return;
+    const e = strikeEffect(strike);
+    const word = e.kind === 'pure' ? 'PURE' : e.kind === 'early' ? 'EARLY' : 'LATE';
+    const sub = e.kind === 'pure' ? 'On the beat' : e.kind === 'early' ? (e.miss > 0.45 ? 'Hooked hard left' : 'Hooks left') : e.miss > 0.45 ? 'Sliced hard right' : 'Slices right';
+    const tick = h('i', { class: 'dd-strike-tick' });
+    tick.style.left = `${50 + Math.max(-1, Math.min(1, strike)) * 50}%`;
+    const strip = h('span', { class: 'dd-strike-strip', 'aria-hidden': 'true' }, h('i', { class: 'dd-strike-band' }), tick);
+    (strip.firstChild as HTMLElement).style.width = `${STRIKE.pure * 100}%`;
+    strikeCall.replaceChildren(h('b', { text: word }), h('span', { class: 'dd-strike-sub', text: sub }), strip);
+    strikeCall.className = `dd-strike ${e.kind}`;
+    // On the lawn just above the tray, never over the house: the ball is on its way there.
+    const host = el.getBoundingClientRect();
+    const tray = bottom.getBoundingClientRect();
+    const wide = host.width || window.innerWidth;
+    const x = tray.width ? tray.left - host.left + tray.width / 2 : wide / 2;
+    const y = tray.height ? tray.top - host.top - 12 : (host.height || window.innerHeight) - 140;
+    strikeCall.style.left = `${Math.max(90, Math.min(wide - 90, x))}px`;
+    strikeCall.style.top = `${y}px`;
+    void strikeCall.offsetWidth;
+    strikeCall.classList.add('show');
+    window.clearTimeout(strikeTimer);
+    // Long enough to still be there when the ball lands, so the strike and what it did read together.
+    strikeTimer = window.setTimeout(() => strikeCall.classList.remove('show'), e.kind === 'pure' ? 1800 : 2300);
   };
 
   // ------------------------------------------------------------ headlines
@@ -905,21 +1116,62 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       app.buzz([20, 30, 20 + hypeAt * 10]);
     }
   };
-  /** The roof gives: called as sections of it let go. */
-  const roofMoment = (): void => {
+  /**
+   * The roof gives: called as each collapse with roof in it lets go. The camera eases in toward it
+   * (further back the bigger it is) and time slows in step with its size; both go home once it
+   * settles. The shouts mark the share of the roof that is down. None of the motion with reduced
+   * motion: the camera stays at the tee and time runs as it is.
+   */
+  const roofMoment = (e: Extract<SimEvent, { t: 'collapse' }>): void => {
+    const size = e.count + e.roof * 30;
+    if (!calm()) {
+      if (!finale && kind === 'house') {
+        collapseView = { x: e.x, y: e.y, z: e.z, size: Math.max(size, collapseView?.size ?? 0) };
+        collapseAt = performance.now();
+      }
+      // Longer and deeper the bigger it is: a small section is a breath, half the roof a long one.
+      slowmo = Math.max(slowmo, Math.min(1.7, 0.35 + size / 160));
+      slowRate = Math.min(slowRate, Math.max(0.22, 0.5 - size / 500));
+      renderer.fx.shake = Math.min(1, renderer.fx.shake + 0.3 + Math.min(0.3, size / 300));
+    }
     const share = session.world.roofDown();
     const step = share >= 0.9 ? 3 : share >= 0.45 ? 2 : share >= 0.15 ? 1 : 0;
     if (step <= roofShouted) return;
     roofShouted = step;
-    if (kind !== 'house') return;
+    // The finale is its own moment: the rumble says it, the stamp names it.
+    if (kind !== 'house' || finale) return;
     shout(step === 3 ? 'ROOF IS DOWN' : step === 2 ? 'THERE SHE GOES' : 'TIMBER', step === 3 ? 'gold' : 'hot', '', 'roof');
     flash(step === 3 ? 'rgba(255,214,102,0.55)' : 'rgba(255,255,255,0.35)');
     rattle(true);
-    if (!calm()) {
-      slowmo = Math.max(slowmo, step === 3 ? 1.3 : 0.8);
-      renderer.fx.shake = Math.min(1, renderer.fx.shake + 0.45);
-    }
     app.buzz([40, 30, 60]);
+  };
+
+  /**
+   * A roof section on the ground (or broken up on the way): its own heavy thud, a burst of dust
+   * where it lands, and a tick on the job bar that climbs in pitch as the bar fills.
+   */
+  const sectionDown = (part: number, x: number, y: number, z: number, heard = true): void => {
+    if (landed.has(part)) return;
+    landed.add(part);
+    const { total } = session.world.roofSections();
+    if (heard) {
+      app.play('sectionThud', Math.min(1, 0.6 + landed.size / Math.max(1, total)));
+      renderer.sectionLanded(x, y, z);
+      app.buzz(18);
+    }
+    app.play('jobTick', Math.min(1, landed.size / Math.max(1, total)));
+    renderCard();
+    const seg = roofBar.children[landed.size - 1] as HTMLElement | undefined;
+    if (seg) {
+      seg.classList.remove('tick');
+      void seg.offsetWidth;
+      seg.classList.add('tick');
+    }
+  };
+  /** Sections that came down without a landing the sim reported (settled where they fell): counted, quietly. */
+  const syncSections = (): void => {
+    const P = session.world.parts;
+    for (const p of P) if (isRoofSection(p) && p.state !== PartState.Intact && !landed.has(p.id)) sectionDown(p.id, p.x, p.y, p.z, false);
   };
 
   const showHeadline = (tag: ShotTag, sub = ''): void => {
@@ -946,7 +1198,16 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   };
 
   let bannerTimer = 0;
+  /** A find while the camera is in on a collapse waits for it to come home; in the finale the card says it all. */
+  let bannerLater: [string, string, BallId | undefined] | null = null;
   const showBanner = (title: string, line: string, swatch?: BallId): void => {
+    if (finale) return;
+    if (collapseView) {
+      bannerLater = [title, line, swatch];
+      return;
+    }
+    // The strike has been seen by now; the find takes the same spot.
+    strikeCall.classList.remove('show');
     banner.replaceChildren(...(swatch ? [h('span', { class: 'dd-swatch', html: ballSwatch(swatch, 40) })] : []), h('div', {}, h('b', { text: title }), h('span', { text: line })));
     banner.classList.remove('show');
     void banner.offsetWidth;
@@ -982,6 +1243,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
         }
         case 'break': {
           const p = P[e.part] as Part;
+          if (kind === 'house' && isRoofSection(p)) sectionDown(p.id, e.x, e.y, e.z);
           const m = MATERIALS[p.mat];
           if (m.sound === 'glass' || m.sound === 'ceramic') {
             // One shatter per frame is enough; more panes only make it louder.
@@ -1008,13 +1270,14 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
           play('creak', 0.6);
           break;
         case 'collapse':
-          play(e.count > 40 || e.roof ? 'heavyLanding' : 'rumble', Math.min(1, e.count / 60));
+          play('rumble', Math.min(1, e.count / 60));
           app.buzz([20, 40, 20]);
-          if (e.roof) roofMoment();
+          if (e.roof) roofMoment(e);
           else if (e.count > 30) rattle();
           break;
         case 'land':
-          if (e.speed > 5) play('impact', Math.min(0.8, e.speed / 14));
+          if (kind === 'house' && isRoofSection(P[e.part] as Part)) sectionDown(e.part, e.x, e.y, e.z);
+          else if (e.speed > 5) play('impact', Math.min(0.8, e.speed / 14));
           break;
         case 'blast':
           play('detonate', e.ball ? 0.8 : 1, e.ball ? 'small' : 'heavy');
@@ -1051,6 +1314,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     }
     window.setTimeout(() => chainEl.classList.remove('show'), 1600);
     if (kind === 'house' && houseRec && houseDef) {
+      syncSections();
       // The caddie has a word after every shot that did not finish the job.
       const roofNow = session.world.roofSections();
       const gain = roofNow.down - roofBefore;
@@ -1061,8 +1325,11 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
         // Stuck where the caddie no longer points: once, a nudge to ask. Where it explains, the answer
         // then escalates to the surest spot; where it judges, the lean is the help and nothing escalates.
         const offer = caddieMode !== 'point' && stuck === ESCALATE_AFTER;
+        const seq = shotSeq;
         window.setTimeout(
           () =>
+            // Not if another shot is away by then, or this one finished the job (the finale speaks for itself).
+            seq === shotSeq && !finale && !session.completed &&
             say(
               offer ? 'Two for nothing. Ask me before the next one.'
                 : gain * 2 >= roofNow.total ? 'There goes half the roof.'
@@ -1088,36 +1355,56 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     renderAll();
   };
 
+  /**
+   * The job is done: the rest of the house comes down. A beat for the last section to land, then
+   * the bottom courses go (World.letGo) and the support solver brings everything above them down,
+   * on a wide camera, with every roof section that lands ticking the bar up to full. Once it has
+   * settled: the stamp, and the card. With reduced motion the house still comes down, seen from
+   * the tee, without slow motion or shake.
+   */
   const onComplete = (): void => {
     if (!houseDef) return;
     ptEnd('end', { cleared: true });
-    const stars = houseStars(houseDef, session.shotsUsed);
+    const stars = houseStars(houseDef, session.shotsUsed, session.allPure);
     const streetWasDone = store.streetDone;
     const next = store.completeHouse(houseDef, session.shotsUsed, stars);
     // The last roof on the street, the first time: the campaign is over, and it should feel it.
-    const finale = !streetWasDone && store.streetDone;
+    const street = !streetWasDone && store.streetDone;
     persist();
+    finale = true;
+    finaleAt = performance.now();
+    collapseView = null;
     window.setTimeout(() => {
+      if (!finale) return;
+      session.world.letGo();
+      app.play('rumble', 1);
       app.play('houseDown');
       app.buzz([30, 60, 30, 60, 40]);
-      renderer.fx.shake = Math.min(1, renderer.fx.shake + 0.5);
+      if (!calm()) {
+        slowmo = Math.max(slowmo, 0.9);
+        renderer.fx.shake = Math.min(1, renderer.fx.shake + 0.5);
+      }
+    }, 900);
+    finaleDone = () => {
+      syncSections();
       el.classList.add('celebrate');
       const clutch = session.shotsLeft === 0;
-      const word = finale ? 'STREET IS DOWN' : clutch ? 'CLUTCH' : stars === 3 ? 'HERO SHOT' : stars === 2 ? 'ROOF IS DOWN' : 'DOWN. EVENTUALLY.';
-      const stamp = h('div', { class: `dd-stamp${stars === 3 || clutch || finale ? ' gold' : ''}`, 'aria-hidden': 'true' }, h('b', { text: word }), h('span', { text: finale ? `All ${HOUSES.length} houses` : houseDef.name }));
+      const word = street ? 'STREET IS DOWN' : clutch ? 'CLUTCH' : stars === 3 ? 'HERO SHOT' : stars === 2 ? 'ROOF IS DOWN' : 'DOWN. EVENTUALLY.';
+      const stamp = h('div', { class: `dd-stamp${stars === 3 || clutch || street ? ' gold' : ''}`, 'aria-hidden': 'true' }, h('b', { text: word }), h('span', { text: street ? `All ${HOUSES.length} houses` : houseDef.name }));
       el.append(stamp);
-      confetti(finale ? 110 : stars === 3 ? 90 : stars === 2 ? 55 : 24);
-      if (finale) window.setTimeout(() => (app.play('total'), confetti(60)), 900);
+      app.play('total');
+      confetti(street ? 110 : stars === 3 ? 90 : stars === 2 ? 55 : 24);
+      if (street) window.setTimeout(() => (app.play('total'), confetti(60)), 900);
       flash('rgba(255,214,102,0.5)');
       rattle(true);
-      if (stars === 3) window.setTimeout(() => (app.play('total'), confetti(60)), 700);
+      if (stars === 3) window.setTimeout(() => (app.play('earned'), confetti(60)), 700);
       window.setTimeout(() => {
         stamp.remove();
         el.classList.remove('celebrate');
-        if (finale) showStreetDone();
+        if (street) showStreetDone();
         else showHouseDone(next, stars);
-      }, finale ? 2600 : 1900);
-    }, 900);
+      }, street ? 2600 : 1900);
+    };
   };
 
   /** The caddie: dry, unimpressed, on your side. */
@@ -1139,6 +1426,44 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     if (!houseDef || !houseRec) return;
     modal = true;
     const used = session.shotsUsed;
+    const par = houseDef.par;
+    const readOk = used < par || (used === par && par === 1);
+    // What the third star still wants: the read (fewer shots), clean strikes, or both.
+    const chase = stars === 3 ? '' : readOk ? ' Three stars needs every strike pure.' : par > 1 ? ` Three stars takes ${par - 1}, every strike pure.` : ' Three stars takes one shot, struck pure.';
+    // The card: what the house paid, and the shots left over, each worth a bonus.
+    // Read once: the last of the finale's debris can still be scoring, and the card must add up.
+    const demo = session.score;
+    const left = session.shotsLeft;
+    const bonus = left * SCORING.shotLeft;
+    const total = demo + bonus;
+    const totalEl = h('dd', { class: 'dd-tally-total', text: fmt(calm() ? total : demo) });
+    const tally = h(
+      'dl',
+      { class: 'dd-tally' },
+      h('dt', { text: 'Strikes' }),
+      h('dd', { text: `${session.pureShots} of ${used} pure` }),
+      h('dt', { text: 'Demolition' }),
+      h('dd', { text: fmt(demo) }),
+      h('dt', { text: left === 1 ? 'Shot left' : 'Shots left' }),
+      h('dd', { class: left ? 'dd-tally-bonus' : '', text: left ? `${left} × ${SCORING.shotLeft} = +${fmt(bonus)}` : 'none' }),
+      h('dt', { class: 'dd-tally-sum', text: 'Total' }),
+      totalEl,
+    );
+    if (!calm() && bonus > 0) {
+      // The bonus counts on to the total, a tick per step.
+      let t0 = 0;
+      let ticks = 0;
+      const run = (): void => {
+        t0 ||= performance.now();
+        const k = Math.min(1, (performance.now() - t0) / 900);
+        totalEl.textContent = fmt(demo + bonus * k);
+        if (k < 1) {
+          if (ticks++ % 3 === 0) app.play('countTick', k);
+          requestAnimationFrame(run);
+        } else app.play('bonus');
+      };
+      window.setTimeout(run, 450);
+    }
     const body = h(
       'div',
       { class: 'sheet-body dd dd-sheet' },
@@ -1146,7 +1471,8 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       h('h2', { text: houseDef.name }),
       starRow(stars),
       h('p', { class: 'dd-quote', text: caddie(stars === 3 ? 'three' : stars === 2 ? 'two' : 'one') }),
-      h('p', { class: 'dd-lede', text: `${roofJob(houseDef)}: done in ${used} shot${used === 1 ? '' : 's'}. Par is ${houseDef.par}.${stars < 3 && houseDef.par > 1 ? ` Three stars takes ${houseDef.par - 1}.` : ''}` }),
+      h('p', { class: 'dd-lede', text: `${roofJob(houseDef)}: done in ${used} shot${used === 1 ? '' : 's'}. Par is ${par}.${chase}` }),
+      tally,
       houseRec.bestChain >= CHAIN_SHOW ? h('p', { class: 'dd-note', text: `Biggest chain here: ${houseRec.bestChain} pieces from one shot.` }) : null,
     );
     const actions = h('div', { class: 'sheet-actions stack' });
@@ -1431,6 +1757,14 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     resultShown = false;
     roofBefore = 0;
     stuck = 0;
+    landed.clear();
+    finale = false;
+    finaleDone = null;
+    collapseView = null;
+    slowmo = 0;
+    slowRate = SLOW_RATE;
+    strikeCall.classList.remove('show');
+    renderer.snapCamera();
     ptStart();
     roofShouted = 0;
     hypeAt = 0;
@@ -1484,10 +1818,11 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       const side = w > hh && hh <= 540;
       renderer.setInsetLeft(side ? card.getBoundingClientRect().right + 8 : 0);
     }
-    let scale = paused ? 0 : 1;
+    let scale = paused || held ? 0 : 1;
     if (slowmo > 0) {
       slowmo -= realDt;
-      scale *= 0.3;
+      scale *= slowRate;
+      if (slowmo <= 0) slowRate = SLOW_RATE;
     }
     acc += realDt * scale;
     let steps = 0;
@@ -1528,6 +1863,26 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       liveTier = 0;
       chainShown = 0;
     }
+    // The collapse camera goes home once what it came for has settled (or after a while regardless).
+    if (collapseView) {
+      const quiet = session.phase === 'aim' && session.world.activeDebris === 0;
+      if ((quiet && now - collapseAt > 900) || now - collapseAt > 6000) collapseView = null;
+    }
+    if (bannerLater && !collapseView && renderer.atTee()) {
+      const [title, line, swatch] = bannerLater;
+      bannerLater = null;
+      showBanner(title, line, swatch);
+    }
+    // While the camera is in on a collapse, the counters step aside so the roof can be seen.
+    el.classList.toggle('cam', !!collapseView || (finale && !calm()));
+    // The finale ends when the house has finished coming down (or after a long while regardless).
+    if (finale && finaleDone && now - finaleAt > 2200 && (session.world.settled || now - finaleAt > 9000)) {
+      const done = finaleDone;
+      finaleDone = null;
+      done();
+    }
+    if (drag || (keySwing && session.phase === 'aim' && !blocked())) drawTempo(now);
+    else if (pulseShown) hidePulse();
     const aiming = session.phase === 'aim';
     const showGuide = aiming && !blocked() && (!!drag || keyAim);
     if (aiming && predDirty) {
@@ -1538,6 +1893,11 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       predDirty = !showGuide;
       if (drag) drawPull(Number(knob.getAttribute('cx')), Number(knob.getAttribute('cy')));
     }
+    // Keyboard aiming: the pull ring sits on the aim mark, the knob below it at the pull.
+    if (keyMode && keyAim && !drag && showGuide) {
+      const at = ringAt();
+      if (at) drawPull(at.x, at.y + 30 + aim.pull * 60);
+    } else if (!drag && svg.classList.contains('keys')) endPull();
     // Inspect's reading first, then the caddie's, in one small slice of the frame, and only on a still house.
     if (aiming && session.world.pending.size === 0) {
       const sliceEnd = performance.now() + FRAME_SLICE_MS;
@@ -1557,14 +1917,16 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       pitch: aimed?.shot.pitch ?? 10,
       power: drag || keyAim ? aim.pull : aiming ? 0.1 : 1,
       prediction: showGuide ? prediction : null,
-      guideFull: true,
-      guideShare: 1,
+      guideFull: teach,
+      guideStretch: GUIDE_STRETCH,
       golfers: session.armed.has('golfers') || (!aiming && session.world.balls.some((b) => b.golfer > 0 && b.alive)) ? 3 : 1,
       inspect: inspecting && aiming ? inspection : null,
       zoom: false,
       pins: aiming ? pins : [],
       weak: aiming ? weak : [],
       target: aiming && aimedOnce ? aim.target : null,
+      collapse: collapseView,
+      finale: finale && !calm(),
     };
     renderer.update(realDt * scale, view);
     renderer.render();
@@ -1612,7 +1974,12 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     aim,
     renderer,
     store,
-    fire,
+    /** Shoots the shot lined up, struck as given (default: pure). */
+    fire: (strike = 0) => fire(strike),
+    /** Stops time in the world (and starts it again), with no pause sheet: frame-exact screenshots. */
+    hold(on: boolean) {
+      held = on;
+    },
     selectBall,
     restart,
     persist,
@@ -1624,6 +1991,10 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     },
     get inspection() {
       return inspection;
+    },
+    /** Where the presentation is: the collapse camera, the finale, the sections the bar has counted. */
+    get show() {
+      return { collapse: collapseView, finale, landed: landed.size, atTee: renderer.atTee() };
     },
     perf,
     /** Points the shot at a world point with the real controls (tests and the smoke run). */
@@ -1655,6 +2026,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       window.clearInterval(windTimer);
       cancelAnimationFrame(raf);
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKeyUp);
       document.removeEventListener('visibilitychange', onHide);
       window.removeEventListener('pagehide', persist);
       document.removeEventListener('gesturestart', stopGesture);

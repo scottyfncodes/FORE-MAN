@@ -1,11 +1,14 @@
 import { BALLS } from './balls';
 import { DEG } from './math';
-import { DT, GRAVITY, NO_MODS, golferSpots, launchVelocity, type Contact, type SeamInfo, type Shot, type ShotMods, type World } from './world';
+import { DT, GRAVITY, NO_MODS, flightCurve, golferSpots, launchVelocity, type Contact, type SeamInfo, type Shot, type ShotMods, type World } from './world';
 
 /**
- * Trajectory prediction for the aim guide, and an aim solver used by tests
- * and level checks. Prediction uses the same forces and step as the
- * simulation and stops at the first solid contact.
+ * Trajectory prediction for the aim guide, and the aim solver behind the
+ * controls. Prediction uses the same forces and step as the simulation (wind,
+ * the Power ball's hook, a mishit's curve) and stops at the first solid
+ * contact. The solver works in still air: the flight it finds bends for the
+ * ball's own hook, never for the wind, so wind is something the player reads
+ * and allows for by aiming off.
  */
 
 export interface Prediction {
@@ -26,10 +29,7 @@ export function predict(world: World, shot: Shot, mods: ShotMods = NO_MODS, maxT
   let y = def.radius + 0.04;
   let z = spot.z;
   let { vx, vy, vz } = v;
-  const hook = def.hook * Math.max(0, shot.power - 0.8) / 0.2;
-  const yaw = shot.yaw * DEG;
-  const hx = Math.cos(yaw) * hook;
-  const hz = Math.sin(yaw) * hook;
+  const { x: hx, z: hz } = flightCurve(def, shot);
   const points = [{ x, y, z }];
   const r = def.radius;
   let t = 0;
@@ -61,7 +61,8 @@ export function predict(world: World, shot: Shot, mods: ShotMods = NO_MODS, maxT
 
 /**
  * Finds yaw and pitch so a shot at the given power passes through a target
- * point (ignoring what is in the way). Returns null if out of reach.
+ * point in still air (ignoring what is in the way, and the wind). Returns null
+ * if out of reach.
  */
 export function solveAim(world: World, ball: Shot['ball'], target: { x: number; y: number; z: number }, power: number, mods: ShotMods = NO_MODS, lob = false): Shot | null {
   const tee = world.info.tee;
@@ -74,16 +75,14 @@ export function solveAim(world: World, ball: Shot['ball'], target: { x: number; 
     let y = def.radius + 0.04;
     let z = tee.z;
     let { vx, vy, vz } = v;
-    const hook = def.hook * Math.max(0, power - 0.8) / 0.2;
-    const hx = Math.cos(yaw * DEG) * hook;
-    const hz = Math.sin(yaw * DEG) * hook;
+    const { x: hx, z: hz } = flightCurve(def, { ball, yaw, pitch, power });
     for (let t = 0; t < 6; t += DT / 4) {
       const h = DT / 4;
       const s = Math.hypot(vx, vy, vz);
       const drag = def.drag * s;
-      vx += (-drag * vx + world.wind.x + hx) * h;
+      vx += (-drag * vx + hx) * h;
       vy += (-drag * vy - GRAVITY) * h;
-      vz += (-drag * vz + world.wind.z + hz) * h;
+      vz += (-drag * vz + hz) * h;
       const pz = z;
       x += vx * h;
       y += vy * h;
@@ -125,10 +124,43 @@ export function solveAim(world: World, ball: Shot['ball'], target: { x: number; 
     const at = heightAt(pitch);
     best = { ball, yaw, pitch, power };
     if (!at) break;
-    // Correct yaw for wind or hook drift, then solve again.
+    // Correct yaw for the ball's own hook, then solve again. Never for the wind.
     const err = target.x - at.x;
     if (Math.abs(err) < 0.002) break;
     yaw += (err / Math.hypot(target.z - tee.z, target.x - tee.x)) / DEG;
   }
   return best;
+}
+
+/**
+ * Where a shot's flight crosses the plane z = `z` in the air as it really is (wind, hook, a
+ * mishit's curve), ignoring anything in the way. Null if it comes down before it gets there.
+ */
+export function crossing(world: World, shot: Shot, z: number, mods: ShotMods = NO_MODS): { x: number; y: number } | null {
+  const def = BALLS[shot.ball];
+  const tee = world.info.tee;
+  const v = launchVelocity(def, shot, mods);
+  const { x: hx, z: hz } = flightCurve(def, shot);
+  let x = tee.x;
+  let y = def.radius + 0.04;
+  let zz = tee.z;
+  let { vx, vy, vz } = v;
+  const h = DT / 4;
+  for (let t = 0; t < 6; t += h) {
+    const s = Math.hypot(vx, vy, vz);
+    const drag = def.drag * s;
+    vx += (-drag * vx + world.wind.x + hx) * h;
+    vy += (-drag * vy - GRAVITY) * h;
+    vz += (-drag * vz + world.wind.z + hz) * h;
+    const pz = zz;
+    x += vx * h;
+    y += vy * h;
+    zz += vz * h;
+    if (zz <= z && pz > z) {
+      const f = (pz - z) / (pz - zz);
+      return { x: x - vx * h * (1 - f), y: y - vy * h * (1 - f) };
+    }
+    if (y < -5) return null;
+  }
+  return null;
 }

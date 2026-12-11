@@ -81,31 +81,38 @@ export function pointLit(world: World, spot: CaddieSpot): number[] {
   return lit;
 }
 
-/** What the wall at a spot is worth to the roof, in one sentence: the "why" of an explaining caddie. */
-const carries = (spot: CaddieSpot): string => {
+/** What the wall at a spot is worth to the roof, in one sentence: the "why" of an explaining caddie. Counted only where the game still teaches. */
+const carries = (spot: CaddieSpot, counted: boolean): string => {
   const sure = spot.roof - spot.roofChained;
-  return sure ? `The wall there carries ${sections(sure)}.`
+  return sure ? (counted ? `The wall there carries ${sections(sure)}.` : 'The roof leans on the wall there.')
     : spot.roofChained ? 'On its own, the wall there will not bring the roof down.'
     : spot.roofSupport ? 'It holds up what the roof stands on.'
     : 'It is the weakest part of the house from the tee.';
 };
 
-/** Explain mode (the middle houses): where to look, why, and what to watch out for. Nothing is lit. */
-export function explainLine(world: World, spot: CaddieSpot): string {
+/**
+ * Explain mode (the middle houses): where to look, why, and what to watch out for. Nothing is lit.
+ * `counted` is the teaching houses (1 to 3): how much would fall, in sections. Past them the caddie
+ * never says how much will fall, and Inspect shows the load, not the outcome.
+ */
+export function explainLine(world: World, spot: CaddieSpot, counted = true): string {
   const sure = spot.roof - spot.roofChained;
   const where = `Look ${areaWords(caddieArea(world, spot))}.`;
-  const why = carries(spot);
+  const why = carries(spot, counted);
   // The gas only goes if bricks falling on a bottle set it off: say so, it is the shakiest part of the claim.
   const onlyBricks = spot.roofChained > 0 && spot.roofSure <= sure;
   const goes = onlyBricks ? 'If falling bricks set a bottle off' : 'If a bottle goes';
   const gas = spot.roofChained
-    ? `There is gas beside it. ${goes}, ${sure ? `${spot.roofChained} more could follow` : `it could take ${sections(spot.roofChained)}`}.`
+    ? counted
+      ? `There is gas beside it. ${goes}, ${sure ? `${spot.roofChained} more could follow` : `it could take ${sections(spot.roofChained)}`}.`
+      : `There is gas beside it. ${goes}, ${sure ? 'more could follow' : 'it could take some roof'}.`
     : spot.gas ? 'Mind the gas bottle beside it.' : '';
-  return [where, why, gas, 'Inspect will show you the shot.'].filter(Boolean).join(' ');
+  const close = counted ? 'Inspect will show you the shot.' : 'Inspect shows where the load runs.';
+  return [where, why, gas, close].filter(Boolean).join(' ');
 }
 
 /** Explain mode with nothing worth naming. */
-export const EXPLAIN_NOTHING = 'Nothing up there is close to giving. A gas bottle could shake something loose. Inspect will show you what it does.';
+export const EXPLAIN_NOTHING = 'Nothing up there is close to giving. A gas bottle could shake something loose. Inspect shows where the load runs.';
 
 /** What the judge read for a lined-up shot: at the pull it is set to, whether that reaches, and the same spot pulled all the way when the pull is short of it. */
 export interface Judged {
@@ -113,6 +120,8 @@ export interface Judged {
   reach: boolean;
   pull: number;
   full: InspectView | null;
+  /** Where the flight really crosses the face the player aimed at, wind and all (aim.ts crossing): what a lean is read from. */
+  landed?: { x: number; y: number; z: number } | null;
 }
 
 /** The first line a judging caddie gives when nothing is lined up: how to line one up. */
@@ -121,18 +130,18 @@ export const JUDGE_NOTHING = 'Tap the spot you would hit, then ask me. I judge s
 /** The verdict on a shot as good as the best on the house. */
 const KEEP = 'I would not change it.';
 
-/** What a reading does, in a few words ("brings down 2 roof sections"), for the full-pull aside. */
+/** What a reading does, in a few words ("it takes roof with it"), for the full-pull aside. Never how much. */
 const does = (v: InspectView): string => {
   const sure = v.roof - v.roofChained;
-  if (sure) return `it brings down ${sections(sure)}`;
-  if (v.roofChained) return `the gas could take ${sections(v.roofChained)}`;
+  if (sure) return 'it takes roof with it';
+  if (v.roofChained) return 'the gas could take some roof';
   return v.sure.length ? 'it brings some of the wall down' : 'it knocks a hole in it';
 };
 
 /**
  * Judge mode (the later houses): what the caddie thinks of the shot you have
  * lined up, from the same reading Inspect gives, set against the best it can
- * find on the house, without saying where that is. When the pull is short of
+ * find on the house, without saying where that is, or how much will fall. When the pull is short of
  * full and a full pull at the same spot does more, it says so: a tapped spot
  * keeps whatever pull was last set, and the player should know it matters.
  * When the shot is not one it would keep, a lean (which way the best spot
@@ -169,10 +178,11 @@ function judged(j: Judged, best: CaddieSpot | undefined): string {
   }
   const sure = v.roof - v.roofChained;
   const hits = v.hit === 'object' ? `That hits the ${v.label} first. ` : v.hit === 'gas' ? 'Straight at the gas. ' : '';
+  // A judgement, never a count: the caddie says whether the roof comes with it, not how much of it.
   const verdict = sure
-    ? `That brings down ${sections(sure)} on its own.${v.roofChained ? ` ${v.roofMasonry === v.roofChained ? 'If falling bricks set off the gas' : 'If the gas goes'}, ${v.roofChained} more could follow.` : ''}`
+    ? `That takes roof with it.${v.roofChained ? ` ${v.roofMasonry === v.roofChained ? 'If falling bricks set off the gas' : 'If the gas goes'}, more could follow.` : ''}`
     : v.roofChained
-      ? `That is the gas talking. The wall itself holds. ${v.roofMasonry === v.roofChained ? 'If falling bricks set it off' : 'If it goes'}, ${sections(v.roofChained)} could follow.`
+      ? `That is the gas talking. The wall itself holds. ${v.roofMasonry === v.roofChained ? 'If falling bricks set it off' : 'If it goes'}, some roof could follow.`
       : v.sure.length
         ? 'That brings some of it down, but the roof will not notice.'
         : 'That knocks a hole in it. Nothing follows. The roof will not notice.';
