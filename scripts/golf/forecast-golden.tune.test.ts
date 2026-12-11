@@ -1,5 +1,5 @@
 import PAR from '../../tests/golf-par.json';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { test } from 'vitest';
 import { HOUSES } from '../../src/golf/game/houses';
 import { reachableWeakPoints, shotAt } from '../../src/golf/game/solve';
@@ -12,10 +12,14 @@ import { goldenWorld, projectionHash } from '../../tests/golf-forecast-golden';
 // good implementation. tests/golf-forecast.test.ts checks every later version gives the same.
 // Re-record only when the forecast's rules change on purpose:
 //   npx vitest run --config scripts/golf/vitest.config.ts scripts/golf/forecast-golden
+// When only the par line changed (the forecast's rules did not), SHOTS=1 re-records just the
+// after-the-first-shot keys and keeps the fresh-house ones as they were.
 test('record forecast golden', () => {
-  const out: Record<string, Array<{ ids: number[]; hash: string }>> = {};
+  const file = new URL('../../tests/golf-forecast-golden.json', import.meta.url);
+  const only = process.env.SHOTS ? [Number(process.env.SHOTS)] : [0, 1];
+  const out: Record<string, Array<{ ids: number[]; hash: string }>> = process.env.SHOTS ? JSON.parse(readFileSync(file, 'utf8')) : {};
   for (const h of HOUSES) {
-    for (const shots of [0, 1]) {
+    for (const shots of only) {
       const { session: s } = goldenWorld(h.id, shots, (PAR as Record<string, number[][]>)[h.id] ?? []);
       const w = s.world;
       const seen: number[][] = [];
@@ -35,5 +39,5 @@ test('record forecast golden', () => {
       out[`${h.id}/${shots}`] = picked.map((ids) => ({ ids, hash: projectionHash(w.forecast(ids)) }));
     }
   }
-  writeFileSync(new URL('../../tests/golf-forecast-golden.json', import.meta.url), JSON.stringify(out));
+  writeFileSync(file, JSON.stringify(out));
 }, 1_800_000);

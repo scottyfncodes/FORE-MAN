@@ -4,7 +4,7 @@ import { AIM, isCancel, powerFor, pullFrom } from '../src/golf/game/controls';
 import { HOUSES, houseLevel } from '../src/golf/game/houses';
 import { evaluateShot } from '../src/golf/game/quality';
 import { REWARD, emptyEconomy, stash } from '../src/golf/game/rewards';
-import { shotAt } from '../src/golf/game/solve';
+import { pureShotAt, shotAt } from '../src/golf/game/solve';
 import { GOLF_SAVE_KEY, GolfStore, legacyHouseKey, normalizeGolfSave } from '../src/golf/save';
 import { predict, solveAim } from '../src/golf/sim/aim';
 import { getLevel } from '../src/golf/sim/levels';
@@ -227,7 +227,8 @@ describe('chain reactions', () => {
   const hitBottle = (spec: typeof h3.spec, h = h3): { blasts: number; down: number; s: Session } => {
     const s = new Session({ ...houseLevel(h), house: spec });
     const bottle = s.world.parts.find((p) => p.tags.includes('tank'))!;
-    s.fire(shotAt(s.world, 'standard', { x: bottle.x, y: bottle.y, z: bottle.z + bottle.hz + 0.02 }, 0.9).shot);
+    // Aimed off for the house's wind (none on h3, a crosswind on h5), struck pure.
+    s.fire(pureShotAt(s.world, 'standard', { x: bottle.x, y: bottle.y, z: bottle.z + bottle.hz + 0.02 }, 0.9).shot);
     let blasts = 0;
     while (s.phase === 'flight') {
       s.step();

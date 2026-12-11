@@ -7,13 +7,14 @@ import type { Ball, SimEvent } from '../sim/world';
  * one shown big. Pure: same events in, same tags out.
  */
 
-export type ShotTag = 'clean' | 'aim' | 'window' | 'multi' | 'seam' | 'bank' | 'chain' | 'support' | 'house';
+export type ShotTag = 'clean' | 'pure' | 'aim' | 'window' | 'multi' | 'seam' | 'bank' | 'chain' | 'support' | 'house';
 
 /** Most impressive first. */
-export const TAG_ORDER: ShotTag[] = ['house', 'support', 'chain', 'bank', 'seam', 'multi', 'window', 'aim', 'clean'];
+export const TAG_ORDER: ShotTag[] = ['house', 'support', 'chain', 'bank', 'seam', 'multi', 'window', 'aim', 'pure', 'clean'];
 
 export const TAG_LABEL: Record<ShotTag, string> = {
   clean: 'CLEAN HIT',
+  pure: 'PURE',
   aim: 'PERFECT AIM',
   window: 'WINDOW ENTRY',
   multi: 'MULTI HIT',
@@ -27,6 +28,7 @@ export const TAG_LABEL: Record<ShotTag, string> = {
 /** Why each tag was earned, in a few words, for the reward line. */
 export const TAG_REASON: Record<ShotTag, string> = {
   clean: 'a square first hit',
+  pure: 'letting go on the beat',
   aim: 'hitting a marked weak point',
   window: 'going in through the glass',
   multi: 'one ball hitting five things',
@@ -64,6 +66,8 @@ export interface QualityContext {
   focus: ReadonlySet<number>;
   destructionBefore: number;
   destructionAfter: number;
+  /** The ball was struck pure (sim/strike.ts). */
+  pure?: boolean;
 }
 
 export interface ShotQuality {
@@ -163,7 +167,8 @@ export function evaluateShot(events: readonly SimEvent[], ctx: QualityContext): 
   const chainSize = released + secondary;
   const chain = released >= QUALITY.chainReleased || secondary >= QUALITY.chainSecondary;
   const house = collapsed >= QUALITY.houseCollapse || roofs >= QUALITY.houseRoofs || share >= QUALITY.houseShare;
-  const on: Record<ShotTag, boolean> = { house, support, chain, bank, seam, multi, window, aim, clean };
+  const pure = !!ctx.pure;
+  const on: Record<ShotTag, boolean> = { house, support, chain, bank, seam, multi, window, aim, pure, clean };
   const tags = TAG_ORDER.filter((t) => on[t]);
   const headline = tags[0] ?? null;
   // Big chains are big moments even without a named collapse.

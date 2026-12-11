@@ -3,12 +3,12 @@ import { shotAt } from '../src/golf/game/solve';
 import { Session } from '../src/golf/sim/session';
 import type { Projection } from '../src/golf/sim/world';
 
-/** The house the forecast golden is recorded on: fresh, or after the first `shots` par shots. */
+/** The house the forecast golden is recorded on: fresh, or after the first `shots` par shots (struck pure, as recorded). */
 export function goldenWorld(id: string, shots: number, par: number[][]): { session: Session } {
   const h = HOUSES.find((q) => q.id === id)!;
   const s = new Session(houseLevel(h), 7, { fastResolve: true });
   for (const [x, y, z] of par.slice(0, shots)) {
-    s.fire(shotAt(s.world, 'standard', { x: x!, y: y!, z: z! }, 1, s.mods()).shot);
+    s.fire(shotAt(s.world, 'standard', { x: x!, y: y!, z: z! }, 1, s.mods(), 0).shot);
     for (let i = 0; i < 8000 && s.phase !== 'aim'; i++) s.step();
   }
   return { session: s };

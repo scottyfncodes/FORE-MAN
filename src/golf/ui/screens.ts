@@ -90,7 +90,7 @@ export function golfTitleScreen(app: App): ScreenInstance {
       renderer.resize(w, hh);
       renderer.snapCamera();
     }
-    const view: ViewState = { phase: 'intro', ball: 'standard', yaw: Math.sin(now / 2400) * 4, pitch: 10, power: 0.1, prediction: null, guideFull: false, guideShare: 0, golfers: 1, zoom: false, pins: [] };
+    const view: ViewState = { phase: 'intro', ball: 'standard', yaw: Math.sin(now / 2400) * 4, pitch: 10, power: 0.1, prediction: null, guideFull: false, guideStretch: 0, golfers: 1, zoom: false, pins: [] };
     renderer.update(dt, view);
     renderer.render();
   };
@@ -211,15 +211,17 @@ export function golfSettingsScreen(app: App): ScreenInstance {
       { class: 'dd-panel' },
       toggle('Sound', 'Bricks, glass, snapping supports and collapses.', 'sound'),
       toggle('Vibration', 'Short buzzes on seam shots, supports and collapses, where the device supports it.', 'haptics'),
-      toggle('Reduce motion', 'No camera shake, no slow motion, and the caddie’s spot glows steady instead of pulsing.', 'reducedMotion'),
+      toggle('Reduce motion', 'No camera shake, slow motion or collapse camera. The beat shows as the band brightening, and the caddie’s spot glows steady instead of pulsing.', 'reducedMotion'),
     ),
     h(
       'section',
       { class: 'dd-panel' },
       h('h3', { text: 'How to shoot' }),
-      h('p', { text: 'Touch the spot you want to hit, then pull back. The further you pull, the harder the shot; the flight bends to reach your spot, so a full pull at a low brick is a flat drive and a soft one is a lob. Touch a window or a hole and the ball goes through it. Let go to shoot. Let go before the ring starts to fill to just move your aim.' }),
-      h('p', { text: 'Inspect colours the house by the load each part carries, deep red at its limit, and shows where your shot hits, what it knocks out, what is expected to fall (teal) and what could follow if a gas bottle goes (light teal). It is read from the structure, so take it as likely rather than certain. The caddie helps when you ask: on the first houses it points out a spot, then it tells you where to look, and further down the street it only judges the shot you line up: tap the spot you would hit, then ask.' }),
-      h('p', { text: 'Keyboard: arrows move the aim (Shift for fine), W and S set power, Space shoots, 1 to 6 pick a ball, X inspects, C asks the caddie, Escape pauses.' }),
+      h('p', { text: 'Touch the spot you want to hit, then pull back. The further you pull, the harder the shot: a full pull at a low brick is a flat drive, a soft one a lob. Touch a window or a hole and the ball goes through it. Let go before the ring starts to fill to just move your aim.' }),
+      h('p', { text: 'While you hold the pull, a pulse closes in on the yellow band round the ring, once a beat. Let go as it reaches the band for a pure strike: true to your spot, and a little harder. Let go early and the ball hooks left, late and it slices right, by as much as you missed.' }),
+      h('p', { text: 'From the fourth house the wind blows. The flag on the range and the readout under Caddie show which way and how hard. The aim does not allow for it: aim off into it.' }),
+      h('p', { text: 'Inspect colours the house by the load each part carries, deep red at its limit. On the first three houses it also shows where your shot hits, what it knocks out, what is expected to fall (teal) and what could follow if a gas bottle goes (light teal); after that it shows the load and leaves the rest to you. The caddie helps when you ask: on the first houses it points out a spot, then it tells you where to look, and further down the street it only judges the shot you line up: tap the spot you would hit, then ask.' }),
+      h('p', { text: 'Keyboard: arrows move the aim (Shift for fine), W and S set power, hold Space and let go on the beat to shoot, 1 to 6 pick a ball, X inspects, C asks the caddie, Escape pauses.' }),
     ),
     h(
       'section',

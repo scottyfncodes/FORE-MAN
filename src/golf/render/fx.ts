@@ -64,7 +64,15 @@ export class Fx {
     this.frags.frustumCulled = false;
     this.frags.castShadow = true;
     this.frags.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    const dustMat = new THREE.MeshStandardMaterial({ color: 0xe6dccb, roughness: 1, transparent: true, opacity: 0.55, depthWrite: false });
+    const dustMat = new THREE.MeshStandardMaterial({ color: 0xe6dccb, roughness: 1, transparent: true, opacity: 0.7, depthWrite: false });
+    // A puff thins out toward its silhouette, so up close (the collapse camera) it reads as a soft
+    // cloud rather than a hard-edged polygon.
+    dustMat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <opaque_fragment>',
+        'diffuseColor.a *= smoothstep(0.08, 0.8, abs(dot(normalize(normal), normalize(vViewPosition))));\n#include <opaque_fragment>',
+      );
+    };
     this.dust = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), dustMat, DUST_MAX);
     this.dust.count = 0;
     this.dust.frustumCulled = false;

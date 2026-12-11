@@ -191,8 +191,70 @@ const FRAG_BODY = /* glsl */ `
 }
 `;
 
-/** Adds the procedural detail to a standard material used by instanced house parts. */
-export function patchSurface(mat: THREE.MeshStandardMaterial): void {
+/**
+ * The inside of the house, shared by every material that draws house parts: a box (the rooms,
+ * from the foundation to the wall tops) and how dark it is in there. The walls stay solid, so a
+ * player only sees in through glass and through holes they have knocked; light from outside
+ * barely reaches the back of a room, so the inside reads darker than the sunlit facade and a hole
+ * reads as a hole from the tee. The broken faces of the bricks around it shade from lit at the
+ * facade to dark at the inside face. The roof keeps the light out: as it comes down, the inside
+ * brightens (see GolfRenderer.update).
+ */
+export interface InteriorShade {
+  uInMin: { value: THREE.Vector3 };
+  uInMax: { value: THREE.Vector3 };
+  /** 0 (no shade) .. 1 (full shade). */
+  uInDark: { value: number };
+}
+
+export function interiorShade(): InteriorShade {
+  return { uInMin: { value: new THREE.Vector3(1, 1, 1) }, uInMax: { value: new THREE.Vector3(-1, -1, -1) }, uInDark: { value: 0 } };
+}
+
+const IN_VERT_HEAD = /* glsl */ `
+varying vec3 vInWorld;
+`;
+
+const IN_VERT_BODY = /* glsl */ `
+#ifdef USE_INSTANCING
+  vInWorld = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+#else
+  vInWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
+#endif
+`;
+
+const IN_FRAG_HEAD = /* glsl */ `
+varying vec3 vInWorld;
+uniform vec3 uInMin;
+uniform vec3 uInMax;
+uniform float uInDark;
+`;
+
+// Signed distance into the room box (positive inside). The inside faces of the walls sit on its
+// boundary and are fully shaded; a brick's broken face shades over its last 14 cm into the room.
+const IN_FRAG_BODY = /* glsl */ `
+{
+  vec3 inD = min(vInWorld - uInMin, uInMax - vInWorld);
+  float inDepth = min(inD.x, min(inD.y, inD.z));
+  float inK = smoothstep(-0.14, 0.0, inDepth) * uInDark;
+  // Deeper in, darker still: the back of a room gets the least light.
+  float inBack = clamp((uInMax.z - vInWorld.z) / max(0.01, uInMax.z - uInMin.z), 0.0, 1.0);
+  outgoingLight *= mix(vec3(1.0), mix(vec3(0.42, 0.39, 0.36), vec3(0.24, 0.22, 0.21), inBack), inK);
+}
+`;
+
+function addInterior(shader: THREE.WebGLProgramParametersWithUniforms, shade: InteriorShade): void {
+  Object.assign(shader.uniforms, shade);
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', `#include <common>\n${IN_VERT_HEAD}`)
+    .replace('#include <project_vertex>', `#include <project_vertex>\n${IN_VERT_BODY}`);
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', `#include <common>\n${IN_FRAG_HEAD}`)
+    .replace('#include <opaque_fragment>', `${IN_FRAG_BODY}\n#include <opaque_fragment>`);
+}
+
+/** Adds the procedural detail (and, given one, the interior shade) to a standard material used by instanced house parts. */
+export function patchSurface(mat: THREE.MeshStandardMaterial, shade?: InteriorShade): void {
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${VERT_HEAD}`)
@@ -200,6 +262,13 @@ export function patchSurface(mat: THREE.MeshStandardMaterial): void {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${FRAG_HEAD}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${FRAG_BODY}`);
+    if (shade) addInterior(shader, shade);
   };
-  mat.customProgramCacheKey = () => 'golf-surface-2';
+  mat.customProgramCacheKey = () => (shade ? 'golf-surface-3-in' : 'golf-surface-3');
+}
+
+/** The interior shade alone, for house materials without the procedural detail (furniture). */
+export function patchInterior(mat: THREE.Material, shade: InteriorShade): void {
+  mat.onBeforeCompile = (shader) => addInterior(shader, shade);
+  mat.customProgramCacheKey = () => 'golf-interior-1';
 }

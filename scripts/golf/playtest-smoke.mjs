@@ -50,7 +50,7 @@ async function open(query) {
   };
   const shoot = async () => {
     await page.evaluate(() => window.__golf.fire());
-    await page.waitForFunction(() => window.__golf.session.phase === 'aim', null, { timeout: 180_000 });
+    await page.waitForFunction(() => (window.__golf.session.phase === 'aim' && (window.__golf.session.completed || window.__golf.session.failed || window.__golf.show.atTee)), null, { timeout: 180_000 });
   };
   const storage = () => page.evaluate(() => {
     const all = (s) => Object.fromEntries(Array.from({ length: s.length }, (_, i) => [s.key(i), s.getItem(s.key(i))]));

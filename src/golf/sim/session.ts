@@ -2,6 +2,7 @@ import { evaluateShot, type ShotQuality, type ShotTag } from '../game/quality';
 import type { BallId } from './balls';
 import type { LevelDef, Objective, PowerUpId } from './levels';
 import { PartState, type Part } from './parts';
+import { isPure } from './strike';
 import { DT, NO_MODS, World, type Ball, type Shot, type ShotMods, type SimEvent } from './world';
 
 /**
@@ -29,7 +30,7 @@ export const SCORING = {
   /** Per piece in the shot's chain reaction (brought down by anything but the ball). */
   cascadePer: 10,
   /** Skill bonus per shot-quality tag. */
-  tags: { clean: 20, aim: 60, window: 100, multi: 80, seam: 0, bank: 150, chain: 200, support: 250, house: 500 } as Record<ShotTag, number>,
+  tags: { clean: 20, pure: 50, aim: 60, window: 100, multi: 80, seam: 0, bank: 150, chain: 200, support: 250, house: 500 } as Record<ShotTag, number>,
   /** With fast resolve, a shot hands back control this long after the last ball stops, if nothing is about to give way. */
   quickQuiet: 0.9,
 };
@@ -59,6 +60,10 @@ export interface ShotReport {
   quality: ShotQuality;
   /** Share of the house (0..1) brought down by this shot. */
   share: number;
+  /** How it was struck (sim/strike.ts): the timing error, or undefined for a plain scripted hit. */
+  strike: number | undefined;
+  /** Struck pure. */
+  pure: boolean;
 }
 
 export interface SessionOptions {
@@ -102,6 +107,9 @@ export class Session {
   private scored = new Set<number>();
   private shotEvents: SimEvent[] = [];
   private shotBall: BallId = 'standard';
+  private shotStrike: number | undefined = undefined;
+  /** Shots struck pure on this attempt. */
+  pureShots = 0;
   private flightTime = 0;
   private quietTime = 0;
   private shotPoints = 0;
@@ -129,6 +137,11 @@ export class Session {
     this.powerups = { ...level.powerups };
     this.fastResolve = !!opts.fastResolve;
     if (level.mode === 'house') this.completed = this.objectivesMet();
+  }
+
+  /** Every shot on this attempt so far was struck pure. */
+  get allPure(): boolean {
+    return this.pureShots === this.shotsUsed;
   }
 
   get shotsLeft(): number {
@@ -182,6 +195,8 @@ export class Session {
     if (shot.ball !== 'standard') this.ammo[shot.ball] = (this.ammo[shot.ball] ?? 0) - 1;
     this.shotsUsed++;
     this.shotBall = shot.ball;
+    this.shotStrike = shot.strike;
+    if (isPure(shot.strike)) this.pureShots++;
     this.shotEvents = [];
     this.flightTime = 0;
     this.quietTime = 0;
@@ -195,7 +210,7 @@ export class Session {
   /** Quality of the shot in flight so far (for live callouts), or null when aiming. */
   liveQuality(): ShotQuality | null {
     if (this.phase !== 'flight') return null;
-    return evaluateShot(this.shotEvents, { parts: this.world.parts, balls: this.shotBalls, focus: this.focus, destructionBefore: this.destrBefore, destructionAfter: this.world.destruction() });
+    return evaluateShot(this.shotEvents, { parts: this.world.parts, balls: this.shotBalls, focus: this.focus, destructionBefore: this.destrBefore, destructionAfter: this.world.destruction(), pure: isPure(this.shotStrike) });
   }
 
   /** Advances one fixed step. */
@@ -279,7 +294,7 @@ export class Session {
     let chainBonus = 0;
     for (const b of this.world.balls) if (mine.has(b.id) && b.touched.size >= SCORING.chainFrom) chainBonus += (b.touched.size - SCORING.chainFrom + 1) * SCORING.chainPer;
     this.maxChain = Math.max(this.maxChain, chain);
-    const quality = evaluateShot(ev, { parts: P, balls: this.shotBalls, focus: this.focus, destructionBefore: this.destrBefore, destructionAfter: this.world.destruction() });
+    const quality = evaluateShot(ev, { parts: P, balls: this.shotBalls, focus: this.focus, destructionBefore: this.destrBefore, destructionAfter: this.world.destruction(), pure: isPure(this.shotStrike) });
     const base = this.shotPoints + chainBonus + quality.chain * SCORING.cascadePer + quality.tags.reduce((s, t) => s + SCORING.tags[t], 0);
     if (base >= SCORING.streakMin) this.streak++;
     else this.streak = 0;
@@ -315,7 +330,7 @@ export class Session {
     if (decor) lines.push(decor === 1 ? '1 garden piece' : `${decor} garden pieces`);
     if (!lines.length) lines.push(entered ? 'Inside, but nothing broke' : 'No damage');
     const share = Math.max(0, this.world.destruction() - this.destrBefore);
-    const report: ShotReport = { number: this.shotsUsed, ball: this.shotBall, points, base, multiplier: mult, streak: this.streak, bricks, glass, seams, chain, collapsed, decor, interior, entered, through, lines, quality, share };
+    const report: ShotReport = { number: this.shotsUsed, ball: this.shotBall, points, base, multiplier: mult, streak: this.streak, bricks, glass, seams, chain, collapsed, decor, interior, entered, through, lines, quality, share, strike: this.shotStrike, pure: isPure(this.shotStrike) };
     this.reports.push(report);
     this.phase = 'aim';
     const done = this.objectivesMet();

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { HOUSES, houseLevel } from '../src/golf/game/houses';
-import { inspectNote, inspectShot, pickTarget, reachableWeakPoints, reachableWeakPointsSteps, shotAt } from '../src/golf/game/solve';
+import { inspectNote, inspectShot, pickTarget, pureShotAt, reachableWeakPoints, reachableWeakPointsSteps, shotAt } from '../src/golf/game/solve';
+import { STRIKE } from '../src/golf/sim/strike';
 import { predict } from '../src/golf/sim/aim';
 import { BALLS } from '../src/golf/sim/balls';
 import { PartState } from '../src/golf/sim/parts';
@@ -36,7 +37,7 @@ describe('the caddie’s spot', () => {
       const lit = reachableWeakPoints(s.world, 1);
       const bottle = s.world.parts.find((p) => p.volatile && p.state === PartState.Intact);
       const target = s.world.parts[lit[0]?.part ?? bottle?.id ?? 0]!;
-      expect(s.fire(shotAt(s.world, 'standard', target, 1, s.mods()).shot)).toBe(true);
+      expect(s.fire(pureShotAt(s.world, 'standard', target, 1, s.mods()).shot)).toBe(true);
       settle(s);
     }
     expect(s.completed).toBe(true);
@@ -74,8 +75,9 @@ describe('one prediction for Inspect and the caddie', () => {
       const mods = s.mods();
       const spot = reachableWeakPoints(w, 1, mods)[0]!;
       const p = w.parts[spot.part]!;
-      const pr = predict(w, shotAt(w, 'standard', p, 1, mods).shot, mods);
-      const seen = inspectShot(w, pr, BALLS.standard, mods.damage);
+      // Lined up the way the caddie means it: aimed off for the wind, read as a pure strike.
+      const pr = predict(w, pureShotAt(w, 'standard', p, 1, mods).shot, mods);
+      const seen = inspectShot(w, pr, BALLS.standard, mods.damage * STRIKE.punch);
       expect(seen.patch, h.id).toEqual(spot.patch);
       expect(seen.roof, h.id).toBe(spot.roof);
     }
@@ -147,7 +149,7 @@ describe('one prediction for Inspect and the caddie', () => {
     const w = s.world;
     const spot = reachableWeakPoints(w, 1, s.mods())[0]!;
     const p = w.parts[spot.part]!;
-    const seen = inspectShot(w, predict(w, shotAt(w, 'standard', p, 1, s.mods()).shot, s.mods()), BALLS.standard, s.mods().damage);
+    const seen = inspectShot(w, predict(w, pureShotAt(w, 'standard', p, 1, s.mods()).shot, s.mods()), BALLS.standard, s.mods().damage * STRIKE.punch);
     expect(seen.roofChained).toBe(spot.roofChained);
     expect(new Set([...seen.sure, ...seen.chained]).size).toBe(seen.threatened.length);
     expect(seen.chained.every((id) => !seen.sure.includes(id))).toBe(true);

@@ -39,6 +39,49 @@ What changed in the house game:
   masonry, glass, timber, strain, collapse, gas), plus wind on the range.
 - **Caddie.** A line after every shot and on every result.
 
+### The strike pass (December 2026)
+
+Playtesting said the game was unsatisfying, for three reasons, each fixed here.
+
+- **The shot took no execution.** The flight bent to whatever spot was touched and the aim
+  even corrected for the wind. Now a pulse closes in on the power ring once a beat
+  (`game/tempo.ts`: 1.1 s, the first beat 0.95 s after the touch). Letting go inside the
+  sweet-spot band (77 ms either side) is PURE: true to the spot and 15% more damage
+  (`sim/strike.ts`). Outside it the miss grows with the error: early shuts the face and
+  hooks left, late opens it and slices right, with a lower, slower launch. The curve is a
+  sideways acceleration until the ball first touches something, the same mechanism as the
+  hook ball, so the guide predicts it exactly. Half a beat off misses the target brick by
+  4 m on house 1 and 6 m on house 7. `Shot.strike` is the timing error; it is the only new
+  input, so shots stay deterministic from pull, timing and wind. A shot with no strike is a
+  plain hit (straight, no bonus), which keeps the recorded challenge solutions valid.
+- **Wind is real.** `solveAim` solves in still air; the player aims off. Houses 1 to 3 are
+  calm, then 1.7 m/s² on house 4 building to 3.0 on house 10 (about 0.25 m of drift per
+  m/s² on the small houses, 0.5 m on the biggest). A flag on the range and a readout under
+  Caddie show it. The bots and the caddie's search aim off with `aimOff`.
+- **The forecast spoiled the outcome.** From house 4 Inspect is the load map only, the
+  guide shows the first 8.5 m of the flight, and the caddie's lines carry no counts. Houses
+  1 to 3 (`TEACHING_HOUSES`) keep the full guide, the solid and light teal forecast and the
+  counted caddie, to teach the read.
+- **The cutaway hid the payoff.** The ghost fade of the front wall is gone. Walls stay solid
+  through flight, impact and collapse; you see in through the holes you knock. The interior
+  is shaded darker toward the back (`render/surface.ts`, `interiorShade`) so a hole reads
+  from the tee, and the shade lifts as the roof comes off and daylight gets in.
+- **Payoff.** A roof section giving way eases the camera toward it with slow motion scaled to
+  the size of the collapse, then back to the tee. Each section that lands gets a thud, a dust
+  burst and a tick on the job bar that rises in pitch as the bar fills. When the goal is met,
+  `World.letGo` takes out the ground course front to back over about a second and the
+  solver brings the rest down before the result card. Unused shots score 250 each on the
+  card. Reduced motion keeps the camera at the tee, skips slow motion and the wide finale
+  pose, and swaps the moving pulse for a band that brightens on the beat.
+- **Stars** now need clean strikes for the third: under par (or one shot at par one) with
+  every shot pure.
+- **Retune.** `pnpm par` aims off and strikes pure; par fell from 4 to 3 on houses 3 and 4
+  (the pure punch), and held elsewhere. `pnpm compare` adds a human-like player: the par
+  bot's read with a normal timing error of 60 ms (75 to 78% pure). It cleared all ten houses
+  in budget in 16 of 16 runs each (a partial run at 100 ms held at 11 of 12 or better), so no
+  house needed an extra shot. Budgets stay par plus two, which took houses 3 and 4 from 6
+  shots to 5 with their new par.
+
 What this pass did not deliver, from the plan it came from:
 
 - **Hand-designed houses.** The ten houses are still the generator at different sizes. Their
@@ -46,9 +89,8 @@ What this pass did not deliver, from the plan it came from:
   are ten, not thirty.
 - **Three houses the bot cannot fully unroof** (Starter Cottage, Porch House, Wide Load).
   They have partial goals instead. A person may do better than the bot; that is unverified.
-- **New shot shapes, wind as a mechanic, a collapse camera.** Not done. The roof goal does
-  make height matter (eaves, gables, lobs onto tiles), which is some of what shot-making
-  was meant to add.
+- **New shot shapes.** Not done. Wind and the collapse camera arrived in the strike pass
+  above; hook and slice now come from the strike rather than a choice of shot.
 
 Not verified: frame rate on a real phone, how the new sound actually sounds (it was written
 without being heard), and whether it is fun.

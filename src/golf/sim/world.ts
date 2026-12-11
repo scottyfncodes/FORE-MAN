@@ -1,8 +1,9 @@
 import { BALLS, type BallDef, type BallId } from './balls';
-import { buildLevel, type HouseInfo, type HouseSpec, type YardSpec } from './house';
+import { FOUNDATION_TOP, buildLevel, type HouseInfo, type HouseSpec, type YardSpec } from './house';
 import { MATERIALS } from './materials';
 import { DEG, Rng, clamp } from './math';
 import { PartState, partBox, type Box, type Part } from './parts';
+import { strikeEffect } from './strike';
 
 /**
  * The golf demolition simulation. Deterministic and fixed-step: the same
@@ -58,6 +59,11 @@ export interface Shot {
   pitch: number;
   /** 0..1 */
   power: number;
+  /**
+   * How the ball was struck: the release timing error as a share of half a beat (sim/strike.ts).
+   * 0 is pure, negative early (hook), positive late (slice). Left out, the shot is a plain hit.
+   */
+  strike?: number;
 }
 
 export interface ShotMods {
@@ -187,10 +193,22 @@ const key = (ix: number, iy: number, iz: number): number => ((ix + 64) * 128 + (
 
 /** Launch velocity for a shot. */
 export function launchVelocity(def: BallDef, shot: Shot, mods: ShotMods = NO_MODS, yawOffset = 0): { vx: number; vy: number; vz: number; speed: number } {
-  const speed = (def.minSpeed + clamp(shot.power, 0, 1) * (def.maxSpeed - def.minSpeed)) * mods.speed;
-  const yaw = (shot.yaw + yawOffset) * DEG;
-  const pitch = shot.pitch * DEG;
+  const st = strikeEffect(shot.strike);
+  const speed = (def.minSpeed + clamp(shot.power, 0, 1) * (def.maxSpeed - def.minSpeed)) * mods.speed * st.speed;
+  const yaw = (shot.yaw + yawOffset + st.yaw) * DEG;
+  const pitch = (shot.pitch + st.pitch) * DEG;
   return { vx: Math.sin(yaw) * Math.cos(pitch) * speed, vy: Math.sin(pitch) * speed, vz: -Math.cos(yaw) * Math.cos(pitch) * speed, speed };
+}
+
+/**
+ * The sideways pull on a ball in flight until it first touches something (m/s², x and z): the
+ * Power ball's hook at a hard pull, and a mishit's hook or slice (sim/strike.ts). The same for
+ * the flight, the aim guide and the aim solver.
+ */
+export function flightCurve(def: BallDef, shot: Shot, yawOffset = 0): { x: number; z: number } {
+  const side = def.hook * Math.max(0, shot.power - 0.8) / 0.2 + strikeEffect(shot.strike).curve;
+  const yaw = (shot.yaw + yawOffset) * DEG;
+  return { x: Math.cos(yaw) * side, z: Math.sin(yaw) * side };
 }
 
 /** Golfer tee positions for a volley of n golfers. */
@@ -213,6 +231,8 @@ export class World {
   pending = new Map<number, number>();
   /** Gas bottles that have been set off, and when they go. */
   fuses = new Map<number, number>();
+  /** The finale (letGo): ground-course pieces taken out on a schedule, and when each goes. */
+  condemned = new Map<number, number>();
   /** How hard falling pieces hit (from the house spec). */
   readonly cascade: number;
   /** How big a hole a ball knocks (from the house spec). */
@@ -296,8 +316,7 @@ export class World {
         const off = def.count > 1 ? (i - (def.count - 1) / 2) * def.spread : 0;
         const pitchOff = def.count > 1 ? (i % 2 === 0 ? 0 : 1.6) : 0;
         const v = launchVelocity(def, { ...shot, pitch: shot.pitch + pitchOff }, mods, off);
-        const hook = def.hook * Math.max(0, shot.power - 0.8) / 0.2;
-        const yaw = (shot.yaw + off) * DEG;
+        const curve = flightCurve(def, shot, off);
         const b: Ball = {
           id: this.nextBall++,
           def,
@@ -313,9 +332,9 @@ export class World {
           age: 0,
           bounces: 0,
           restT: 0,
-          hookX: Math.cos(yaw) * hook,
-          hookZ: Math.sin(yaw) * hook,
-          damage: def.damage * mods.damage,
+          hookX: curve.x,
+          hookZ: curve.z,
+          damage: def.damage * mods.damage * strikeEffect(shot.strike).damage,
           bounceBonus: mods.bounceBonus,
           bounceHits: mods.bounceHits,
           touched: new Set(),
@@ -350,7 +369,7 @@ export class World {
 
   /** Nothing is moving and nothing is about to give way. */
   get settled(): boolean {
-    return this.activeBalls === 0 && this.activeDebris === 0 && this.pending.size === 0 && this.fuses.size === 0 && !this.dirty;
+    return this.activeBalls === 0 && this.activeDebris === 0 && this.pending.size === 0 && this.fuses.size === 0 && this.condemned.size === 0 && !this.dirty;
   }
 
   // -------------------------------------------------------------- stepping
@@ -372,7 +391,29 @@ export class World {
         this.explode(id);
       }
     }
+    for (const [id, at] of this.condemned) {
+      if (this.time >= at) {
+        this.condemned.delete(id);
+        const p = this.parts[id] as Part;
+        if (p.state === PartState.Intact) this.breakPart(p, 'overload', 0);
+      }
+    }
     if (this.dirty) this.solve(true);
+  }
+
+  /**
+   * The finale: the job is done, so the rest of the house goes. The bottom courses of every wall,
+   * partition and post are taken out in a quick ripple, front to back, and the support solver does
+   * the rest: everything above has nothing left to stand on and comes down as it would from any
+   * shot. Returns how many pieces were taken out. Deterministic, like everything here.
+   */
+  letGo(seconds = 1.1): number {
+    const top = FOUNDATION_TOP + 0.35;
+    const cut = this.parts.filter((p) => p.house && p.state === PartState.Intact && p.mat !== 'foundation' && Number.isFinite(p.hp) && (p.kind === 'brick' || p.kind === 'partition' || p.kind === 'column' || p.kind === 'lintel' || p.kind === 'stair') && p.y - p.hy < top);
+    // Front first, then back through the house; across each wall from the middle out.
+    cut.sort((a, b) => b.z - a.z || Math.abs(a.x) - Math.abs(b.x) || a.id - b.id);
+    cut.forEach((p, i) => this.condemned.set(p.id, this.time + 0.05 + (i / Math.max(1, cut.length)) * seconds));
+    return cut.length;
   }
 
   /** Runs until everything is still (or the time cap). Used by tests and the level checker. */
@@ -389,11 +430,12 @@ export class World {
   forceSettle(): void {
     for (const b of this.balls) if (b.alive) this.retire(b, 'time');
     for (const d of this.debris) if (!d.asleep) this.sleep(d);
-    for (const [id] of this.pending) {
+    for (const [id] of [...this.pending, ...this.condemned]) {
       const p = this.parts[id] as Part;
       if (p.state === PartState.Intact) this.breakPart(p, 'overload', 0);
     }
     this.pending.clear();
+    this.condemned.clear();
     // Lit bottles go off now; one can light another, so keep going until none are left.
     for (let guard = 0; this.fuses.size && guard < 50; guard++) {
       const id = this.fuses.keys().next().value as number;

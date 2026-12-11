@@ -21,7 +21,7 @@ for (const s of shots.split(';')) {
   await page.evaluate(([x, y, z]) => { const g = window.__golf; g.aimAt(x, y, z, 1); g.fire(); }, [x, y, z]);
   await page.waitForTimeout(1300); await snap(`s${k}a`);
   await page.waitForTimeout(1500); await snap(`s${k}b`);
-  await page.waitForFunction(() => window.__golf.session.phase === 'aim', null, { timeout: 60000 });
+  await page.waitForFunction(() => (window.__golf.session.phase === 'aim' && (window.__golf.session.completed || window.__golf.session.failed || window.__golf.show.atTee)), null, { timeout: 60000 });
   await page.waitForTimeout(3200); await snap(`s${k}c`);
   k++;
 }
