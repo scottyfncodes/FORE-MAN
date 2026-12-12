@@ -103,11 +103,11 @@ export const exactBot: Bot = {
   },
 };
 
-/** The same read as the perfect bot, played by hands: 60 ms of timing error and a small aim error. */
+/** The same read as the perfect bot, played by hands: 60 ms of timing error and a small aim error. Every swing is a full one, as it is for the player. */
 export const humanBot: Bot = {
   name: 'human',
   plan(round, rng) {
-    const power = 0.7 + 0.3 * rng.next();
+    const power = 1;
     const th = (round.current[0] as { th: Throw }).th;
     const p = round.crate ? at(th, apexOf(th).t, power) : (crossing(round, power) ?? besideTheWalls(round, th, power));
     return { ...p, x: p.x + gauss(rng) * 0.2, y: p.y + gauss(rng) * 0.2, late: gauss(rng) * 0.06 };

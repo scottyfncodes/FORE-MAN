@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { board } from '../../foreman/render/range';
-import { ARM_Y, TELEGRAPH, driveTime, stickAt, type Grade, type Range } from '../sim/dynamite';
+import { ARM_Y, TELEGRAPH, type Grade, type Range } from '../sim/dynamite';
 import type { SimEvent, Stick, World } from '../sim/world';
 import type { GolfRenderer } from './scene';
 
 /**
  * Everything Dynamite Golf adds to the picture: the two trap houses, the sticks in the air, the
- * drive's tracer, the blast, the mark a miss leaves and the first round's ghost. It reads the
+ * drive's tracer, the blast and the mark a miss leaves. It reads the
  * simulation and never writes to it. All of it is pooled: nothing is allocated while a round runs.
  */
 
@@ -23,7 +23,6 @@ const tmpS = new THREE.Vector3();
 const tmpC = new THREE.Color();
 const tmpC2 = new THREE.Color();
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
-const pose = { x: 0, y: 0, vx: 0, vy: 0, skipped: false, down: false };
 
 const wood = (color: number): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color, roughness: 0.95 });
 
@@ -228,10 +227,6 @@ interface StickView {
 }
 
 export interface DynamiteFrame {
-  /** How hard the player is pulling right now (0..1), or null with no thumb down. */
-  pull: number | null;
-  /** How strongly to show the ghost that runs ahead of the stick (0: not at all). */
-  ghost: number;
   /** The sim is held for a hit-stop: nothing here should advance but the flash. */
   frozen: boolean;
 }
@@ -275,8 +270,6 @@ export class DynamiteView {
   private light: THREE.PointLight;
   private lightT = 0;
   private marks: Array<{ g: THREE.Group; t: number; mats: THREE.MeshBasicMaterial[] }> = [];
-  private ghost: THREE.Group;
-  private ghostMats: THREE.MeshBasicMaterial[] = [];
   private flashStick: THREE.Group;
   private flashT = 0;
   private time = 0;
@@ -340,20 +333,6 @@ export class DynamiteView {
       this.group.add(g);
       this.marks.push({ g, t: 0, mats: [rim, ring] });
     }
-    // The first round's ghost: where the ball would meet the stick at the pull held right now.
-    this.ghost = new THREE.Group();
-    const gr = new THREE.MeshBasicMaterial({ color: 0x1d1814, transparent: true, depthTest: false });
-    const gw = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthTest: false });
-    const ga = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.68, 32), gr);
-    const gb = new THREE.Mesh(new THREE.RingGeometry(0.53, 0.65, 32), gw);
-    const gd = new THREE.Mesh(new THREE.CircleGeometry(0.09, 16), gw);
-    ga.renderOrder = 7;
-    gb.renderOrder = 8;
-    gd.renderOrder = 8;
-    this.ghost.add(ga, gb, gd);
-    this.ghost.visible = false;
-    this.ghostMats = [gr, gw];
-    this.group.add(this.ghost);
     // The stick as it is at contact, held white for the hit-stop.
     this.flashStick = buildBundle(new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.BackSide }));
     const white = new THREE.MeshBasicMaterial({ color: 0xffffff });
@@ -782,19 +761,6 @@ export class DynamiteView {
       m.mats[1]!.opacity = o;
       m.g.quaternion.copy(cam.quaternion);
       if (m.t <= 0) m.g.visible = false;
-    }
-
-    // The ghost runs ahead of the first stick by exactly one ball flight at the pull held now.
-    const s0 = f.ghost > 0 ? this.world.sticks.find((s) => s.alive && !s.loose && !s.crate) : undefined;
-    this.ghost.visible = !!s0;
-    if (s0) {
-      const p = stickAt(s0.th, s0.age + driveTime(f.pull ?? 1), pose);
-      this.ghost.position.set(p.x, p.y, s0.z);
-      this.ghost.quaternion.copy(cam.quaternion);
-      const beat = this.reducedMotion ? 1 : 0.85 + 0.15 * Math.sin(this.time * 9);
-      this.ghostMats[0]!.opacity = 0.6 * f.ghost;
-      this.ghostMats[1]!.opacity = f.ghost * beat;
-      this.ghost.visible = !p.down;
     }
   }
 

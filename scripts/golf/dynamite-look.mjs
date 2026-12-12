@@ -1,8 +1,8 @@
 /* Phone screenshots of Dynamite Golf (`pnpm build && pnpm preview`, then
  *   node scripts/golf/dynamite-look.mjs [h1,h7] [portrait,landscape]
- * For each house and each way up: the title, the load map, the call, a full pull, the contact
+ * For each house and each way up: the title, the load map, the call, the aimer, the contact
  * frame, the blast and its smoke, a miss with its mark, a double, the crate finale and the result
- * card, all driven through the real pointer. Writes docs/dynamite (or OUT) and prints the console
+ * card, all driven by real touches. Writes docs/dynamite (or OUT) and prints the console
  * errors it saw. */
 import { mkdirSync } from 'node:fs';
 import { chromium, devices } from '@playwright/test';
@@ -29,6 +29,8 @@ async function open(id, way, { fresh = false, seed = 11 } = {}) {
   await page.goto(BASE, { waitUntil: 'networkidle' });
   await page.waitForFunction(() => window.__demoDay, null, { timeout: 60_000 });
   if (!fresh) await page.evaluate(() => { const d = window.__demoDay.golf.data.dynamite; d.reached = 9; d.rounds = 3; d.taught = 99; });
+  // Real touches, so the aimer rides above the thumb as it does on a phone.
+  page.cdp = await ctx.newCDPSession(page);
   return { ctx, page, start: async () => {
     await page.evaluate(([id, seed]) => window.__demoDay.go('dynamite', { id, seed: String(seed) }), [id, seed]);
     await page.waitForFunction(() => window.__dynamite?.round, null, { timeout: 30_000 });
@@ -47,26 +49,35 @@ const holdAtAge = (page, share) => page.waitForFunction((share) => {
   return true;
 }, share, { timeout: 60_000, polling: 'raf' });
 
-/** With time stopped: touch where the stick will be, pull all the way. Leaves the thumb down. */
-async function pull(page, power = 1, off = { x: 0, y: 0 }) {
-  const at = await page.evaluate(([power, off]) => {
+const finger = (page, type, x, y) => page.cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1, radiusX: 18, radiusY: 18 }] });
+
+/** With time stopped: put the thumb down so the aimer sits on this spot, and drag a touch into it. Leaves the thumb down. */
+async function aimAt(page, at) {
+  const lift = await page.evaluate(() => window.__dynamite.lift);
+  await finger(page, 'touchStart', at.x - 10, at.y + lift + 8);
+  await finger(page, 'touchMove', at.x - 4, at.y + lift + 3);
+  await finger(page, 'touchMove', at.x, at.y + lift);
+}
+
+/** With time stopped: hold the aimer where the ball meets the stick in the air. Leaves the thumb down. */
+async function aim(page, off = { x: 0, y: 0 }) {
+  const at = await page.evaluate((off) => {
     const d = window.__dynamite;
-    const p = d.plan(power);
+    const p = d.plan();
     return p ? d.screen(p.x + off.x, p.y + off.y) : null;
-  }, [power, off]);
+  }, off);
   if (!at) throw new Error('nothing in the air to plan for');
-  await page.mouse.move(at.x, at.y);
-  await page.mouse.down();
-  const full = Math.max(84, Math.min(130, (await page.evaluate(() => window.innerHeight)) * 0.15));
-  await page.mouse.move(at.x + 6, at.y + 14 + (full - 14) * power + 2, { steps: 4 });
+  await aimAt(page, at);
   return at;
 }
 
+const letGo = (page) => finger(page, 'touchEnd');
+
 /** One clean hit on whatever is thrown next, at this share of its arc. */
-async function hit(page, share = 0.45, power = 1) {
+async function hit(page, share = 0.45) {
   await holdAtAge(page, share);
-  await pull(page, power);
-  await page.mouse.up();
+  await aim(page);
+  await letGo(page);
   await hold(page, false);
   await page.waitForFunction(() => window.__dynamite.round.phase !== 'flight', null, { timeout: 30_000, polling: 'raf' });
 }
@@ -80,12 +91,12 @@ async function tour(id, way) {
   await phase(page, 'telegraph');
   await page.waitForTimeout(380);
   await snap(page, `${tag}-2-telegraph`);
-  // A full pull on the first stick, the thumb still down.
+  // The aimer on the first stick, the thumb still down.
   await holdAtAge(page, 0.42);
-  await pull(page);
+  await aim(page);
   await page.waitForTimeout(120);
-  await snap(page, `${tag}-3-full-pull`);
-  await page.mouse.up();
+  await snap(page, `${tag}-3-aim`);
+  await letGo(page);
   await hold(page, false);
   // The contact frame: time stops again inside the hit-stop.
   await page.waitForFunction(() => { const d = window.__dynamite; if (d.show.hitStop > 0) { d.hold(true); return true; } return false; }, null, { timeout: 20_000, polling: 'raf' });
@@ -99,10 +110,8 @@ async function tour(id, way) {
   // A miss: swing at where the stick is, not where it will be.
   await holdAtAge(page, 0.3);
   const st = await page.evaluate(() => { const d = window.__dynamite; const s = d.round.current.find((k) => k.alive); return d.screen(s.x, s.y); });
-  await page.mouse.move(st.x, st.y);
-  await page.mouse.down();
-  await page.mouse.move(st.x, st.y + 70, { steps: 3 });
-  await page.mouse.up();
+  await aimAt(page, st);
+  await letGo(page);
   await hold(page, false);
   await page.waitForFunction(() => window.__dynamite.round.streak === 0 && window.__dynamite.round.world.balls.some((b) => b.passed), null, { timeout: 20_000, polling: 'raf' }).catch(() => problems.push(`${tag}: the miss did not register`));
   await page.waitForTimeout(260);
@@ -110,7 +119,7 @@ async function tour(id, way) {
   // Three in a row, then the double.
   for (let i = 0; i < 6 && !(await page.evaluate(() => window.__dynamite.round.double && window.__dynamite.round.phase === 'telegraph')); i++) {
     if (await page.evaluate(() => window.__dynamite.round.over || window.__dynamite.round.jobDone)) break;
-    await hit(page, 0.4, 0.9);
+    await hit(page, 0.4);
     await page.waitForFunction(() => ['telegraph', 'won', 'lost'].includes(window.__dynamite.round.phase), null, { timeout: 30_000, polling: 'raf' });
   }
   if (await page.evaluate(() => window.__dynamite.round.double)) {
@@ -131,8 +140,8 @@ async function tour(id, way) {
       d.hold(true);
       return true;
     }, null, { timeout: 20_000, polling: 'raf' }).catch(() => problems.push(`${tag}: no crossing found`));
-    await pull(page);
-    await page.mouse.up();
+    await aim(page);
+    await letGo(page);
     await hold(page, false);
     await page.waitForTimeout(330);
     await snap(page, `${tag}-8-double-blast`);
@@ -145,8 +154,8 @@ async function tour(id, way) {
   await snap(page, `${tag}-9-crate-call`);
   await holdAtAge(page, 0.45);
   await snap(page, `${tag}-9-crate-flight`);
-  await pull(page);
-  await page.mouse.up();
+  await aim(page);
+  await letGo(page);
   await hold(page, false);
   await page.waitForFunction(() => window.__dynamite.show.finale, null, { timeout: 20_000, polling: 'raf' });
   await page.waitForTimeout(260);
@@ -168,10 +177,10 @@ async function first(way) {
   await phase(page, 'flight');
   await holdAtAge(page, 0.3);
   await snap(page, `first-${way}-coach`);
-  await pull(page, 0.7);
+  await aim(page);
   await page.waitForTimeout(100);
-  await snap(page, `first-${way}-ghost`);
-  await page.mouse.up();
+  await snap(page, `first-${way}-aim`);
+  await letGo(page);
   await hold(page, false);
   await page.waitForTimeout(800);
   await page.evaluate(() => window.__demoDay.go('dynamite-street'));
@@ -186,8 +195,8 @@ async function calm(way) {
   await page.evaluate(() => { const a = window.__demoDay; a.save.settings.reducedMotion = true; a.applySettings(); });
   await start();
   await holdAtAge(page, 0.5);
-  await pull(page);
-  await page.mouse.up();
+  await aim(page);
+  await letGo(page);
   await hold(page, false);
   await page.waitForFunction(() => window.__dynamite.round.streak > 0, null, { timeout: 20_000, polling: 'raf' });
   await page.waitForTimeout(140);

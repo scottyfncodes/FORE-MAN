@@ -3,7 +3,7 @@ import { apexBot, exactBot, neverBot, perfectBot, playRound } from '../src/golf/
 import { DYNAMITE, dynamiteDef, dynamiteSetup, dynamiteStars } from '../src/golf/game/dynamite';
 import { HOUSES, roofTotal } from '../src/golf/game/houses';
 import type { StorageLike } from '../src/game/save';
-import { GHOST_HITS, GOLF_SAVE_KEY, GOLF_SAVE_VERSION, GolfStore, normalizeGolfSave } from '../src/golf/save';
+import { TAUGHT_HITS, GOLF_SAVE_KEY, GOLF_SAVE_VERSION, GolfStore, normalizeGolfSave } from '../src/golf/save';
 import { BALLS } from '../src/golf/sim/balls';
 import { DOUBLE_FROM, DRIVE_FAST, MIN_AIR, STICK_REACH, driveTime, intercept, makeDouble, makeThrow, pickKind, stickAt, type Throw, type ThrowKind } from '../src/golf/sim/dynamite';
 import { DynamiteRound } from '../src/golf/sim/dynamite-round';
@@ -444,9 +444,9 @@ describe('save v3', () => {
     store.dynComplete(h1, { used: 9, stars: 1, streak: 1, chain: 1 });
     expect(store.dynRec('h1')).toEqual({ done: true, stars: 3, bestIn: 5, bestStreak: 4, bestChain: 5 });
     expect(store.dynStars).toBe(3);
-    for (let i = 0; i < GHOST_HITS + 3; i++) store.dynTaught();
+    for (let i = 0; i < TAUGHT_HITS + 3; i++) store.dynTaught();
     const again = new GolfStore(mem);
-    expect(again.data.dynamite).toEqual({ current: 'h1', reached: 1, houses: { h1: { done: true, stars: 3, bestIn: 5, bestStreak: 4, bestChain: 5 } }, rounds: 2, taught: GHOST_HITS });
+    expect(again.data.dynamite).toEqual({ current: 'h1', reached: 1, houses: { h1: { done: true, stars: 3, bestIn: 5, bestStreak: 4, bestChain: 5 } }, rounds: 2, taught: TAUGHT_HITS });
     expect(again.data.campaign).toEqual(v2.campaign);
     expect(again.dynOpen('h2')).toBe(true);
     expect(again.dynOpen('h3')).toBe(false);
@@ -457,7 +457,7 @@ describe('save v3', () => {
     expect(n.dynamite.reached).toBe(HOUSES.length - 1);
     expect(n.dynamite.current).toBe('h9');
     expect(n.dynamite.rounds).toBe(0);
-    expect(n.dynamite.taught).toBe(GHOST_HITS);
+    expect(n.dynamite.taught).toBe(TAUGHT_HITS);
     expect(n.dynamite.houses).toEqual({ h1: { done: false, stars: 3, bestIn: 0, bestStreak: 0, bestChain: 0 } });
   });
 });

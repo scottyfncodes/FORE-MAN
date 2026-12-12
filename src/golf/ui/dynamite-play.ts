@@ -6,8 +6,7 @@ import { dynamiteDef, dynamiteJob, dynamiteSetup, dynamiteStars } from '../game/
 import { HOUSES, getHouse, type HouseDef } from '../game/houses';
 import { DynamiteView } from '../render/dynamite';
 import { GolfRenderer, type CollapseView, type Inspection, type ViewState } from '../render/scene';
-import { GHOST_HITS } from '../save';
-import { DOUBLE_FROM, STREAK_CAP, intercept, type Grade } from '../sim/dynamite';
+import { CRATE_REACH, DOUBLE_FROM, STICK_REACH, STREAK_CAP, intercept, type Grade } from '../sim/dynamite';
 import { DynamiteRound, type RoundEvent } from '../sim/dynamite-round';
 import { MATERIALS } from '../sim/materials';
 import { clamp } from '../sim/math';
@@ -17,21 +16,24 @@ import { createJuice, starRow } from './hud';
 
 /**
  * Dynamite Golf: sticks of dynamite are thrown across the house and the player drives a ball into
- * them in the air. Touch plants the aim on the plane the sticks fly in, the pull sets how hard, and
- * letting go swings at once. The round (sim/dynamite-round.ts) owns the rules; this file reads it,
- * draws the HUD and plays the feedback. Classic's play screen is play.ts; the loud HUD pieces both
+ * them in the air. Holding a thumb down puts up the aimer on the plane the sticks fly in, dragging
+ * leads it ahead of the stick, and letting go swings at once, always at full power. The round
+ * (sim/dynamite-round.ts) owns the rules; this file reads it, draws the HUD and plays the feedback. Classic's play screen is play.ts; the loud HUD pieces both
  * share are in hud.ts.
  */
 
-/** Pull (px) before a swing is armed, and the pull that is all the way. Short: this is a reflex. */
-const DEAD_PX = 14;
-const fullPx = (screenH: number): number => clamp(screenH * 0.15, 84, 130);
+/**
+ * Every swing is a full one: the ball is at the stick plane in the shortest flight there is, so the
+ * lead is the same small step on every throw. The sim still takes a power; the player never sets it.
+ */
+const POWER = 1;
+/** How far above a thumb the aimer sits (px), so the stick it is leading is never under the thumb. */
+const thumbLift = (screenH: number): number => clamp(screenH * 0.1, 60, 88);
 /** Most sounds started in one frame. */
 const SOUND_BUDGET = 7;
 /** Hit-stop at contact, seconds of real time. */
 const HIT_STOP: Record<Grade, number> = { clipped: 0.09, solid: 0.1, dead: 0.12 };
 const SLOW_RATE = 0.3;
-const RING_R = 30;
 const GRADE_WORD: Record<Grade, string> = { dead: 'DEAD CENTER', solid: 'SOLID', clipped: 'CLIPPED' };
 /** The load map at the start of a round (s): a look at what carries the roof, then the first call. */
 const LOAD_FLASH = 1.5;
@@ -53,15 +55,16 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
   let round = build(params.seed ? Number(params.seed) : newSeed());
 
   const lowPower = (navigator.hardwareConcurrency ?? 8) <= 4;
-  const canvas = h('canvas', { class: 'golf-canvas', 'aria-label': 'The house, the two traps and the tee. Touch where the stick is going, pull back for power, let go to swing.' });
+  const canvas = h('canvas', { class: 'golf-canvas', 'aria-label': 'The house, the two traps and the tee. Hold to aim, lead the stick, let go to swing.' });
   const renderer = new GolfRenderer(canvas, round.world, { lowPower, reducedMotion: app.reducedMotion });
   const sticks = new DynamiteView(renderer, round.world, round.range);
 
   // ------------------------------------------------------------- state
 
-  /** Where the aim is planted on the stick plane, and how hard the pull is. */
-  const aim = { x: 0, y: 3, pull: 0 };
-  let drag: { id: number; x0: number; y0: number; armed: boolean; x: number; y: number } | null = null;
+  /** Where the aimer sits on the stick plane. */
+  const aim = { x: 0, y: 3 };
+  /** The thumb that holds the aimer: where it is (CSS px) and how far above it the aimer rides. */
+  let drag: { id: number; x: number; y: number; lift: number } | null = null;
   let paused = false;
   let held = false;
   let modal = false;
@@ -70,9 +73,8 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
   let pending: { round: RoundEvent[]; sim: SimEvent[] } | null = null;
   let slowmo = 0;
   let slowRate = SLOW_RATE;
-  /** Seconds the golfer's downswing has left to play, and the pull it was struck with. */
+  /** Seconds the golfer's downswing has left to play. */
   let swingT = 0;
-  let swungPull = 0.5;
   let collapseView: CollapseView | null = null;
   let collapseWant: CollapseView | null = null;
   let collapseAt = 0;
@@ -102,15 +104,15 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
 
   const legend = h('div', { class: 'dd-legend hidden', role: 'status' }, h('div', { class: 'dd-legend-row' }, h('span', { text: 'Load' }), h('i', { class: 'dd-legend-ramp', 'aria-hidden': 'true' }), h('span', { text: 'At its limit' })));
   const caption = h('p', { class: 'dd-caption', 'aria-live': 'polite' });
-  // Screen readers and switch controls have no thumb to pull: this swings at the stick in the air.
+  // Screen readers and switch controls have no thumb to aim with: this swings at the stick in the air.
   const swingBtn = h('button', {
     class: 'dd-sr',
     text: 'Swing',
     onClick: () => {
       const s = round.current.find((k) => k.alive && !k.loose);
       if (!s) return;
-      const at = intercept(s.th, s.age, 1);
-      swing(at.x, at.y, 1);
+      const at = intercept(s.th, s.age, POWER);
+      swing(at.x, at.y);
     },
   });
   const bottom = h('div', { class: 'dd-bottom' }, caption, legend, swingBtn);
@@ -119,26 +121,29 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
   const callL = h('div', { class: 'dy-call l', 'aria-hidden': 'true' }, h('b'));
   const callR = h('div', { class: 'dy-call r', 'aria-hidden': 'true' }, h('b'));
   const callSr = h('p', { class: 'dd-sr', role: 'status' });
-  // The first round's three lines. The one that applies right now is the bright one.
-  const coach = h('ol', { class: 'dy-coach hidden', 'aria-label': 'How to swing' }, h('li', { text: 'Touch ahead of it' }), h('li', { text: 'Pull back' }), h('li', { text: 'Let go' }));
+  // The first round's two lines. The one that applies right now is the bright one.
+  const coach = h('ol', { class: 'dy-coach hidden', 'aria-label': 'How to swing' }, h('li', { text: 'Hold and aim ahead', 'data-n': '1' }), h('li', { text: 'Let go', 'data-n': '2' }));
 
   const SVGNS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(SVGNS, 'svg');
-  svg.setAttribute('class', 'dd-pull dy-pull');
+  svg.setAttribute('class', 'dd-pull dy-aim');
   svg.setAttribute('aria-hidden', 'true');
-  const mk = (tag: string, cls: string, r?: number): SVGElement => {
+  const mk = (tag: string, cls: string, attrs: Record<string, number> = {}): SVGElement => {
     const n = document.createElementNS(SVGNS, tag);
     n.setAttribute('class', cls);
-    if (r) n.setAttribute('r', String(r));
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
     return n;
   };
-  const band = mk('line', 'dd-band');
-  const ringBack = mk('circle', 'dd-ring-back', RING_R);
-  const ring = mk('circle', 'dd-ring', RING_R);
-  const knob = mk('circle', 'dd-knob', 9);
-  const label = mk('text', 'dd-pull-label');
-  svg.append(band, ringBack, ring, knob, label);
-  const RING_LEN = 2 * Math.PI * RING_R;
+  // The aimer: a ring as wide as a hit reaches, open in the middle so the stick shows through it,
+  // four ticks to find it at a glance, and a thin tether down to the thumb that holds it.
+  const tether = mk('line', 'dy-tether');
+  const reticle = mk('g', 'dy-reticle');
+  const rimCircle = mk('circle', 'dy-reticle-rim');
+  const ringCircle = mk('circle', 'dy-reticle-ring');
+  const ticks = [0, 1, 2, 3].map(() => [mk('line', 'dy-reticle-rim'), mk('line', 'dy-reticle-ring')] as const);
+  const pip = mk('circle', 'dy-reticle-pip', { r: 2.5 });
+  reticle.append(rimCircle, ...ticks.map(([a]) => a), ringCircle, ...ticks.map(([, b]) => b), pip);
+  svg.append(tether, reticle);
   const strikeCall = h('div', { class: 'dd-strike', 'aria-live': 'polite' });
 
   const el = h('main', { class: 'screen golf-play dd dy' }, canvas, svg, strikeCall, callL, callR, callSr, coach, top, bottom);
@@ -239,11 +244,11 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
     callUntil = round.world.time + (crate ? 1.6 : 1);
   };
 
-  // ------------------------------------------------------------- the pull
+  // ------------------------------------------------------------ the aimer
 
   const blocked = (): boolean => paused || modal || round.over || finale;
 
-  /** Where a touch lands on the plane the sticks fly in. */
+  /** Where a screen point lands on the plane the sticks fly in. */
   const plant = (sx: number, sy: number): void => {
     const rect = canvas.getBoundingClientRect();
     const r = renderer.ray(sx - rect.left, sy - rect.top);
@@ -255,84 +260,97 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
     aim.y = clamp(r.oy + r.dy * t, 0.2, round.range.ceiling + 2);
   };
 
-  const drawPull = (): void => {
+  /** The aimer, drawn where the aim really is (it can be held at the edge of the lot), sized to the reach. */
+  const drawAim = (): void => {
     if (!drag) return;
+    const z = round.range.planeZ;
+    const at = renderer.project(aim.x, aim.y, z);
+    const side = renderer.project(aim.x + (round.crate ? CRATE_REACH : STICK_REACH), aim.y, z);
+    if (!at || !side) return;
+    const rect = canvas.getBoundingClientRect();
+    const cx = at.x + rect.left;
+    const cy = at.y + rect.top;
+    const r = clamp(Math.abs(side.x - at.x), 16, 46);
     svg.classList.add('on');
-    band.setAttribute('x1', String(drag.x0));
-    band.setAttribute('y1', String(drag.y0));
-    band.setAttribute('x2', String(drag.x));
-    band.setAttribute('y2', String(drag.y));
-    for (const c of [ringBack, ring]) {
-      c.setAttribute('cx', String(drag.x0));
-      c.setAttribute('cy', String(drag.y0));
+    reticle.setAttribute('transform', `translate(${cx.toFixed(1)} ${cy.toFixed(1)})`);
+    for (const c of [rimCircle, ringCircle]) c.setAttribute('r', r.toFixed(1));
+    ticks.forEach((pair, i) => {
+      const dx = [0, 1, 0, -1][i] as number;
+      const dy = [-1, 0, 1, 0][i] as number;
+      for (const t of pair) {
+        t.setAttribute('x1', (dx * (r + 3)).toFixed(1));
+        t.setAttribute('y1', (dy * (r + 3)).toFixed(1));
+        t.setAttribute('x2', (dx * (r + 11)).toFixed(1));
+        t.setAttribute('y2', (dy * (r + 11)).toFixed(1));
+      }
+    });
+    // The tether runs from the thumb to the bottom of the ring. With no lift (a mouse) there is none.
+    const gap = Math.hypot(drag.x - cx, drag.y - cy);
+    const show = gap > r + 14;
+    tether.classList.toggle('hidden', !show);
+    if (show) {
+      const k = (gap - r - 4) / gap;
+      tether.setAttribute('x1', String(drag.x));
+      tether.setAttribute('y1', String(drag.y));
+      tether.setAttribute('x2', (drag.x + (cx - drag.x) * k).toFixed(1));
+      tether.setAttribute('y2', (drag.y + (cy - drag.y) * k).toFixed(1));
     }
-    knob.setAttribute('cx', String(drag.x));
-    knob.setAttribute('cy', String(drag.y));
-    ring.setAttribute('stroke-dasharray', `${RING_LEN * aim.pull} ${RING_LEN}`);
-    svg.classList.toggle('max', aim.pull >= 0.999);
-    svg.classList.toggle('cancel', !drag.armed);
-    label.setAttribute('x', String(drag.x0));
-    label.setAttribute('y', String(drag.y0 - RING_R - 14));
-    label.textContent = drag.armed ? `${Math.round(aim.pull * 100)}%` : 'Pull back';
+    // Nothing in the air to swing at yet (or the ball is already away): the aimer waits, dimmed.
+    svg.classList.toggle('wait', !round.canSwing);
   };
 
-  const endPull = (): void => {
+  const endAim = (): void => {
     drag = null;
-    svg.classList.remove('on', 'max', 'cancel');
+    svg.classList.remove('on', 'wait');
     el.classList.remove('pulling');
   };
 
   /** The swing: straight to the round, in the same task as the release. Nothing waits on a frame. */
-  const swing = (x: number, y: number, power: number): boolean => {
-    if (blocked() || hitStop > 0 || !round.swing(x, y, power)) return false;
+  const swing = (x: number, y: number): boolean => {
+    if (blocked() || hitStop > 0 || !round.swing(x, y, POWER)) return false;
     swingT = 0.45;
-    swungPull = power;
-    app.play('driverPing', 0.55 + 0.45 * power);
+    app.play('driverPing', 1);
     app.buzz(8);
     return true;
+  };
+
+  const follow = (ev: PointerEvent): void => {
+    if (!drag) return;
+    drag.x = ev.clientX;
+    drag.y = ev.clientY;
+    plant(ev.clientX, ev.clientY - drag.lift);
   };
 
   canvas.addEventListener('pointerdown', (ev) => {
     if (drag || blocked()) return;
     canvas.setPointerCapture(ev.pointerId);
-    plant(ev.clientX, ev.clientY);
-    aim.pull = 0;
-    drag = { id: ev.pointerId, x0: ev.clientX, y0: ev.clientY, armed: false, x: ev.clientX, y: ev.clientY };
+    // A thumb or a pen hides what is under it, so the aimer rides above it; a mouse aims where it points.
+    const lift = ev.pointerType === 'mouse' ? 0 : thumbLift(renderer.height || window.innerHeight);
+    drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, lift };
+    follow(ev);
     el.classList.add('pulling');
-    drawPull();
+    app.buzz(6);
+    drawAim();
   });
   canvas.addEventListener('pointermove', (ev) => {
     if (!drag || drag.id !== ev.pointerId) return;
-    drag.x = ev.clientX;
-    drag.y = ev.clientY;
-    // Any way the thumb goes counts as back: low sticks leave no room to pull down.
-    const dist = Math.hypot(ev.clientX - drag.x0, ev.clientY - drag.y0);
-    const was = aim.pull;
-    const armed = dist >= DEAD_PX;
-    aim.pull = armed ? clamp((dist - DEAD_PX) / (fullPx(renderer.height || window.innerHeight) - DEAD_PX), 0, 1) : 0;
-    if (armed && !drag.armed) app.buzz(6);
-    if (aim.pull >= 0.999 && was < 0.999) {
-      app.buzz(12);
-      app.play('fullPull');
-    }
-    drag.armed = armed;
-    drawPull();
+    follow(ev);
+    drawAim();
   });
   canvas.addEventListener('pointerup', (ev) => {
     if (!drag || drag.id !== ev.pointerId) return;
-    const go = drag.armed;
-    const pull = aim.pull;
-    endPull();
-    if (go) swing(aim.x, aim.y, pull);
+    follow(ev);
+    endAim();
+    swing(aim.x, aim.y);
   });
   canvas.addEventListener('pointercancel', (ev) => {
-    if (drag && drag.id === ev.pointerId) endPull();
+    if (drag && drag.id === ev.pointerId) endAim();
   });
   const onKey = (ev: KeyboardEvent): void => {
     if (ev.key === 'Escape') openPause();
   };
   window.addEventListener('keydown', onKey);
-  // Nothing on this screen scrolls or zooms: a pull must never turn into a page gesture.
+  // Nothing on this screen scrolls or zooms: aiming must never turn into a page gesture.
   const stopTouch = (ev: TouchEvent): void => {
     if (ev.cancelable && !(ev.target as HTMLElement).closest('.sheet-wrap')) ev.preventDefault();
   };
@@ -528,7 +546,7 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
     const stars = dynamiteStars(house, used);
     const next = store.dynComplete(house, { used, stars, streak: round.stats.bestStreak, chain: round.stats.chain });
     const fireworks = round.fireworks;
-    endPull();
+    endAim();
     finale = true;
     finaleAt = performance.now();
     collapseView = collapseWant = null;
@@ -602,7 +620,7 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
   /** Out of throws: a beat to read it, then straight back in on new throws. No sheet in the way. */
   let failTimer = 0;
   const onFail = (): void => {
-    endPull();
+    endAim();
     syncSections();
     store.dynFailed(house, { streak: round.stats.bestStreak, chain: round.stats.chain });
     app.play('fail');
@@ -620,7 +638,7 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
 
   const openPause = (): void => {
     if (modal || paused) return;
-    endPull();
+    endAim();
     app.play('tap');
     paused = true;
     const toggle = (text: string, key: 'sound' | 'reducedMotion' | 'haptics'): HTMLElement => {
@@ -664,7 +682,7 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
 
   /** A new attempt: a standing house, new throws. */
   const restart = (seed = newSeed()): void => {
-    endPull();
+    endAim();
     window.clearTimeout(failTimer);
     failWaiting = false;
     document.querySelectorAll('.sheet-wrap').forEach((s) => s.remove());
@@ -798,15 +816,14 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
     const lead = round.phase === 'lead';
     legend.classList.toggle('hidden', !lead);
     el.classList.toggle('inspecting', lead);
-    // The first round: the lines, and a ghost that fades as the hits come. Gone by the second house.
-    const ghost = houseIx === 0 && !round.crate ? Math.max(0, 1 - store.data.dynamite.taught / GHOST_HITS) : 0;
+    // The first round ever: the two lines, until the first hit.
     const teaching = houseIx === 0 && store.data.dynamite.taught === 0 && !round.over && !lead;
     coach.classList.toggle('hidden', !teaching);
     if (teaching) {
-      const step = !drag ? 0 : drag.armed ? 2 : 1;
+      const step = drag ? 1 : 0;
       coach.querySelectorAll('li').forEach((li, i) => li.classList.toggle('now', i === step));
     }
-    if (drag) drawPull();
+    if (drag) drawAim();
 
     const tee = golferSpots(round.world.info, 1)[0] as { x: number; z: number };
     const view: ViewState = {
@@ -814,7 +831,7 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
       ball: 'driver',
       yaw: drag || swingT > 0 ? (Math.atan2(aim.x - tee.x, tee.z - round.range.planeZ) * 180) / Math.PI : 0,
       pitch: 10,
-      power: drag ? aim.pull : swingT > 0 ? swungPull : 0.1,
+      power: drag || swingT > 0 ? POWER : 0.1,
       prediction: null,
       guideFull: false,
       guideStretch: 0,
@@ -822,13 +839,13 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
       inspect: lead ? loadMap : null,
       zoom: false,
       pins: [],
-      target: drag ? { x: aim.x, y: aim.y, z: round.range.planeZ } : null,
+      target: null,
       collapse: collapseView,
       finale: finale && !calm(),
       dynamite: { trapX: round.range.trapX, planeZ: round.range.planeZ, ceiling: round.range.ceiling },
     };
     renderer.update(realDt * scale, view);
-    sticks.update(stopped ? 0 : hitStop > 0 ? realDt : realDt * scale, { pull: drag?.armed ? aim.pull : null, ghost, frozen: hitStop > 0 });
+    sticks.update(stopped ? 0 : hitStop > 0 ? realDt : realDt * scale, { frozen: hitStop > 0 });
     renderer.render();
   };
 
@@ -849,10 +866,14 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
     },
     swing,
     restart,
-    /** Where to plant the aim right now to meet the stick in the air at this pull, or null. */
-    plan(power = 1) {
+    /** Where to hold the aimer right now to meet the stick in the air, or null. */
+    plan() {
       const s = round.current.find((k) => k.alive && !k.loose);
-      return s ? intercept(s.th, s.age, power) : null;
+      return s ? intercept(s.th, s.age, POWER) : null;
+    },
+    /** How far above the touch the aimer rides for a thumb at this screen size (px). */
+    get lift() {
+      return thumbLift(renderer.height || window.innerHeight);
     },
     /** Where a point on the stick plane is on screen (CSS px), for driving the real pointer. */
     screen: (x: number, y: number) => renderer.project(x, y, round.range.planeZ),
