@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "FORE MAN: golf shots knocking down houses, as a shot-budget puzzle game for the phone browser.",
+  "description": "FORE MAN: Dynamite Golf. Golf balls driven into flying dynamite to knock down houses, for the phone browser.",
   "packageManager": "pnpm@10.33.0",
   "scripts": {
     "dev": "vite",

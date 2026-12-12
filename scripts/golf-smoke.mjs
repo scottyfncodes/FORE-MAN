@@ -47,6 +47,8 @@ async function main() {
   await page.waitForTimeout(2500);
   await snap(page, 'title');
 
+  // The front door is Dynamite Golf now: this run is about Classic.
+  await page.evaluate(() => window.__demoDay.go('classic-golf'));
   await page.locator('.dd-play').click();
   await page.waitForSelector('.golf-play');
   await page.waitForTimeout(1500);
@@ -124,6 +126,8 @@ async function main() {
   await page.reload({ waitUntil: 'networkidle' });
   await page.waitForTimeout(2000);
   await snap(page, 'title-after');
+  // The front door is Dynamite Golf now: this run is about Classic.
+  await page.evaluate(() => window.__demoDay.go('classic-golf'));
   await page.locator('.dd-play').click();
   await page.waitForTimeout(1500);
   const after = await page.evaluate(() => window.__golf.session.world.parts.filter((p) => p.state !== 0 && p.house).length);

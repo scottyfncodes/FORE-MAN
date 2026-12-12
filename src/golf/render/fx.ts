@@ -12,7 +12,10 @@ const DUST_MAX = 160;
 const TRAIL_MAX = 520;
 const RING_MAX = 24;
 
-const FRAG_COLORS: Record<DebrisKind, number[]> = {
+/** What a fragment is made of: the debris kinds, plus the red wrapper paper of a stick of dynamite. */
+export type FragKind = DebrisKind | 'paper';
+
+const FRAG_COLORS: Record<FragKind, number[]> = {
   brick: [0xb5553a, 0x9c4a33, 0xc66b4f, 0xd8cfc0],
   glass: [0xdff3fb, 0xbfe3f2, 0xffffff],
   wood: [0x9a6b43, 0x7a5636, 0xc89b6a],
@@ -22,6 +25,7 @@ const FRAG_COLORS: Record<DebrisKind, number[]> = {
   metal: [0xdfe3e6, 0x9aa3aa, 0x5b666e],
   tile: [0x4f5d75, 0x3e4a5e, 0x65748c],
   fabric: [0x5c86a3, 0xf6f1e6, 0xd9452b],
+  paper: [0xc9291c, 0xe2452f, 0xa81f15, 0xf0dfc0],
 };
 
 export class Fx {
@@ -108,7 +112,7 @@ export class Fx {
   }
 
   /** Bursts of fragments in the material's colours. */
-  burst(kind: DebrisKind, x: number, y: number, z: number, n: number, speed: number, size = 0.08, dir?: { x: number; y: number; z: number }, tint?: number): void {
+  burst(kind: FragKind, x: number, y: number, z: number, n: number, speed: number, size = 0.08, dir?: { x: number; y: number; z: number }, tint?: number): void {
     n = Math.round(n * this.quality);
     const cols = FRAG_COLORS[kind];
     for (let i = 0; i < n; i++) {

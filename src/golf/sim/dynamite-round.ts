@@ -24,6 +24,10 @@ export interface RoundSetup {
   seed: number;
   /** The very first round: the first throw is one very slow lob. */
   firstEver?: boolean;
+  /** A tall screen: the lobs use the sky (see rangeFor). */
+  tall?: boolean;
+  /** A short, wide screen (a phone on its side): the lobs stay nearer the roof. */
+  short?: boolean;
   /** Seconds before the first telegraph (the load map flashes). */
   lead?: number;
 }
@@ -94,7 +98,7 @@ export class DynamiteRound {
     this.rng = new Rng(setup.seed ^ 0x5d1ce);
     let front = -Infinity;
     for (const p of this.world.parts) if (p.house && p.y + p.hy > 0.75) front = Math.max(front, p.z + p.hz);
-    this.range = rangeFor(this.world.info, front);
+    this.range = rangeFor(this.world.info, front, setup.tall, setup.short);
     this.timer = setup.lead ?? 0;
   }
 

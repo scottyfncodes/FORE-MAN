@@ -10,7 +10,7 @@ import { buildRange, type Range } from '../../foreman/render/range';
 import { buildEnv, type Env } from './env';
 import { Fx } from './fx';
 import { buildBird, buildCat, buildGolfer, buildModel, buildSquirrel } from './models';
-import { aimPose } from './pose';
+import { aimPose, dynamitePose } from './pose';
 import { interiorShade, patchInterior, patchSurface, surfaceAttribute, type InteriorShade } from './surface';
 
 /**
@@ -47,6 +47,8 @@ export interface ViewState {
   collapse?: CollapseView | null;
   /** The house coming down at the end: a wide view of all of it. */
   finale?: boolean;
+  /** Dynamite Golf: the view holds still on the whole stick plane (traps, sky and all). */
+  dynamite?: { trapX: number; planeZ: number; ceiling: number } | null;
 }
 
 /** Where a collapse is and how big (pieces in it): a bigger one is framed wider. */
@@ -187,6 +189,7 @@ export class GolfRenderer {
   private camInit = false;
   private wideT = 0;
   private lastFocus = new THREE.Vector3();
+  private dynamite: ViewState['dynamite'] = null;
   reducedMotion = false;
   lowPower: boolean;
   width = 1;
@@ -592,6 +595,8 @@ export class GolfRenderer {
           this.env.shakeTree(e.x, e.z, 0.6);
           break;
         case 'blast':
+          // A stick of dynamite has its own blast (render/dynamite.ts).
+          if (e.stick !== undefined) break;
           this.fx.puff(e.x, e.y, e.z, 9, 1.8, 1.4);
           this.fx.burst('dust', e.x, e.y, e.z, 30, 7, 0.1);
           this.fx.ring(e.x, e.y, e.z, 0, 0, 1, e.r * 1.2, 0xff8a50, 0.5);
@@ -757,7 +762,8 @@ export class GolfRenderer {
       m.position.set(b.x, b.y, b.z);
       m.scale.setScalar(b.def.radius);
       m.rotation.x += dt * Math.hypot(b.vx, b.vz) * 2;
-      this.fx.trailDot(b.x, b.y, b.z, b.def.radius * 0.75);
+      // A drive is too fast for dots: it leaves a tracer instead (render/dynamite.ts).
+      if (!b.def.plow) this.fx.trailDot(b.x, b.y, b.z, b.def.radius * 0.75);
       const wgt = b.room ? 3 : 1;
       focus.addScaledVector(tmpV.set(b.x, b.y, b.z), wgt);
       fw += wgt;
@@ -862,6 +868,7 @@ export class GolfRenderer {
   }
 
   private recordPath(dt: number, view: ViewState): void {
+    if (view.dynamite) return;
     if (view.phase === 'flight' && this.pathPhase !== 'flight') {
       this.pathPts = [];
       this.lastPath.count = 0;
@@ -1058,7 +1065,8 @@ export class GolfRenderer {
 
   /** The aiming view (pose.ts): behind the tee, the whole house in frame at any aspect ratio. */
   aimPose(zoom: boolean): { pos: THREE.Vector3; look: THREE.Vector3; fov: number } {
-    const p = aimPose(this.world.info, this.width / Math.max(1, this.height), zoom);
+    const aspect = this.width / Math.max(1, this.height);
+    const p = this.dynamite ? dynamitePose(this.world.info, this.dynamite, aspect) : aimPose(this.world.info, aspect, zoom);
     return { pos: new THREE.Vector3(p.pos.x, p.pos.y, p.pos.z), look: new THREE.Vector3(p.look.x, p.look.y, p.look.z), fov: p.fov };
   }
 
@@ -1069,6 +1077,7 @@ export class GolfRenderer {
    * With reduced motion the camera stays at the tee.
    */
   private updateCamera(dt: number, view: ViewState, focus: THREE.Vector3 | null): void {
+    this.dynamite = view.dynamite ?? null;
     const aim = this.aimPose(view.zoom);
     let pos = aim.pos.clone();
     let look = aim.look.clone();
@@ -1104,7 +1113,7 @@ export class GolfRenderer {
       look = wide.look.clone();
       fov = wide.fov + 2;
       rate = 1.6;
-    } else if (view.phase === 'flight') {
+    } else if (view.phase === 'flight' && !view.dynamite) {
       const f = focus ?? this.lastFocus;
       if (focus) {
         const toward = Math.min(0.42, Math.max(0, (this.world.info.tee.z - f.z) / 40));

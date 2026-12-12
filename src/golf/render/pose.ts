@@ -29,3 +29,33 @@ export function aimPose(info: HouseInfo, aspect: number, zoom: boolean): Pose {
   const fov = Math.max(zoom ? 24 : tall, Math.min(zoom ? 70 : 64, (2 * Math.atan(Math.tan(hfov / 2) / aspect)) / DEG));
   return { pos, look, fov };
 }
+
+/**
+ * The Dynamite Golf view: behind the golfer, both traps and the whole sky the sticks use in frame.
+ * It never moves during play, because the player aims by touching the stick plane: a touch has to
+ * mean the same spot from the first throw to the last.
+ */
+export function dynamitePose(info: HouseInfo, range: { trapX: number; planeZ: number; ceiling: number }, aspect: number): Pose {
+  const portrait = aspect < 0.9;
+  const halfW = range.trapX + 1.5;
+  // Upright, the width decides: stand far enough back that both traps fit without a fisheye.
+  const back = portrait ? Math.max(info.tee.z + 8, range.planeZ + halfW / (aspect * Math.tan(30 * DEG))) : info.tee.z + 7.5;
+  const pos = { x: info.tee.x * 0.45 + (portrait ? 0.1 : 0.5), y: portrait ? 3.1 : 1.9, z: back };
+  const dist = pos.z - range.planeZ;
+  let fov = Math.max(30, (2 * Math.atan(Math.tan(Math.atan(halfW / dist)) / aspect)) / DEG);
+  // The golfer's feet sit near the bottom edge (just under it on a wide screen, where height is
+  // what is short); the top of the highest arc has to clear the HUD.
+  const feet = Math.atan2(-pos.y, pos.z - info.tee.z);
+  const top = Math.atan2(range.ceiling - pos.y, dist);
+  const sFeet = portrait ? 0.14 : -0.05;
+  const sTop = portrait ? 0.8 : 0.78;
+  let pitch = 0;
+  for (let i = 0; i < 60; i++) {
+    const half = Math.tan((fov / 2) * DEG);
+    pitch = feet - Math.atan((2 * sFeet - 1) * half);
+    if (Math.tan(top - pitch) <= (2 * sTop - 1) * half) break;
+    fov += 1;
+  }
+  const look = { x: pos.x * 0.2, y: pos.y + Math.tan(pitch) * dist, z: range.planeZ };
+  return { pos, look, fov };
+}

@@ -2130,7 +2130,7 @@ const TANK_POWER = 1.25;
 /** A stick's blast takes the glass out this much further than its damage reaches. */
 const GLASS_BEYOND = 1.25;
 /** How much a metre of depth behind a stick's blast counts for: the ball drives the blast at the house. */
-const BLAST_CARRY = Number((globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CARRY ?? 0.45);
+const BLAST_CARRY = 0.45;
 const TILES_BEYOND = 1.5;
 /** Falling pieces this heavy send a landing shock into what is around them (cascade houses only). */
 const SHOCK_MASS = 2.5;

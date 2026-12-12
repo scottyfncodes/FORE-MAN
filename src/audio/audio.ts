@@ -60,7 +60,14 @@ export type Cue =
   | 'mishit'
   | 'beat'
   | 'sectionThud'
-  | 'jobTick';
+  | 'jobTick'
+  | 'fore'
+  | 'trapSnap'
+  | 'driverPing'
+  | 'stickCrack'
+  | 'dynamite'
+  | 'dud'
+  | 'fullPull';
 
 /** Flavour for cues that vary: a charge type or a material. */
 export type Variant = 'small' | 'heavy' | 'directional' | 'shaped' | 'wood' | 'brick' | 'concrete' | 'steel';
@@ -88,6 +95,8 @@ const MIN_GAP: Partial<Record<Cue, number>> = {
   wind: 4,
   sectionThud: 0.07,
   jobTick: 0.05,
+  dynamite: 0.05,
+  dud: 0.1,
 };
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
@@ -384,6 +393,64 @@ export class AudioEngine {
         // A section on the job bar: a bright tick that climbs as the bar fills (strength 0..1).
         this.blip(660 * Math.pow(2, strength * 1.5), 0.09, 0.13, 0, 'triangle');
         this.blip(990 * Math.pow(2, strength * 1.5), 0.12, 0.07, 0.03, 'sine');
+        break;
+      case 'fore':
+        // The caddie's whistle: two fingers, one rising note, cut short.
+        this.tone(1750, 0.2, 0.11, 0, 'sine', 2900);
+        this.tone(1765, 0.2, 0.05, 0, 'triangle', 2930);
+        this.hit(0.18, 0.05, 6500, 'bandpass', 0, 4);
+        break;
+      case 'trapSnap':
+        // The spring arm letting go: a wooden clack, the spring ringing, the stick whipping away.
+        this.hit(0.03, 0.3, 2600, 'bandpass', 0, 1.2);
+        this.thud(180, 0.1, 0.3);
+        this.tone(410 * jit(0.04), 0.35, 0.07, 0.01, 'sawtooth', 380);
+        this.tone(823 * jit(0.04), 0.25, 0.04, 0.01, 'triangle', 790);
+        this.sweepNoise(0.3, 0.1, 700, 2600, 0.2, 1.6, 0.02);
+        break;
+      case 'driverPing':
+        // A metal driver: the hollow head ringing bright off the ball. Strength is the pull.
+        {
+          const p = jit(0.025);
+          this.hit(0.018, 0.4 + s * 0.15, 5200, 'highpass');
+          this.tone(3120 * p, 0.34, 0.1 + s * 0.07, 0, 'sine');
+          this.tone(4370 * p, 0.22, 0.05 + s * 0.04, 0, 'sine');
+          this.tone(1560 * p, 0.16, 0.07 + s * 0.05, 0, 'triangle');
+          this.tone(240, 0.07, 0.16 + s * 0.1, 0, 'sine', 120);
+          this.sweepNoise(0.3 + s * 0.15, 0.05 + s * 0.06, 1400, 4200 + s * 1600, 0.2);
+        }
+        break;
+      case 'stickCrack':
+        // Ball on dynamite: a dry thwack with a note in it. The note steps up with the streak (strength 0..1).
+        {
+          const step = Math.pow(2, (clamp(strength, 0, 1) * 9) / 12);
+          this.hit(0.02, 0.5, 4200, 'highpass');
+          this.hit(0.05, 0.4, 1500, 'bandpass', 0.001, 1.4);
+          this.thud(210, 0.07, 0.4);
+          this.tone(784 * step, 0.2, 0.17, 0, 'triangle');
+          this.tone(1568 * step, 0.12, 0.07, 0.005, 'sine');
+        }
+        break;
+      case 'dynamite':
+        // Deep boom with a sub thump, the slapback off the plains a third of a second later, then the debris.
+        {
+          const z = clamp(strength, 0.5, 1.25);
+          this.blast(z);
+          this.sub(31, 1.1 * z, 0.5);
+          this.hit(0.16, 0.16 * z, 900, 'lowpass', 0.35);
+          this.sub(58, 0.5, 0.17 * z, 0.35);
+          this.bed(1.1, 0.12 * z, 800, 140, 0.36);
+          this.grains(1.5 * z, 0.14, 'bandpass', 900, 3600, 1.2, 0.55, 1.8);
+        }
+        break;
+      case 'dud':
+        // A stick landing unlit: a dull, slightly comic thud and a wobble.
+        this.thud(105, 0.16, 0.5);
+        this.tone(160, 0.2, 0.12, 0.02, 'sine', 70);
+        this.hit(0.05, 0.12, 700, 'lowpass');
+        break;
+      case 'fullPull':
+        this.blip(1480, 0.03, 0.06, 0, 'triangle');
         break;
       case 'ping':
         // Superball off a hard surface: a bright rising ping.

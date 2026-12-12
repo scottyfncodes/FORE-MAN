@@ -1,7 +1,7 @@
 import { test } from 'vitest';
 import { apexBot, humanBot, neverBot, perfectBot, playRound, type Bot } from '../../src/golf/game/dynamite-bots';
 import { dynamiteDef, dynamiteSetup, dynamiteStars } from '../../src/golf/game/dynamite';
-import { HOUSES } from '../../src/golf/game/houses';
+import { HOUSES, roofTotal } from '../../src/golf/game/houses';
 
 /**
  * `pnpm dynamite`: the four bots down the street. Budgets and pars in game/dynamite.ts are tuned
@@ -11,7 +11,15 @@ import { HOUSES } from '../../src/golf/game/houses';
  */
 const ROUNDS = Number(process.env.ROUNDS ?? 20);
 const ONLY = process.env.HOUSE;
-const bots: Bot[] = [perfectBot, humanBot, apexBot, neverBot];
+const bots: Bot[] = [perfectBot, humanBot, apexBot, neverBot].filter((b) => !process.env.BOTS || process.env.BOTS.split(',').includes(b.name));
+/** What-ifs while tuning: THROWS=30 lifts the budget (with EXPLORE=1, to see how many throws a job really takes), NEED=all asks for the whole roof, BOTTLES=0 takes the gas away. */
+const setupFor = (h: (typeof HOUSES)[number], seed: number): ReturnType<typeof dynamiteSetup> => {
+  const s = dynamiteSetup(h, seed);
+  if (process.env.THROWS) s.throws = Number(process.env.THROWS);
+  if (process.env.NEED) s.need = process.env.NEED === 'all' ? roofTotal(h) : Number(process.env.NEED);
+  if (process.env.BOTTLES) s.spec = { ...s.spec, tanks: (s.spec.tanks ?? []).slice(0, Number(process.env.BOTTLES)) };
+  return s;
+};
 
 test('dynamite bots', () => {
   const lines = ['| House | Throws / par | ' + bots.map((b) => `${b.name}: clear, avg throws`).join(' | ') + ' | Human stars | Human hit rate | Round (s) |', '|---|---|' + bots.map(() => '---').join('|') + '|---|---|---|'];
@@ -29,7 +37,7 @@ test('dynamite bots', () => {
       let used = 0;
       const all: number[] = [];
       for (let i = 0; i < n; i++) {
-        const r = playRound(dynamiteSetup(h, 1000 + i * 7919), bot, 77 + i);
+        const r = playRound(setupFor(h, 1000 + i * 7919), bot, 77 + i);
         all.push(r.win ? r.used : 99);
         if (r.win) {
           wins++;

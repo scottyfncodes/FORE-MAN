@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { apexBot, exactBot, neverBot, perfectBot, playRound } from '../src/golf/game/dynamite-bots';
-import { DYNAMITE, dynamiteSetup, dynamiteStars } from '../src/golf/game/dynamite';
-import { HOUSES } from '../src/golf/game/houses';
+import { DYNAMITE, dynamiteDef, dynamiteSetup, dynamiteStars } from '../src/golf/game/dynamite';
+import { HOUSES, roofTotal } from '../src/golf/game/houses';
+import type { StorageLike } from '../src/game/save';
+import { GHOST_HITS, GOLF_SAVE_KEY, GOLF_SAVE_VERSION, GolfStore, normalizeGolfSave } from '../src/golf/save';
 import { BALLS } from '../src/golf/sim/balls';
-import { DOUBLE_FROM, DRIVE_FAST, MIN_AIR, STICK_REACH, driveTime, intercept, makeDouble, makeThrow, pickKind, rangeFor, stickAt, type Throw, type ThrowKind } from '../src/golf/sim/dynamite';
+import { DOUBLE_FROM, DRIVE_FAST, MIN_AIR, STICK_REACH, driveTime, intercept, makeDouble, makeThrow, pickKind, stickAt, type Throw, type ThrowKind } from '../src/golf/sim/dynamite';
 import { DynamiteRound } from '../src/golf/sim/dynamite-round';
 import { Rng } from '../src/golf/sim/math';
 import { PartState } from '../src/golf/sim/parts';
@@ -233,7 +235,7 @@ describe('the round', () => {
     const a = playRound(dynamiteSetup(HOUSES[2]!, 42), perfectBot);
     const b = playRound(dynamiteSetup(HOUSES[2]!, 42), perfectBot);
     expect(a).toEqual(b);
-    expect(playRound(dynamiteSetup(HOUSES[2]!, 43), perfectBot)).not.toEqual(a);
+    expect(playRound(dynamiteSetup(HOUSES[2]!, 44), perfectBot)).not.toEqual(a);
   });
 
   it('an exact intercept hits every throw, on the first house and the last', () => {
@@ -355,6 +357,16 @@ describe('the round', () => {
     }
   });
 
+  it('every house has a job its roof can give, and a par inside its budget', () => {
+    for (const h of HOUSES) {
+      const d = dynamiteDef(h);
+      expect(d.roof).toBeGreaterThan(0);
+      expect(d.roof).toBeLessThanOrEqual(roofTotal(h));
+      expect(d.par).toBeLessThan(d.throws);
+      expect(d.par).toBeGreaterThan(1);
+    }
+  });
+
   it('stars: one for the job, two at par, three under it', () => {
     const par = DYNAMITE.h3!.par;
     expect(dynamiteStars(HOUSES[2]!, par + 2)).toBe(1);
@@ -372,5 +384,80 @@ describe('the round', () => {
         apex += playRound(setup, apexBot).used;
       }
     expect(walls).toBeLessThan(apex * 0.75);
+  });
+});
+
+class Mem implements StorageLike {
+  map = new Map<string, string>();
+  getItem(k: string): string | null {
+    return this.map.get(k) ?? null;
+  }
+  setItem(k: string, v: string): void {
+    this.map.set(k, v);
+  }
+  removeItem(k: string): void {
+    this.map.delete(k);
+  }
+}
+
+describe('save v3', () => {
+  const v2 = {
+    version: 2,
+    levels: { c1: { attempts: 4, completions: 2, bestStars: 3, bestScore: 1200, bestShots: 1 } },
+    daily: { '2026-11-30': { attempts: 1, completions: 1, bestStars: 2, bestScore: 640, bestShots: 3 } },
+    coached: true,
+    campaign: { current: 'h4', reached: 5, houses: { h1: { shots: 0, done: true, bestIn: 2, found: [12, 40], bestChain: 3, stars: 3 }, h4: { shots: 2, done: false, bestIn: 0, found: [], bestChain: 1, stars: 0 } } },
+    economy: { inventory: { power: 2, blast: 1 } },
+  };
+
+  it('migrates a v2 save: every bit of Classic progress kept, a fresh dynamite street added', () => {
+    const mem = new Mem();
+    mem.setItem('demo-day:save', '{"money":4200}');
+    mem.setItem(GOLF_SAVE_KEY, JSON.stringify(v2));
+    const store = new GolfStore(mem);
+    expect(store.data.version).toBe(GOLF_SAVE_VERSION);
+    expect(GOLF_SAVE_VERSION).toBe(3);
+    expect(store.data.levels).toEqual(v2.levels);
+    expect(store.data.daily).toEqual(v2.daily);
+    expect(store.data.coached).toBe(true);
+    expect(store.data.campaign).toEqual(v2.campaign);
+    expect(store.data.economy.inventory).toMatchObject(v2.economy.inventory);
+    expect(store.data.dynamite).toEqual({ current: 'h1', reached: 0, houses: {}, rounds: 0, taught: 0 });
+    expect(store.dynOpen('h1')).toBe(true);
+    expect(store.dynOpen('h2')).toBe(false);
+    // Loading does not write, and the crew save is never touched.
+    expect(JSON.parse(mem.getItem(GOLF_SAVE_KEY)!).version).toBe(2);
+    expect(mem.getItem('demo-day:save')).toBe('{"money":4200}');
+  });
+
+  it('dynamite progress is its own: clearing a house opens the next and leaves Classic alone', () => {
+    const mem = new Mem();
+    mem.setItem(GOLF_SAVE_KEY, JSON.stringify(v2));
+    const store = new GolfStore(mem);
+    expect(store.dynStart(h1)).toBe(true);
+    expect(store.dynStart(h1)).toBe(false);
+    store.dynFailed(h1, { streak: 4, chain: 2 });
+    expect(store.dynOpen('h2')).toBe(false);
+    const next = store.dynComplete(h1, { used: 7, stars: 1, streak: 3, chain: 5 });
+    expect(next?.id).toBe('h2');
+    store.dynComplete(h1, { used: 5, stars: 3, streak: 2, chain: 1 });
+    store.dynComplete(h1, { used: 9, stars: 1, streak: 1, chain: 1 });
+    expect(store.dynRec('h1')).toEqual({ done: true, stars: 3, bestIn: 5, bestStreak: 4, bestChain: 5 });
+    expect(store.dynStars).toBe(3);
+    for (let i = 0; i < GHOST_HITS + 3; i++) store.dynTaught();
+    const again = new GolfStore(mem);
+    expect(again.data.dynamite).toEqual({ current: 'h1', reached: 1, houses: { h1: { done: true, stars: 3, bestIn: 5, bestStreak: 4, bestChain: 5 } }, rounds: 2, taught: GHOST_HITS });
+    expect(again.data.campaign).toEqual(v2.campaign);
+    expect(again.dynOpen('h2')).toBe(true);
+    expect(again.dynOpen('h3')).toBe(false);
+  });
+
+  it('a damaged dynamite section is cleaned up field by field', () => {
+    const n = normalizeGolfSave({ version: 3, dynamite: { current: 'h9', reached: 99, rounds: -3, taught: 400, houses: { h1: { done: 'yes', stars: 12, bestIn: -2, bestStreak: 'x' }, nope: { done: true } } } })!;
+    expect(n.dynamite.reached).toBe(HOUSES.length - 1);
+    expect(n.dynamite.current).toBe('h9');
+    expect(n.dynamite.rounds).toBe(0);
+    expect(n.dynamite.taught).toBe(GHOST_HITS);
+    expect(n.dynamite.houses).toEqual({ h1: { done: false, stars: 3, bestIn: 0, bestStreak: 0, bestChain: 0 } });
   });
 });

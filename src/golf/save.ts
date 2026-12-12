@@ -13,10 +13,14 @@ import { CAMPAIGN, type LevelDef } from './sim/levels';
  * Version 2 adds the PLAY campaign: which houses are open and finished, the
  * special balls in the bag and which hidden balls each house has given up.
  * Every attempt starts on a fresh house, so no damage is kept.
+ *
+ * Version 3 adds Dynamite Golf: its own run down the same street, with its own stars, records and
+ * open houses. Nothing of the Classic campaign is read or changed by it; a v2 save loads with
+ * everything it had and a fresh dynamite section.
  */
 
 export const GOLF_SAVE_KEY = 'demo-day:golf';
-export const GOLF_SAVE_VERSION = 2;
+export const GOLF_SAVE_VERSION = 3;
 /** Where older versions kept each house's damage. Nothing reads these any more; they are cleared on load. */
 export const legacyHouseKey = (id: string): string => `${GOLF_SAVE_KEY}:house:${id}`;
 
@@ -43,6 +47,29 @@ export interface CampaignSave {
   houses: Record<string, HouseRecord>;
 }
 
+export interface DynamiteRecord {
+  /** The roof job has been done inside the throw budget (at least once). */
+  done: boolean;
+  /** Best star rating (0 = not cleared). */
+  stars: number;
+  /** Fewest throws it has taken (0 = never). */
+  bestIn: number;
+  bestStreak: number;
+  bestChain: number;
+}
+
+export interface DynamiteSave {
+  /** House the player is on. */
+  current: string;
+  /** Index of the furthest open house. */
+  reached: number;
+  houses: Record<string, DynamiteRecord>;
+  /** Rounds started, ever. The very first one opens with a slow lob and the coach lines. */
+  rounds: number;
+  /** Sticks hit on the first house, ever: the ghost that shows the lead fades as this climbs. */
+  taught: number;
+}
+
 export interface LevelRecord {
   attempts: number;
   completions: number;
@@ -61,15 +88,23 @@ export interface GolfSave {
   coached: boolean;
   campaign: CampaignSave;
   economy: Economy;
+  dynamite: DynamiteSave;
 }
 
 export function defaultGolfSave(): GolfSave {
-  return { version: GOLF_SAVE_VERSION, levels: {}, daily: {}, coached: false, campaign: { current: (HOUSES[0] as HouseDef).id, reached: 0, houses: {} }, economy: emptyEconomy() };
+  return { version: GOLF_SAVE_VERSION, levels: {}, daily: {}, coached: false, campaign: { current: (HOUSES[0] as HouseDef).id, reached: 0, houses: {} }, economy: emptyEconomy(), dynamite: { current: (HOUSES[0] as HouseDef).id, reached: 0, houses: {}, rounds: 0, taught: 0 } };
 }
 
 export function emptyHouseRecord(): HouseRecord {
   return { shots: 0, done: false, bestIn: 0, found: [], bestChain: 0, stars: 0 };
 }
+
+export function emptyDynamiteRecord(): DynamiteRecord {
+  return { done: false, stars: 0, bestIn: 0, bestStreak: 0, bestChain: 0 };
+}
+
+/** Hits on the first house after which the ghost is gone for good. */
+export const GHOST_HITS = 6;
 
 export function emptyLevelRecord(): LevelRecord {
   return { attempts: 0, completions: 0, bestStars: 0, bestScore: 0, bestShots: 0 };
@@ -124,6 +159,21 @@ export function normalizeGolfSave(raw: unknown): GolfSave | null {
       const n = Math.min(REWARD.cap, Math.floor(num(inv[b])));
       if (n > 0) out.economy.inventory[b] = n;
     }
+  }
+  // Dynamite Golf (v3). A save from before it simply has none: it starts fresh, and nothing above is touched.
+  const dyn = o.dynamite && typeof o.dynamite === 'object' ? (o.dynamite as Record<string, unknown>) : null;
+  if (dyn) {
+    out.dynamite.reached = Math.min(HOUSES.length - 1, Math.floor(num(dyn.reached)));
+    out.dynamite.rounds = Math.floor(num(dyn.rounds));
+    out.dynamite.taught = Math.min(GHOST_HITS, Math.floor(num(dyn.taught)));
+    const houses = dyn.houses && typeof dyn.houses === 'object' ? (dyn.houses as Record<string, unknown>) : {};
+    for (const h of HOUSES) {
+      const r = houses[h.id];
+      if (!r || typeof r !== 'object') continue;
+      const q = r as Record<string, unknown>;
+      out.dynamite.houses[h.id] = { done: q.done === true, stars: Math.max(0, Math.min(3, Math.floor(num(q.stars)))), bestIn: Math.floor(num(q.bestIn)), bestStreak: Math.floor(num(q.bestStreak)), bestChain: Math.floor(num(q.bestChain)) };
+    }
+    out.dynamite.current = typeof dyn.current === 'string' && HOUSES.some((h, i) => h.id === dyn.current && i <= out.dynamite.reached) ? dyn.current : (HOUSES[out.dynamite.reached] as HouseDef).id;
   }
   return out;
 }
@@ -220,6 +270,74 @@ export class GolfStore {
   /** The first house that still has a star in it, if any. */
   get nextForStars(): HouseDef | undefined {
     return HOUSES.find((h) => (this.data.campaign.houses[h.id]?.stars ?? 0) < 3);
+  }
+
+  // ------------------------------------------------------------ dynamite
+
+  dynRec(id: string): DynamiteRecord {
+    let r = this.data.dynamite.houses[id];
+    if (!r) this.data.dynamite.houses[id] = r = emptyDynamiteRecord();
+    return r;
+  }
+
+  dynOpen(id: string): boolean {
+    const i = this.houseIndex(id);
+    return i >= 0 && i <= this.data.dynamite.reached;
+  }
+
+  get dynHouse(): HouseDef {
+    return HOUSES.find((h) => h.id === this.data.dynamite.current) ?? (HOUSES[0] as HouseDef);
+  }
+
+  /** Every house on the dynamite street has had its roof job done. */
+  get dynDone(): boolean {
+    return HOUSES.every((h) => this.data.dynamite.houses[h.id]?.done);
+  }
+
+  get dynNextForStars(): HouseDef | undefined {
+    return HOUSES.find((h) => (this.data.dynamite.houses[h.id]?.stars ?? 0) < 3);
+  }
+
+  get dynStars(): number {
+    return HOUSES.reduce((n, h) => n + (this.data.dynamite.houses[h.id]?.stars ?? 0), 0);
+  }
+
+  /** A round starts on a house. Returns true if it is the first dynamite round ever played. */
+  dynStart(h: HouseDef): boolean {
+    const first = this.data.dynamite.rounds === 0;
+    this.data.dynamite.current = h.id;
+    this.data.dynamite.rounds++;
+    this.save();
+    return first;
+  }
+
+  /** A stick hit on the first house: the ghost fades a step. */
+  dynTaught(): void {
+    if (this.data.dynamite.taught >= GHOST_HITS) return;
+    this.data.dynamite.taught++;
+    this.save();
+  }
+
+  /** The job done inside the budget: records it and opens the next house. Returns the next house, if any. */
+  dynComplete(h: HouseDef, r: { used: number; stars: number; streak: number; chain: number }): HouseDef | undefined {
+    const rec = this.dynRec(h.id);
+    rec.done = true;
+    if (!rec.bestIn || r.used < rec.bestIn) rec.bestIn = r.used;
+    rec.stars = Math.max(rec.stars, r.stars);
+    rec.bestStreak = Math.max(rec.bestStreak, r.streak);
+    rec.bestChain = Math.max(rec.bestChain, r.chain);
+    const i = this.houseIndex(h.id);
+    this.data.dynamite.reached = Math.max(this.data.dynamite.reached, Math.min(HOUSES.length - 1, i + 1));
+    this.save();
+    return HOUSES[i + 1];
+  }
+
+  /** A failed round still keeps its best streak and chain. */
+  dynFailed(h: HouseDef, r: { streak: number; chain: number }): void {
+    const rec = this.dynRec(h.id);
+    rec.bestStreak = Math.max(rec.bestStreak, r.streak);
+    rec.bestChain = Math.max(rec.bestChain, r.chain);
+    this.save();
   }
 
   /** The roof job is done: records the shots and opens the next house. Returns the next house, if any. */

@@ -23,16 +23,16 @@ export interface DynamiteDef {
 }
 
 export const DYNAMITE: Record<string, DynamiteDef> = {
-  h1: { throws: 13, par: 6, roof: 6, strength: 0.35, bottles: 1 },
-  h2: { throws: 11, par: 5, roof: 4, strength: 0.35, bottles: 2 },
-  h3: { throws: 11, par: 5, roof: 6, strength: 0.6, bottles: 2 },
-  h4: { throws: 11, par: 6, roof: 6, strength: 0.6, bottles: 2 },
-  h5: { throws: 13, par: 7, roof: 8, strength: 0.5, bottles: 2 },
-  h6: { throws: 12, par: 6, roof: 6, strength: 0.6, bottles: 2 },
-  h7: { throws: 12, par: 6, roof: 6, strength: 0.67, bottles: 2 },
-  h8: { throws: 12, par: 6, roof: 6, strength: 0.67, bottles: 2 },
-  h9: { throws: 11, par: 6, roof: 6, strength: 0.67, bottles: 2 },
-  h10: { throws: 11, par: 7, roof: 6, strength: 0.7, bottles: 2 },
+  h1: { throws: 9, par: 4, roof: 6, strength: 0.35, bottles: 1 },
+  h2: { throws: 12, par: 6, roof: 6, strength: 0.35, bottles: 2 },
+  h3: { throws: 11, par: 6, roof: 6, strength: 0.6, bottles: 2 },
+  h4: { throws: 11, par: 6, roof: 5, strength: 0.6, bottles: 2 },
+  h5: { throws: 9, par: 6, roof: 6, strength: 0.5, bottles: 2 },
+  h6: { throws: 10, par: 7, roof: 6, strength: 0.6, bottles: 2 },
+  h7: { throws: 9, par: 5, roof: 7, strength: 0.67, bottles: 2 },
+  h8: { throws: 7, par: 5, roof: 6, strength: 0.67, bottles: 2 },
+  h9: { throws: 13, par: 7, roof: 8, strength: 0.67, bottles: 2 },
+  h10: { throws: 11, par: 8, roof: 8, strength: 0.7, bottles: 2 },
 };
 
 export function dynamiteDef(h: HouseDef): DynamiteDef {
@@ -72,10 +72,8 @@ export function dynamiteYard(h: HouseDef): YardSpec {
 }
 
 /** A round on a house, as data the round can run. */
-export function dynamiteSetup(h: HouseDef, seed: number, firstEver = false, lead = 0): RoundSetup {
+export function dynamiteSetup(h: HouseDef, seed: number, opts: { firstEver?: boolean; lead?: number; tall?: boolean; short?: boolean } = {}): RoundSetup {
   const d = dynamiteDef(h);
-  const corners = tankSpots(h.spec.width ?? 9, h.spec.storeys, 3).filter((_, i) => i !== 1).slice(0, env('BOT', d.bottles));
-  return { spec: { ...h.spec, strength: env('STR', d.strength), tanks: corners }, yard: dynamiteYard(h), need: env('ALL', 0) ? roofTotal(h) : d.roof, throws: env('THROWS', 0) || d.throws, par: d.par, level: streetLevel(h), seed, firstEver, lead };
+  const corners = tankSpots(h.spec.width ?? 9, h.spec.storeys, 3).filter((_, i) => i !== 1).slice(0, d.bottles);
+  return { spec: { ...h.spec, strength: d.strength, tanks: corners }, yard: dynamiteYard(h), need: d.roof, throws: d.throws, par: d.par, level: streetLevel(h), seed, ...opts };
 }
-
-const env = (k: string, v: number): number => { const e = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env[k]; return e ? Number(e) * (v || 1) : v; };

@@ -1,14 +1,32 @@
 <img src="public/favicon.svg" width="96" height="96" alt="FORE MAN app icon: a golf pin flying a yellow house as its flag">
 
-# FORE MAN
+# FORE MAN: Dynamite Golf
 
-Golf shots knocking down houses, as a shot-budget puzzle game for the phone browser. A worn-out driving range in West Texas, a pro in a straw hat, a caddie who has seen it all, and a street's worth of brick houses standing where the 150 marker should be.
+Sticks of dynamite are thrown across a brick house like clay pigeons, and you drive a golf ball into them in the air. A worn-out driving range in West Texas, a pro in a straw hat, a caddie who has seen it all, two trap houses nailed together out of fence boards, and a street's worth of brick houses standing where the 150 marker should be.
 
 **Play it:** https://scottyfncodes.github.io/FORE-MAN/
 
 Add it to your iPhone Home Screen (Share → Add to Home Screen) for full-screen play. Progress is saved on the device.
 
-## How it plays
+## Dynamite Golf
+
+The front door. PLAY runs down the same ten houses as Classic, with its own stars, records and unlocks.
+
+- **The throw.** Two trap houses stand at the front corners of the yard. Throws alternate strictly left, right, left, right, and each one is called about 0.6 s ahead: the trap on that side cocks its arm and puts its flag up, FORE shows on that edge of the screen, and the caddie whistles. Every stick flies in one vertical plane just in front of the house, so what you see is where it is. Four throws: the **Lob** (high and slow, hangs at the top), the **Crosser** (flat and fast), the **Riser** (steep, dropping near the middle) and the **Skipper** (low, skips once off the lawn). On a tall screen the arcs use the sky. An unhit stick lands as a dud.
+- **The swing.** Touch a spot, pull back, let go. The touch plants the aim on the plane the sticks fly in, the pull sets the power, and the ball leaves the moment you let go. One swing a throw; dragging back to the start cancels. At a full pull the ball is at the plane in about 0.28 s on every house, at the lightest pull about twice that. No wind, no hook, no special balls.
+- **The hit.** Three grades by how close to the middle: **DEAD CENTER**, **SOLID** and **CLIPPED** (the stick is knocked spinning along the ball's line and goes off 0.35 s later, smaller). A solid hit reaches about twice as far as a gas bottle, and sets off any bottle or stick in reach.
+- **Where you break it is the game.** At the top of its arc a stick is easy to hit and mostly strips tiles. Low, in front of a wall, a corner or a porch column, it takes out what carries the roof.
+- **The fuse.** Hits in a row build the fuse meter; each step adds a little reach, up to six. From three the next throw is a double, one stick from each side crossing in front of the house: one swing, and a hit at the crossing takes both. A miss resets it, but the ball carries on and knocks a patch out of the first thing it meets. The readout says EARLY or LATE and a ring marks where the ball crossed the plane.
+- **The round.** Bring the roof job down inside the throw budget. The next call comes about a second after the last throw resolves, while the rubble is still falling. Out of throws is a fail and an instant retry on new throws. When the job is done the trap lobs the whole crate for one free swing: hit it for the biggest blast in the game, miss it and the house comes down anyway, quietly. One star for the job, two at par, three under it.
+- **Reduce motion** turns off the hit-stop, slow motion, shake, flashes and the collapse camera.
+
+Throws come from a seeded generator (`src/golf/sim/dynamite.ts`), so a round is deterministic for a seed and a set of swings; every attempt gets a new seed. `pnpm dynamite` plays four bots down the street (perfect, human with a 60 ms timing error, apex-only, never-hits) and prints the table the budgets and pars are tuned against. `node scripts/golf/dynamite-look.mjs` saves phone screenshots of every beat of a round to `docs/dynamite/`.
+
+## Classic
+
+The shot-budget puzzle street, as it was: one link from the title, next to Daily Demo, Sandbox and Challenges.
+
+### How it plays
 
 - **Touch the spot, pull back, let go on the beat.** The pull sets power. While you hold it, a pulse closes in on the power ring once a beat (1.1 s). Let go while it sits in the yellow band and the strike is **PURE**: the ball flies to your spot and hits a little harder. Let go early and it hooks left; late and it slices right, by as much as you missed. Half a beat off misses the brick you aimed at by metres. Nothing is random: the same pull, timing and wind always give the same shot.
 - **Wind.** The first three houses are calm. From house 4 a flag on the range and the readout under Caddie show which way it blows and how hard (up to about 13 mph on the last house). The aim does not allow for it: you aim off.
@@ -22,17 +40,18 @@ Add it to your iPhone Home Screen (Share → Add to Home Screen) for full-screen
 - **Ask the caddie** (C) and the help fades as the street goes on. On the first two houses the caddie lights the spot the roof depends on most. On houses 3 to 5 it only says where to look and why. From house 6 it judges the shot you have lined up, and when it would not keep that shot it says which way the better one lies ("Try higher, and further left."), never where, and never how much will fall. In a wind the lean is read from where the ball would really cross the wall, not from your thumb. On houses 3 to 5, two shots in a row with no roof down send you to the spot whose roof comes down from the structure alone, not from a gamble on the gas. Nothing is lit unless you ask, and asking never costs a star.
 - **Special balls are hidden in the bricks.** Break the right brick and a Power, Superball, Multiball, Heavy or Charge ball pops into your bag.
 
-## Modes
+### Modes
 
 - **Play**: ten houses, each bigger than the last, from a one-storey cottage to a three-storey house 14 m wide. Each has a roof job, a shot budget and a par.
 - **Daily Demo**, **Sandbox**, **Challenges**: as before.
 
 ## How it is built
 
+- **Dynamite Golf**: the throws, grades and charges are pure functions in `sim/dynamite.ts`; `sim/dynamite-round.ts` runs a round (calls, the one swing, streak, doubles, budget, the crate); `game/dynamite.ts` holds each house's budget and par and `game/dynamite-bots.ts` the bots; `render/dynamite.ts` draws the traps, sticks, tracer and blast; `ui/dynamite-play.ts` is the screen. The Charge ball, the gas bottles and the sticks share one blast function in `world.ts`.
 - **Game layer** (`src/golf/game/`): pull-back controls, the strike's tempo (`tempo.ts`), shot quality, the reward economy and the campaign houses with their goals, budgets, par and wind.
 - **Simulation** (`src/golf/sim/`): deterministic and fixed-step (120 Hz). `house.ts` lays out the house brick by brick with openings, lintels, floors, partitions, stairs, roof decks and tiles, chimney, porch, furniture and garden, and links what rests on what. `world.ts` flies the balls (wind, and a mishit's hook or slice from `strike.ts`), resolves damage (including the campaign's ball punch), solves support and load, drops loose parts as tumbling debris, and lets the house go for the finale.
 - **Rendering** (`src/golf/render/`): three.js, instanced parts, pooled effects. The setting comes from `src/foreman/render/range.ts`.
-- **Save**: `demo-day:golf` (version 2): stars, best shots, finds and the bag. Every attempt starts on a standing house, so house damage is not saved; old per-house damage keys are cleared on load.
+- **Save**: `demo-day:golf` (version 3): Classic's stars, best shots, finds and the bag, and a separate `dynamite` section (stars, best throws, best streak and chain per house). Version 2 saves migrate with their progress untouched. Every attempt starts on a standing house, so house damage is not saved; old per-house damage keys are cleared on load.
 - Procedural Web Audio sound. PWA manifest and service worker.
 
 ## Brand
@@ -53,6 +72,8 @@ pnpm typecheck    # tsc --noEmit
 pnpm build        # production build to dist/
 pnpm check        # all three
 pnpm par          # a greedy bot plays every house for its roof, aiming off for the wind and striking pure, and records its line (sets par)
+pnpm dynamite     # Dynamite Golf: four bots down the street (sets the throw budgets and pars)
+node scripts/golf/dynamite-look.mjs h1,h7   # Dynamite Golf phone screenshots, portrait and landscape, to docs/dynamite (needs pnpm preview)
 pnpm compare      # par lines, then players per house: a human-like one (the par bot's read with a 60 ms timing error, sets the budgets), caddie followers, a scanner, a blind one
 node scripts/golf/strike-look.mjs h1,h7   # phone screenshots of aiming, flight, impact, the collapse camera, the finale and a pure vs late strike (needs pnpm preview)
 pnpm fidelity     # Inspect and the caddie vs what falls: first contact, on-yellow accuracy, solid vs light teal, stability

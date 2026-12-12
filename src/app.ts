@@ -4,7 +4,7 @@ import { GolfStore } from './golf/save';
 import { PLAYTEST_HOUSES, playtestFlags } from './golf/ui/playtest';
 import { clear, h, haptic } from './ui/dom';
 
-export type ScreenName = 'title' | 'classic-golf' | 'levels' | 'houses' | 'challenges' | 'golf' | 'golf-settings';
+export type ScreenName = 'title' | 'classic-golf' | 'dynamite' | 'dynamite-street' | 'levels' | 'houses' | 'challenges' | 'golf' | 'golf-settings';
 
 export interface ScreenInstance {
   el: HTMLElement;

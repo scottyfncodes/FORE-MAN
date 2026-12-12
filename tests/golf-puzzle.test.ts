@@ -5,7 +5,7 @@ import { HOUSES, houseLevel } from '../src/golf/game/houses';
 import { evaluateShot } from '../src/golf/game/quality';
 import { REWARD, emptyEconomy, stash } from '../src/golf/game/rewards';
 import { pureShotAt, shotAt } from '../src/golf/game/solve';
-import { GOLF_SAVE_KEY, GolfStore, legacyHouseKey, normalizeGolfSave } from '../src/golf/save';
+import { GOLF_SAVE_KEY, GOLF_SAVE_VERSION, GolfStore, legacyHouseKey, normalizeGolfSave } from '../src/golf/save';
 import { predict, solveAim } from '../src/golf/sim/aim';
 import { getLevel } from '../src/golf/sim/levels';
 import { PartState } from '../src/golf/sim/parts';
@@ -156,7 +156,7 @@ describe('save v2', () => {
     const lvl = { attempts: 2, completions: 1, bestStars: 3, bestScore: 900, bestShots: 1 };
     mem.setItem(GOLF_SAVE_KEY, JSON.stringify({ version: 1, levels: { c1: lvl, c2: lvl, c3: lvl }, daily: {}, coached: true }));
     const store = new GolfStore(mem);
-    expect(store.data.version).toBe(2);
+    expect(store.data.version).toBe(GOLF_SAVE_VERSION);
     expect(store.data.levels.c3).toMatchObject(lvl);
     expect(store.data.campaign.reached).toBe(3);
     expect(store.houseOpen('h4')).toBe(true);

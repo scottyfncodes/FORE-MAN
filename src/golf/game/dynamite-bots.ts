@@ -1,6 +1,7 @@
-import { apexOf, crossingTime, driveTime, stickAt, type Throw } from '../sim/dynamite';
+import { STICK_REACH_M, apexOf, crossingTime, driveTime, stickAt, type Throw } from '../sim/dynamite';
 import { DynamiteRound, type RoundSetup, type RoundStats } from '../sim/dynamite-round';
 import { Rng } from '../sim/math';
+import { PartState } from '../sim/parts';
 
 /**
  * Players for Dynamite Golf, used by the tests and by `pnpm dynamite` to tune budgets and pars.
@@ -42,27 +43,49 @@ function crossing(round: DynamiteRound, power: number): Plan | null {
 }
 
 /**
- * Where a stick does the most: as low as it gets while it is in front of the house, beside the
- * walls and columns that carry the roof. Falls back to the lowest reachable point of the flight.
+ * Where a stick does the most: the point of its flight with the most standing wall, column and
+ * floor inside the blast, counted the way the blast falls off (hard close in, nothing at the edge,
+ * and less into the depth of the house than across its face). A gas bottle in reach counts for a
+ * lot. As the house comes apart the answer moves to what is still holding the roof up.
  */
 function besideTheWalls(round: DynamiteRound, th: Throw, power: number): Plan {
-  const half = round.world.info.W / 2 + 0.9;
+  const w = round.world;
+  const z = round.range.planeZ;
+  const R = STICK_REACH_M * 1.1;
+  const top = w.info.wallTop + 0.4;
+  const bearing = w.parts.filter((p) => p.house && p.state === PartState.Intact && p.kind !== 'glass' && p.kind !== 'foundation' && p.y < top);
   const first = REACT + driveTime(power);
   let best = -1;
-  let score = Infinity;
-  for (let t = first; t < th.end - 0.04; t += 1 / 60) {
+  let score = 0;
+  for (let t = first; t < th.end - 0.04; t += 1 / 30) {
     const p = stickAt(th, t);
     if (p.y < 0.55) continue;
-    const s = p.y + (Math.abs(p.x) > half ? 6 + Math.abs(p.x) : 0);
-    if (s < score) {
+    let s = 0;
+    for (const q of bearing) {
+      const d = Math.hypot(q.x - p.x, q.y - p.y, (q.z - z) * 0.45);
+      if (d >= R) continue;
+      const f = 1 - d / R;
+      s += f * f * (q.volatile ? 40 : 1);
+    }
+    if (s > score) {
       score = s;
+      best = t;
+    }
+  }
+  if (best >= 0) return at(th, best, power);
+  // Nothing left in reach anywhere on the arc: as low as it gets.
+  let low = Infinity;
+  for (let t = first; t < th.end - 0.04; t += 1 / 30) {
+    const p = stickAt(th, t);
+    if (p.y >= 0.55 && p.y < low) {
+      low = p.y;
       best = t;
     }
   }
   return at(th, best < 0 ? Math.min(th.end - 0.1, first) : best, power);
 }
 
-/** Meets every stick exactly, low beside the walls, at full power. */
+/** Meets every stick exactly, where it does the most, at full power. */
 export const perfectBot: Bot = {
   name: 'perfect',
   plan(round) {

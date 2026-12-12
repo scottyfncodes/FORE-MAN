@@ -42,6 +42,8 @@ export interface Range {
   trapX: number;
   wallTop: number;
   ridgeY: number;
+  /** How far above the ridge a lob tops out, least and most (m). */
+  lob: [number, number];
   /** The highest a stick goes, for the camera. */
   ceiling: number;
 }
@@ -53,18 +55,30 @@ export const REST_Y = 0.16;
 /** How far past the house's frontmost piece (porch included) the plane stands. */
 const PLANE_CLEAR = 0.62;
 
-export function rangeFor(info: HouseInfo, frontZ: number): Range {
+/**
+ * `tall` is a tall screen (a phone held upright): there is sky to spare above the roof, so the lobs
+ * and risers use it. The round is still the same round for the same seed and the same setting.
+ */
+export function rangeFor(info: HouseInfo, frontZ: number, tall = false, short = false): Range {
+  const over = tall ? LOB_OVER_TALL : short ? LOB_OVER_SHORT : LOB_OVER;
   return {
     planeZ: frontZ + PLANE_CLEAR,
-    trapX: Math.min(13.2, info.W / 2 + 3.1),
+    trapX: Math.min(13.2, info.W / 2 + TRAP_OUT),
     wallTop: info.wallTop,
     ridgeY: info.ridgeY,
-    ceiling: info.ridgeY + LOB_OVER[1] + 0.6,
+    lob: over,
+    ceiling: info.ridgeY + over[1] + 0.7,
   };
 }
 
+/** The traps stand this far outside the side walls (m). */
+export const TRAP_OUT = 2.5;
+
 /** A lob tops out this far above the ridge (m): out in the open sky, where it hangs. */
 const LOB_OVER: [number, number] = [3, 6];
+const LOB_OVER_TALL: [number, number] = [5.5, 10.5];
+/** A phone on its side has little sky: the lobs stay closer to the roof, so everything can be drawn bigger. */
+const LOB_OVER_SHORT: [number, number] = [1.6, 3.4];
 
 /** No throw is ever shorter than this in the air (s), so there is always time to hit it. */
 export const MIN_AIR = 1.05;
@@ -97,13 +111,13 @@ export function makeThrow(rng: Rng, kind: ThrowKind, side: -1 | 1, range: Range,
   let th: Throw;
   if (kind === 'lob') {
     // High and slow, and it hangs at the top.
-    th = arc(kind, side, X, range.ridgeY + between(rng, LOB_OVER[0], LOB_OVER[1]), X * between(rng, 1.25, 1.85), between(rng, 2.7, 3.2));
+    th = arc(kind, side, X, range.ridgeY + between(rng, range.lob[0], range.lob[1]), X * between(rng, 1.25, 1.85), between(rng, 2.7, 3.2));
   } else if (kind === 'crosser') {
     // Flat and fast, trap to trap, at window height.
     th = arc(kind, side, X, between(rng, 2.3, Math.max(3.2, range.wallTop * 0.7 + 0.8)), X * between(rng, 1.75, 2.05), between(rng, 1.35, 1.6));
   } else if (kind === 'riser') {
     // Steep: up past the eaves and straight back down near the middle.
-    th = arc(kind, side, X, range.ridgeY + between(rng, 0.8, 3.6), X * between(rng, 0.8, 1.15), between(rng, 2.0, 2.4));
+    th = arc(kind, side, X, range.ridgeY + between(rng, 0.8, range.lob[0] + 0.6), X * between(rng, 0.8, 1.15), between(rng, 2.0, 2.4));
   } else if (kind === 'skipper') {
     // Low, and it skips once off the lawn in front of the foundation.
     th = arc(kind, side, X, between(rng, 1.9, 2.6), X * between(rng, 0.7, 0.95), between(rng, 0.78, 0.92));
@@ -113,7 +127,7 @@ export function makeThrow(rng: Rng, kind: ThrowKind, side: -1 | 1, range: Range,
     th.end = th.t1 + (2 * th.vy2) / th.g;
   } else {
     // The crate: the whole box, lobbed slow and high for the last swing.
-    th = arc(kind, side, X, range.ridgeY + 4.2, X * 1.35, 3.6);
+    th = arc(kind, side, X, range.ridgeY + (range.lob[0] + range.lob[1]) / 2, X * 1.35, 3.6);
     return th;
   }
   return hurry(th, clamp(tempo, 0.4, th.end / MIN_AIR));
@@ -212,7 +226,7 @@ export interface Charge {
 
 /** A solid hit reaches twice as far as a gas bottle. */
 export const STICK_REACH_M = TANK_BLAST * 2;
-export const STICK_CORE = Number((globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CORE ?? 1.5);
+export const STICK_CORE = 0.9;
 export const CRATE_CHARGE: Charge = { reach: 9.5, core: 3.2 };
 
 /** Each step of the streak adds this much reach, up to STREAK_CAP steps. */
