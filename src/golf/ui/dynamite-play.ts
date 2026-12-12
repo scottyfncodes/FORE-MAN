@@ -581,7 +581,7 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
     );
     const body = h(
       'div',
-      { class: 'sheet-body dd dd-sheet' },
+      { class: 'sheet-body dd dd-sheet dy-done' },
       h('p', { class: 'dd-kicker', text: `House ${house.number} · down` }),
       h('h2', { text: house.name }),
       starRow(stars),

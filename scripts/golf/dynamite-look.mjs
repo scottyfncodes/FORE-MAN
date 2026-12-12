@@ -9,7 +9,8 @@ import { chromium, devices } from '@playwright/test';
 
 const BASE = process.env.SMOKE_URL ?? 'http://localhost:4173/FORE-MAN/';
 const OUT = process.env.OUT ?? new URL('../../docs/dynamite', import.meta.url).pathname;
-const SCALE = Number(process.env.SCALE ?? 2);
+// 1 keeps the saved set small; SCALE=2 for a closer look.
+const SCALE = Number(process.env.SCALE ?? 1);
 const ids = (process.argv[2] ?? 'h1,h7').split(',');
 const ways = (process.argv[3] ?? 'portrait,landscape').split(',');
 const only = process.env.ONLY ? process.env.ONLY.split(',') : null;
@@ -179,7 +180,23 @@ async function first(way) {
   await ctx.close();
 }
 
+/** Reduce motion: no hit-stop, slow motion, shake or flash. The hit still has to read. */
+async function calm(way) {
+  const { ctx, page, start } = await open('h1', way);
+  await page.evaluate(() => { const a = window.__demoDay; a.save.settings.reducedMotion = true; a.applySettings(); });
+  await start();
+  await holdAtAge(page, 0.5);
+  await pull(page);
+  await page.mouse.up();
+  await hold(page, false);
+  await page.waitForFunction(() => window.__dynamite.round.streak > 0, null, { timeout: 20_000, polling: 'raf' });
+  await page.waitForTimeout(140);
+  await snap(page, `calm-${way}-blast`);
+  await ctx.close();
+}
+
 for (const way of ways) {
+  if (!process.env.SKIP_FIRST) await calm(way).catch((e) => problems.push(`calm ${way}: ${e.message}`));
   if (!process.env.SKIP_FIRST) await first(way).catch((e) => problems.push(`first ${way}: ${e.message}`));
   for (const id of ids) await tour(id, way).catch((e) => problems.push(`${id} ${way}: ${e.message}`));
 }

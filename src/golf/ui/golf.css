@@ -2160,7 +2160,7 @@ html:has(.dd-title) body {
 .dy-coach {
   position: absolute;
   left: 50%;
-  bottom: calc(var(--sb) + var(--lift, 0px) + 150px);
+  bottom: calc(var(--sb) + var(--lift, 0px) + 34px);
   transform: translateX(-50%);
   width: max-content;
   max-width: 94%;
@@ -2245,7 +2245,7 @@ html:has(.dd-title) body {
 
 /* Four ways on from the front door instead of three: set a little tighter so they share the line. */
 .dd-title:not(.classic) .dd-link {
-  font-size: 13px;
+  font-size: 12.5px;
   letter-spacing: 0;
 }
 
@@ -2271,7 +2271,26 @@ html:has(.dd-title) body {
 
 @media (orientation: landscape) and (max-height: 540px) {
   .dy .dd-card {
-    flex: 0 1 280px;
+    flex: 0 1 340px;
+    max-width: 340px;
+  }
+
+  /* The result on a phone on its side: the buttons sit beside the card, so GO AGAIN is never a scroll away. */
+  .dy-done {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 230px;
+    column-gap: 24px;
+    align-items: start;
+  }
+
+  .dy-done > * {
+    grid-column: 1;
+  }
+
+  .dy-done > .sheet-actions {
+    grid-column: 2;
+    grid-row: 1 / span 8;
+    align-self: center;
   }
 
   .dy .dy-fuse {
