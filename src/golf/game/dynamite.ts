@@ -1,38 +1,40 @@
-import { tankSpots, type YardSpec } from '../sim/house';
+import { FOUNDATION_TOP, tankSpots, type YardSpec } from '../sim/house';
 import type { RoundSetup } from '../sim/dynamite-round';
-import { HOUSES, roofTotal, type HouseDef } from './houses';
+import { HOUSES, type HouseDef } from './houses';
 
 /**
- * Dynamite Golf down the street: the same ten houses and the same roof job, with a throw budget in
- * place of a shot budget. Budgets and pars are tuned with the bots in scripts/golf/dynamite.tune.test.ts
- * (`pnpm dynamite`): a careful human clears the first house most of the time and the last one less
- * than half the time, and a bot that only ever breaks sticks at the top of the arc does clearly worse
- * than one that breaks them beside the walls.
+ * Dynamite Golf down the street: the same ten houses, each with a share of the house to bring down
+ * and a throw budget. Budgets, pars and targets are tuned with the bots in
+ * scripts/golf/dynamite.tune.test.ts (`pnpm dynamite`): a careful human who flicks at the weak
+ * points clears nearly every round, with stars as the challenge, and a perfect player clears every
+ * house under par.
  */
 export interface DynamiteDef {
   /** Throws in the round. Out of throws short of the job is a fail and a retry on a new seed. */
   throws: number;
   /** Throws a good player needs: two stars at par, three under it. */
   par: number;
-  /** Roof sections that have to come down. */
-  roof: number;
+  /** Share of the house (by weight) to bring down, 0..1. */
+  target: number;
   /** How close to its limit the house stands here (HouseSpec.strength). */
   strength: number;
-  /** Gas bottles, outside the front corners where a low stick finds them: none, the left one, or both. */
+  /** Gas bottles outside the front corners, for chains: none, the left one, or both. */
   bottles: number;
+  /** Weak points the house shows: a cracked lintel, a deep gas tank, a deep support beam. */
+  weak: number;
 }
 
 export const DYNAMITE: Record<string, DynamiteDef> = {
-  h1: { throws: 9, par: 4, roof: 6, strength: 0.35, bottles: 1 },
-  h2: { throws: 12, par: 6, roof: 6, strength: 0.35, bottles: 2 },
-  h3: { throws: 11, par: 6, roof: 6, strength: 0.6, bottles: 2 },
-  h4: { throws: 11, par: 6, roof: 5, strength: 0.6, bottles: 2 },
-  h5: { throws: 9, par: 6, roof: 6, strength: 0.5, bottles: 2 },
-  h6: { throws: 10, par: 7, roof: 6, strength: 0.6, bottles: 2 },
-  h7: { throws: 9, par: 5, roof: 7, strength: 0.67, bottles: 2 },
-  h8: { throws: 7, par: 5, roof: 6, strength: 0.67, bottles: 2 },
-  h9: { throws: 13, par: 7, roof: 8, strength: 0.67, bottles: 2 },
-  h10: { throws: 11, par: 8, roof: 8, strength: 0.7, bottles: 2 },
+  h1: { throws: 8, par: 3, target: 0.56, strength: 0.35, bottles: 1, weak: 2 },
+  h2: { throws: 7, par: 3, target: 0.62, strength: 0.35, bottles: 2, weak: 2 },
+  h3: { throws: 7, par: 4, target: 0.62, strength: 0.6, bottles: 2, weak: 2 },
+  h4: { throws: 7, par: 4, target: 0.66, strength: 0.6, bottles: 2, weak: 3 },
+  h5: { throws: 7, par: 4, target: 0.62, strength: 0.5, bottles: 2, weak: 3 },
+  h6: { throws: 6, par: 4, target: 0.57, strength: 0.6, bottles: 2, weak: 3 },
+  h7: { throws: 7, par: 5, target: 0.54, strength: 0.67, bottles: 2, weak: 3 },
+  h8: { throws: 8, par: 6, target: 0.54, strength: 0.67, bottles: 2, weak: 3 },
+  h9: { throws: 7, par: 5, target: 0.52, strength: 0.67, bottles: 2, weak: 3 },
+  h10: { throws: 7, par: 6, target: 0.44, strength: 0.7, bottles: 2, weak: 3 },
 };
 
 export function dynamiteDef(h: HouseDef): DynamiteDef {
@@ -46,9 +48,7 @@ export function streetLevel(h: HouseDef): number {
 
 /** The job in words, as the card says it. */
 export function dynamiteJob(h: HouseDef): string {
-  const total = roofTotal(h);
-  const need = dynamiteDef(h).roof;
-  return need >= total ? `Drop all ${total} roof sections` : `Drop ${need} of ${total} roof sections`;
+  return `Demolish ${Math.round(dynamiteDef(h).target * 100)}%`;
 }
 
 /** One star for the job inside the budget, two at par, three under it. */
@@ -59,7 +59,7 @@ export function dynamiteStars(h: HouseDef, used: number): number {
 
 /**
  * The yard for a dynamite round: the house's own garden, with the trees stood back beside the
- * house. Nothing soft is left between the tee and the stick plane, so a drive always flies true.
+ * house. Nothing soft is left between the tee and the house, so a drive always flies true.
  */
 export function dynamiteYard(h: HouseDef): YardSpec {
   return {
@@ -72,8 +72,12 @@ export function dynamiteYard(h: HouseDef): YardSpec {
 }
 
 /** A round on a house, as data the round can run. */
-export function dynamiteSetup(h: HouseDef, seed: number, opts: { firstEver?: boolean; lead?: number; tall?: boolean; short?: boolean } = {}): RoundSetup {
+export function dynamiteSetup(h: HouseDef, seed: number, opts: { firstEver?: boolean; lead?: number } = {}): RoundSetup {
   const d = dynamiteDef(h);
-  const corners = tankSpots(h.spec.width ?? 9, h.spec.storeys, 3).filter((_, i) => i !== 1).slice(0, d.bottles);
-  return { spec: { ...h.spec, strength: d.strength, tanks: corners }, yard: dynamiteYard(h), need: d.roof, throws: d.throws, par: d.par, level: streetLevel(h), seed, ...opts };
+  const W = h.spec.width ?? 9;
+  const corners = tankSpots(W, h.spec.storeys, 3).filter((_, i) => i !== 1).slice(0, d.bottles);
+  // The deep tank: on the ground floor, more than half way back, off to one side.
+  const ix = HOUSES.indexOf(h);
+  const deep = { x: (ix % 2 ? -1 : 1) * Math.min(2.4, W / 2 - 1.6), z: -(h.spec.depth ?? 6) * 0.62, y: FOUNDATION_TOP };
+  return { spec: { ...h.spec, strength: d.strength, tanks: [...corners, deep] }, yard: dynamiteYard(h), target: d.target, throws: d.throws, par: d.par, level: streetLevel(h), seed, weak: d.weak, ...opts };
 }

@@ -48,7 +48,7 @@ export interface ViewState {
   /** The house coming down at the end: a wide view of all of it. */
   finale?: boolean;
   /** Dynamite Golf: the view holds still on the whole stick plane (traps, sky and all). */
-  dynamite?: { trapX: number; planeZ: number; ceiling: number } | null;
+  dynamite?: { trapX: number; planeZ: number; ceiling: number; apex?: { y: number; z: number } } | null;
 }
 
 /** Where a collapse is and how big (pieces in it): a bigger one is framed wider. */
@@ -191,6 +191,8 @@ export class GolfRenderer {
   private lastFocus = new THREE.Vector3();
   private dynamite: ViewState['dynamite'] = null;
   reducedMotion = false;
+  /** A brief zoom on a hit (degrees of field of view), easing back out. */
+  private kick = 0;
   lowPower: boolean;
   width = 1;
   height = 1;
@@ -1146,10 +1148,17 @@ export class GolfRenderer {
       this.camera.position.y += (Math.random() - 0.5) * s;
     }
     this.camera.lookAt(this.camLook);
-    if (Math.abs(this.camera.fov - this.camFov) > 0.01) {
-      this.camera.fov = this.camFov;
+    this.kick = this.kick > 0.02 ? this.kick * Math.exp(-dt * 9) : 0;
+    const fovNow = this.camFov - this.kick;
+    if (Math.abs(this.camera.fov - fovNow) > 0.01) {
+      this.camera.fov = fovNow;
       this.camera.updateProjectionMatrix();
     }
+  }
+
+  /** A punch of the camera: a quick zoom in that eases straight back out. */
+  punch(deg: number): void {
+    if (!this.reducedMotion) this.kick = Math.max(this.kick, deg);
   }
 
   /** The camera is back at the tee: a touch picks what it looks like it picks. */

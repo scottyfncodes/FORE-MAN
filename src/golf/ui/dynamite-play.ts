@@ -5,38 +5,41 @@ import { sheet } from '../../ui/screens/common';
 import { dynamiteDef, dynamiteJob, dynamiteSetup, dynamiteStars } from '../game/dynamite';
 import { HOUSES, getHouse, type HouseDef } from '../game/houses';
 import { DynamiteView } from '../render/dynamite';
-import { GolfRenderer, type CollapseView, type Inspection, type ViewState } from '../render/scene';
-import { CRATE_REACH, DOUBLE_FROM, STICK_REACH, STREAK_CAP, intercept, type Grade } from '../sim/dynamite';
+import { GolfRenderer, type ViewState } from '../render/scene';
+import { DYNAMITE_TUNING, comboMult, swipePower, yawToHouse, zoneOf, type AimPoint, type Grade, type SwingInput, type Throw } from '../sim/dynamite';
 import { DynamiteRound, type RoundEvent } from '../sim/dynamite-round';
 import { MATERIALS } from '../sim/materials';
 import { clamp } from '../sim/math';
-import { PartState, type Part } from '../sim/parts';
-import { DT, golferSpots, isRoofSection, type SimEvent } from '../sim/world';
+import type { Part } from '../sim/parts';
+import { DT, golferSpots, type SimEvent, type WeakKind } from '../sim/world';
 import { createJuice, starRow } from './hud';
 
 /**
- * Dynamite Golf: sticks of dynamite are thrown across the house and the player drives a ball into
- * them in the air. Holding a thumb down puts up the aimer on the plane the sticks fly in, dragging
- * leads it ahead of the stick, and letting go swings at once, always at full power. The round
- * (sim/dynamite-round.ts) owns the rules; this file reads it, draws the HUD and plays the feedback. Classic's play screen is play.ts; the loud HUD pieces both
- * share are in hud.ts.
+ * Dynamite Golf: the launcher beside the tee lobs a stick toward the house and the player drives a
+ * ball into it as it comes down through the ring. A flick is a swing: its moment is the timing, and
+ * so the grade; its direction (from where the thumb came down) is the line into the house, and its
+ * speed the power, refined as the thumb carries on until the ball meets the stick. A tap or a
+ * click has no flick, so its timing is the line too (early pulls left, late pushes right). The round
+ * (sim/dynamite-round.ts) owns the rules; this file reads it, draws the HUD and plays the feedback.
  */
 
-/**
- * Every swing is a full one: the ball is at the stick plane in the shortest flight there is, so the
- * lead is the same small step on every throw. The sim still takes a power; the player never sets it.
- */
-const POWER = 1;
-/** How far above a thumb the aimer sits (px), so the stick it is leading is never under the thumb. */
-const thumbLift = (screenH: number): number => clamp(screenH * 0.1, 60, 88);
+const T = DYNAMITE_TUNING;
+const DEG = Math.PI / 180;
 /** Most sounds started in one frame. */
 const SOUND_BUDGET = 7;
-/** Hit-stop at contact, seconds of real time. */
-const HIT_STOP: Record<Grade, number> = { clipped: 0.09, solid: 0.1, dead: 0.12 };
+/** Hit-stop at contact, seconds of real time: the world holds on the frame of the hit. */
+const HIT_STOP: Record<Grade, number> = { perfect: 0.15, good: 0.06, sliced: 0.03 };
+/** A camera punch at contact (degrees of zoom). */
+const PUNCH: Record<Grade, number> = { perfect: 4.2, good: 2.2, sliced: 0.8 };
+const GRADE_WORD: Record<Grade, string> = { perfect: 'PERFECT', good: 'GOOD', sliced: 'SLICED' };
+const WEAK_WORD: Record<WeakKind, string> = { crack: 'Cracked lintel', tank: 'Gas tank', beam: 'Support beam' };
 const SLOW_RATE = 0.3;
-const GRADE_WORD: Record<Grade, string> = { dead: 'DEAD CENTER', solid: 'SOLID', clipped: 'CLIPPED' };
-/** The load map at the start of a round (s): a look at what carries the roof, then the first call. */
-const LOAD_FLASH = 1.5;
+/** Seconds before the first tell: a look at the house and its weak points. */
+const LEAD = 1.2;
+/** A touch that moves this far (px) is a flick, not a tap, and swings there and then. */
+const COMMIT = 24;
+/** Swipe speed is read over this window (s). */
+const SPEED_WINDOW = 0.045;
 
 const newSeed = (): number => (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0;
 
@@ -49,22 +52,18 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
   const calm = (): boolean => app.reducedMotion;
 
   let firstEver = store.dynStart(house);
-  const tallScreen = (): boolean => window.innerHeight > window.innerWidth * 1.15;
-  const shortScreen = (): boolean => window.innerWidth > window.innerHeight && window.innerHeight <= 540;
-  const build = (seed: number): DynamiteRound => new DynamiteRound(dynamiteSetup(house, seed, { firstEver, lead: LOAD_FLASH, tall: tallScreen(), short: shortScreen() }));
+  const build = (seed: number): DynamiteRound => new DynamiteRound(dynamiteSetup(house, seed, { firstEver, lead: LEAD }));
   let round = build(params.seed ? Number(params.seed) : newSeed());
 
   const lowPower = (navigator.hardwareConcurrency ?? 8) <= 4;
-  const canvas = h('canvas', { class: 'golf-canvas', 'aria-label': 'The house, the two traps and the tee. Hold to aim, lead the stick, let go to swing.' });
+  const canvas = h('canvas', { class: 'golf-canvas', 'aria-label': 'The house, the launcher and the tee. Tap or flick as the stick comes down through the ring; a flick aims.' });
   const renderer = new GolfRenderer(canvas, round.world, { lowPower, reducedMotion: app.reducedMotion });
   const sticks = new DynamiteView(renderer, round.world, round.range);
 
   // ------------------------------------------------------------- state
 
-  /** Where the aimer sits on the stick plane. */
-  const aim = { x: 0, y: 3 };
-  /** The thumb that holds the aimer: where it is (CSS px) and how far above it the aimer rides. */
-  let drag: { id: number; x: number; y: number; lift: number } | null = null;
+  /** The thumb (or mouse) on the screen: where and when it went down, its path since, and whether it has swung yet. */
+  let touch: { id: number; x0: number; y0: number; t0: number; pts: Array<{ t: number; x: number; y: number }>; speed: number; swung: boolean } | null = null;
   let paused = false;
   let held = false;
   let modal = false;
@@ -75,18 +74,19 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
   let slowRate = SLOW_RATE;
   /** Seconds the golfer's downswing has left to play. */
   let swingT = 0;
-  let collapseView: CollapseView | null = null;
-  let collapseWant: CollapseView | null = null;
-  let collapseAt = 0;
   let finale = false;
   let finaleAt = 0;
   let finaleDone: (() => void) | null = null;
-  /** Stick and bottle blasts since the last throw: the second one on is a chain. */
-  let booms = 0;
+  /** Screen readers and switches: swing for me at the next stick, on a fair (not perfect) moment. */
+  let assist = false;
   let misses = 0;
-  const landed = new Set<number>();
-  /** The load map at the start of the round. */
-  const loadMap: Inspection = { version: 1, patch: [], sure: [], chained: [], at: null };
+  /** The bar: what it shows, and where this throw started from (for the +N% chip). */
+  let shownPct = -1;
+  let throwFrom = 0;
+  let tickStep = 0;
+  /** The launcher's tell: when it started on the world clock, and the beeps already played. */
+  let tellAt = -1;
+  let beeps = 0;
 
   // --------------------------------------------------------------- HUD
 
@@ -94,59 +94,49 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
   const titleEl = h('div', { class: 'dd-hud-title' });
   const objText = h('span', { class: 'dd-obj-text' });
   const objCount = h('b', { class: 'dd-obj-count' });
-  const roofBar = h('div', { class: 'dd-roof-bar', role: 'progressbar', 'aria-valuemin': '0' });
-  const card = h('div', { class: 'dd-card' }, titleEl, h('div', { class: 'dd-obj' }, objText, objCount), roofBar);
-  // The fuse: one length for each hit in a row, burning from the left. The notch is where doubles start.
-  const fuseCount = h('b', { text: '0' });
-  const fusePips = h('span', { class: 'dy-fuse-cord', 'aria-hidden': 'true' }, ...Array.from({ length: STREAK_CAP }, (_, i) => h('i', { class: i === DOUBLE_FROM - 1 ? 'notch' : '' })));
-  const fuse = h('div', { class: 'dy-fuse', role: 'status', 'aria-label': 'Hits in a row: 0' }, h('span', { class: 'dy-fuse-label', text: 'Fuse' }), fuseCount, fusePips);
-  const top = h('header', { class: 'dd-top' }, pauseBtn, card, fuse);
+  const gainChip = h('span', { class: 'dy-gain', 'aria-hidden': 'true' });
+  const barFill = h('i', { class: 'dy-bar-fill' });
+  const barNotch = h('i', { class: 'dy-bar-notch' });
+  const bar = h('div', { class: 'dy-bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100' }, barFill, barNotch);
+  barNotch.style.left = `${def.target * 100}%`;
+  const card = h('div', { class: 'dd-card' }, titleEl, h('div', { class: 'dd-obj' }, objText, h('span', { class: 'dy-count' }, gainChip, objCount)), bar);
+  // The combo: GOOD-or-better hits in a row, and what the next one is worth.
+  const comboVal = h('b', { text: '×1' });
+  const comboPips = h('span', { class: 'dy-combo-pips', 'aria-hidden': 'true' }, ...T.combo.mult.slice(1).map(() => h('i')));
+  const combo = h('div', { class: 'dy-combo', role: 'status', 'aria-label': 'Combo: none' }, h('span', { class: 'dy-combo-label', text: 'Combo' }), comboVal, comboPips);
+  const top = h('header', { class: 'dd-top' }, pauseBtn, card, combo);
 
-  const legend = h('div', { class: 'dd-legend hidden', role: 'status' }, h('div', { class: 'dd-legend-row' }, h('span', { text: 'Load' }), h('i', { class: 'dd-legend-ramp', 'aria-hidden': 'true' }), h('span', { text: 'At its limit' })));
   const caption = h('p', { class: 'dd-caption', 'aria-live': 'polite' });
-  // Screen readers and switch controls have no thumb to aim with: this swings at the stick in the air.
   const swingBtn = h('button', {
     class: 'dd-sr',
-    text: 'Swing',
+    text: 'Swing at the next stick',
     onClick: () => {
-      const s = round.current.find((k) => k.alive && !k.loose);
-      if (!s) return;
-      const at = intercept(s.th, s.age, POWER);
-      swing(at.x, at.y);
+      assist = true;
     },
   });
-  const bottom = h('div', { class: 'dd-bottom' }, caption, legend, swingBtn);
+  const bottom = h('div', { class: 'dd-bottom' }, caption, swingBtn);
 
-  // The call: FORE on the side the stick comes from, at the height of that trap's arm.
+  // The call: over the launcher, or on the edge a crossing toss comes from.
+  const callLaunch = h('div', { class: 'dy-call launch', 'aria-hidden': 'true' }, h('b'));
   const callL = h('div', { class: 'dy-call l', 'aria-hidden': 'true' }, h('b'));
   const callR = h('div', { class: 'dy-call r', 'aria-hidden': 'true' }, h('b'));
   const callSr = h('p', { class: 'dd-sr', role: 'status' });
-  // The first round's two lines. The one that applies right now is the bright one.
-  const coach = h('ol', { class: 'dy-coach hidden', 'aria-label': 'How to swing' }, h('li', { text: 'Hold and aim ahead', 'data-n': '1' }), h('li', { text: 'Let go', 'data-n': '2' }));
+  // The first rounds' two lines. The one that applies right now is the bright one.
+  const coach = h('ol', { class: 'dy-coach hidden', 'aria-label': 'How to swing' }, h('li', { text: 'Swing as the shadow meets the ring', 'data-n': '1' }), h('li', { text: 'Flick toward a glowing target', 'data-n': '2' }));
 
   const SVGNS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(SVGNS, 'svg');
-  svg.setAttribute('class', 'dd-pull dy-aim');
+  svg.setAttribute('class', 'dd-pull dy-trail');
   svg.setAttribute('aria-hidden', 'true');
-  const mk = (tag: string, cls: string, attrs: Record<string, number> = {}): SVGElement => {
-    const n = document.createElementNS(SVGNS, tag);
-    n.setAttribute('class', cls);
-    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-    return n;
-  };
-  // The aimer: a ring as wide as a hit reaches, open in the middle so the stick shows through it,
-  // four ticks to find it at a glance, and a thin tether down to the thumb that holds it.
-  const tether = mk('line', 'dy-tether');
-  const reticle = mk('g', 'dy-reticle');
-  const rimCircle = mk('circle', 'dy-reticle-rim');
-  const ringCircle = mk('circle', 'dy-reticle-ring');
-  const ticks = [0, 1, 2, 3].map(() => [mk('line', 'dy-reticle-rim'), mk('line', 'dy-reticle-ring')] as const);
-  const pip = mk('circle', 'dy-reticle-pip', { r: 2.5 });
-  reticle.append(rimCircle, ...ticks.map(([a]) => a), ringCircle, ...ticks.map(([, b]) => b), pip);
-  svg.append(tether, reticle);
+  const trailRim = document.createElementNS(SVGNS, 'polyline');
+  trailRim.setAttribute('class', 'dy-trail-rim');
+  const trailLine = document.createElementNS(SVGNS, 'polyline');
+  trailLine.setAttribute('class', 'dy-trail-line');
+  svg.append(trailRim, trailLine);
   const strikeCall = h('div', { class: 'dd-strike', 'aria-live': 'polite' });
+  const pops = [0, 1, 2].map(() => h('div', { class: 'dy-pop', 'aria-hidden': 'true' }));
 
-  const el = h('main', { class: 'screen golf-play dd dy' }, canvas, svg, strikeCall, callL, callR, callSr, coach, top, bottom);
+  const el = h('main', { class: 'screen golf-play dd dy' }, canvas, svg, ...pops, strikeCall, callLaunch, callL, callR, callSr, coach, top, bottom);
   const { shout, flash, rattle, confetti } = createJuice(el, calm);
 
   let captionTimer = 0;
@@ -165,192 +155,269 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
       h('b', { text: house.name }),
       crate ? h('span', { class: 'dd-down', text: 'Crate' }) : h('span', { class: `dd-down${left <= 1 ? ' last' : ''}` }, `${left} `, h('span', { class: 'dd-down-word', text: `throw${left === 1 ? '' : 's'} ` }), 'left'),
     );
-    const { total } = round.roof;
-    const down = Math.min(total, landed.size);
-    if (crate) objText.textContent = `Done in ${round.stats.throws}.`;
+    if (crate) objText.textContent = `Done in ${round.stats.throws}. One free swing.`;
     else objText.replaceChildren(`${dynamiteJob(house)} · `, h('span', { class: 'dd-nowrap', text: `par ${def.par}` }));
-    objCount.textContent = `${down}/${total}`;
-    if (roofBar.childElementCount !== total) roofBar.replaceChildren(...Array.from({ length: total }, (_, i) => h('i', { class: i < def.roof ? 'need' : '' })));
-    roofBar.querySelectorAll('i').forEach((seg, i) => seg.classList.toggle('down', i < down));
-    roofBar.setAttribute('aria-valuemax', String(total));
-    roofBar.setAttribute('aria-valuenow', String(down));
-    roofBar.setAttribute('aria-label', `${down} of ${total} roof sections down. The job needs ${def.roof}.`);
     card.classList.toggle('done', crate);
   };
 
-  let fuseShown = -1;
-  const renderFuse = (): void => {
-    const n = round.streak;
-    if (n === fuseShown) return;
-    const grew = n > fuseShown;
-    fuseShown = n;
-    fuseCount.textContent = String(n);
-    fuse.setAttribute('aria-label', `Hits in a row: ${n}`);
-    fusePips.querySelectorAll('i').forEach((p, i) => p.classList.toggle('lit', i < Math.min(n, STREAK_CAP)));
-    fuse.classList.toggle('hot', n >= DOUBLE_FROM);
-    fuse.classList.toggle('out', n === 0);
-    if (grew && n > 0) {
-      fuse.classList.remove('tick');
-      void fuse.offsetWidth;
-      fuse.classList.add('tick');
+  /** The bar follows the house down continuously; the chip says what this throw has done so far. */
+  const renderBar = (): void => {
+    const share = round.world.demolition();
+    const pct = Math.round(share * 100);
+    if (pct === shownPct) return;
+    const grew = pct > shownPct && shownPct >= 0;
+    shownPct = pct;
+    barFill.style.transform = `scaleX(${clamp(share, 0, 1).toFixed(4)})`;
+    objCount.textContent = `${pct}%`;
+    bar.setAttribute('aria-valuenow', String(pct));
+    bar.setAttribute('aria-label', `${pct}% of the house down. The job is ${Math.round(def.target * 100)}%.`);
+    const gain = pct - Math.round(throwFrom * 100);
+    if (grew && gain > 0) {
+      gainChip.textContent = `+${gain}%`;
+      gainChip.classList.remove('pop');
+      void gainChip.offsetWidth;
+      gainChip.classList.add('pop', 'on');
+    }
+    // A bright tick for every five points, climbing as the bar fills toward the job.
+    const step = Math.floor(pct / 5);
+    if (step > tickStep) {
+      tickStep = step;
+      app.play('jobTick', Math.min(1, share / Math.max(0.01, def.target)));
     }
   };
 
-  /** The readout near the tee: the grade and the streak on a hit, EARLY or LATE on a miss. */
-  let strikeTimer = 0;
-  const readout = (word: string, sub: string, tone: 'pure' | 'early' | 'late' | 'plain', tick?: number): void => {
-    const kids: Array<HTMLElement | null> = [h('b', { text: word }), sub ? h('span', { class: 'dd-strike-sub', text: sub }) : null];
-    if (tick !== undefined) {
-      // The strip: the band in the middle is a hit, the tick is where this swing fell.
-      const mark = h('i', { class: 'dd-strike-tick' });
-      mark.style.left = `${50 + clamp(tick, -1, 1) * 50}%`;
-      const bandEl = h('i', { class: 'dd-strike-band' });
-      bandEl.style.width = '18%';
-      kids.push(h('span', { class: 'dd-strike-strip', 'aria-hidden': 'true' }, bandEl, mark));
+  let comboShown = -1;
+  const renderCombo = (): void => {
+    const n = round.combo;
+    if (n === comboShown) return;
+    const grew = n > comboShown;
+    comboShown = n;
+    const m = comboMult(n);
+    comboVal.textContent = `×${m === 1 ? '1' : m.toFixed(1)}`;
+    combo.setAttribute('aria-label', n ? `Combo: ${n} in a row, blasts times ${m.toFixed(1)}` : 'Combo: none');
+    comboPips.querySelectorAll('i').forEach((p, i) => p.classList.toggle('lit', i < n - 1 || (n >= T.combo.mult.length && i < T.combo.mult.length)));
+    combo.classList.toggle('hot', n >= 2);
+    combo.classList.toggle('out', n === 0);
+    if (grew && n > 1) {
+      combo.classList.remove('tick');
+      void combo.offsetWidth;
+      combo.classList.add('tick');
     }
-    strikeCall.replaceChildren(...kids.filter((k): k is HTMLElement => !!k));
+  };
+
+  /** Where a world point is on the screen, in the element's own pixels. */
+  const onScreen = (x: number, y: number, z: number): { x: number; y: number } | null => renderer.project(x, y, z);
+
+  /**
+   * The readout at the contact point: the grade, the combo, and a strip with the windows in the
+   * middle and a tick where this swing fell. A whiff says which way it missed.
+   */
+  let strikeTimer = 0;
+  const readout = (word: string, sub: string, tone: 'pure' | 'good' | 'sliced' | 'early' | 'late' | 'plain', at: { x: number; y: number } | null, err?: number): void => {
+    const kids: HTMLElement[] = [h('b', { text: word })];
+    if (sub) kids.push(h('span', { class: 'dd-strike-sub', text: sub }));
+    if (err !== undefined) {
+      const S = T.swing;
+      const span = S.slice * 1.25;
+      const mark = h('i', { class: 'dd-strike-tick' });
+      mark.style.left = `${50 + clamp(err / span, -1, 1) * 50}%`;
+      const goodBand = h('i', { class: 'dy-band-good' });
+      goodBand.style.width = `${((2 * S.good) / (2 * span)) * 100}%`;
+      const band = h('i', { class: 'dd-strike-band' });
+      band.style.width = `${((2 * S.perfect) / (2 * span)) * 100}%`;
+      kids.push(h('span', { class: 'dd-strike-strip', 'aria-hidden': 'true' }, goodBand, band, mark));
+    }
+    strikeCall.replaceChildren(...kids);
     strikeCall.className = `dd-strike dy-strike ${tone}`;
-    const host = el.getBoundingClientRect();
-    const wide = host.width || window.innerWidth;
-    const tall = host.height || window.innerHeight;
-    // Over the lawn in front of the tee: clear of the sticks' plane and of the thumb.
-    const side = wide > tall && tall <= 540;
-    strikeCall.style.left = `${wide / 2}px`;
-    strikeCall.style.top = `${tall - (side ? 64 : 150)}px`;
+    const wide = renderer.width || window.innerWidth;
+    const tall = renderer.height || window.innerHeight;
+    // Under the contact point, over the lawn: the house above it is where the eye goes next.
+    const x = clamp(at?.x ?? wide / 2, 110, wide - 110);
+    const y = clamp((at?.y ?? tall * 0.55) + 150, 220, tall - 60);
+    strikeCall.style.left = `${x}px`;
+    strikeCall.style.top = `${y}px`;
     void strikeCall.offsetWidth;
     strikeCall.classList.add('show');
     window.clearTimeout(strikeTimer);
-    strikeTimer = window.setTimeout(() => strikeCall.classList.remove('show'), tone === 'pure' || tone === 'plain' ? 1100 : 1700);
+    strikeTimer = window.setTimeout(() => strikeCall.classList.remove('show'), tone === 'early' || tone === 'late' ? 1500 : 1150);
+  };
+
+  /** A callout where something went up in the house: INSIDE!, a weak point, a chain. */
+  let popIx = 0;
+  const pop = (word: string, sub: string, tone: 'gold' | 'hot' | 'paper', x: number, y: number, z: number, lift = 0): void => {
+    const p = onScreen(x, y, z);
+    if (!p) return;
+    const node = pops[popIx++ % pops.length] as HTMLElement;
+    node.replaceChildren(h('b', { text: word }), sub ? h('span', { text: sub }) : '');
+    node.className = `dy-pop ${tone}`;
+    const wide = renderer.width || window.innerWidth;
+    node.style.left = `${clamp(p.x, 120, wide - 120)}px`;
+    node.style.top = `${clamp(p.y - 30 - lift, 150, (renderer.height || window.innerHeight) - 160)}px`;
+    void node.offsetWidth;
+    node.classList.add('show');
   };
 
   let callUntil = 0;
-  const showCall = (side: -1 | 0 | 1, crate: boolean): void => {
+  const showCall = (launcher: boolean, side: -1 | 0 | 1, crate: boolean): void => {
     const word = crate ? 'CRATE' : 'FORE';
-    for (const [node, s] of [
-      [callL, -1],
-      [callR, 1],
-    ] as const) {
-      const on = side === 0 || side === s;
-      node.classList.remove('on');
-      if (!on) continue;
-      (node.firstChild as HTMLElement).textContent = word;
-      node.style.top = `${clamp(sticks.trapScreenY(s) - 78, 96, (renderer.height || window.innerHeight) - 150)}px`;
-      void node.offsetWidth;
-      node.classList.add('on');
-      node.classList.toggle('crate', crate);
-    }
-    callSr.textContent = crate ? 'The crate. One free swing.' : side === 0 ? 'Fore. One from each side.' : `Fore. From the ${side < 0 ? 'left' : 'right'}.`;
-    // It stays up through the wind-up and a moment into the flight, on the world's clock.
-    callUntil = round.world.time + (crate ? 1.6 : 1);
+    for (const n of [callLaunch, callL, callR]) n.classList.remove('on', 'crate');
+    if (launcher) {
+      const at = sticks.launcherScreen();
+      if (at) {
+        (callLaunch.firstChild as HTMLElement).textContent = word;
+        callLaunch.style.left = `${clamp(at.x, 60, (renderer.width || window.innerWidth) - 60)}px`;
+        callLaunch.style.top = `${clamp(at.y - 18, 120, (renderer.height || window.innerHeight) - 40)}px`;
+        void callLaunch.offsetWidth;
+        callLaunch.classList.add('on');
+        callLaunch.classList.toggle('crate', crate);
+      }
+    } else
+      for (const [node, s] of [
+        [callL, -1],
+        [callR, 1],
+      ] as const) {
+        if (side !== s) continue;
+        (node.firstChild as HTMLElement).textContent = word;
+        node.style.top = `${clamp(sticks.trapScreenY(s) - 78, 96, (renderer.height || window.innerHeight) - 150)}px`;
+        void node.offsetWidth;
+        node.classList.add('on');
+      }
+    callSr.textContent = crate ? 'The crate. One free swing.' : launcher ? 'Fore. From the launcher.' : `Fore. Crossing from the ${side < 0 ? 'left' : 'right'}.`;
+    callUntil = round.world.time + (crate ? T.launcher.crateTell : T.launcher.tell) + 0.5;
   };
 
-  // ------------------------------------------------------------ the aimer
+  // ------------------------------------------------------------ the swing
 
   const blocked = (): boolean => paused || modal || round.over || finale;
+  const inPlay = (): Throw | null => round.current[0]?.th ?? null;
 
-  /** Where a screen point lands on the plane the sticks fly in. */
-  const plant = (sx: number, sy: number): void => {
-    const rect = canvas.getBoundingClientRect();
-    const r = renderer.ray(sx - rect.left, sy - rect.top);
-    const z = round.range.planeZ;
-    if (Math.abs(r.dz) < 1e-6) return;
-    const t = (z - r.oz) / r.dz;
-    if (t <= 0) return;
-    aim.x = clamp(r.ox + r.dx * t, -round.range.trapX - 1.5, round.range.trapX + 1.5);
-    aim.y = clamp(r.oy + r.dy * t, 0.2, round.range.ceiling + 2);
-  };
-
-  /** The aimer, drawn where the aim really is (it can be held at the edge of the lot), sized to the reach. */
-  const drawAim = (): void => {
-    if (!drag) return;
-    const z = round.range.planeZ;
-    const at = renderer.project(aim.x, aim.y, z);
-    const side = renderer.project(aim.x + (round.crate ? CRATE_REACH : STICK_REACH), aim.y, z);
-    if (!at || !side) return;
-    const rect = canvas.getBoundingClientRect();
-    const cx = at.x + rect.left;
-    const cy = at.y + rect.top;
-    const r = clamp(Math.abs(side.x - at.x), 16, 46);
-    svg.classList.add('on');
-    reticle.setAttribute('transform', `translate(${cx.toFixed(1)} ${cy.toFixed(1)})`);
-    for (const c of [rimCircle, ringCircle]) c.setAttribute('r', r.toFixed(1));
-    ticks.forEach((pair, i) => {
-      const dx = [0, 1, 0, -1][i] as number;
-      const dy = [-1, 0, 1, 0][i] as number;
-      for (const t of pair) {
-        t.setAttribute('x1', (dx * (r + 3)).toFixed(1));
-        t.setAttribute('y1', (dy * (r + 3)).toFixed(1));
-        t.setAttribute('x2', (dx * (r + 11)).toFixed(1));
-        t.setAttribute('y2', (dy * (r + 11)).toFixed(1));
+  /**
+   * The world yaw a flick on the screen means: the line that goes where the thumb went. For each
+   * yaw, where the shot is headed (at the weak point it would lock on to, else deep in at the
+   * height it would go in at) is projected, and the yaw whose point lies along the flick from where
+   * the thumb came down wins. So a flick at something on the screen goes at that thing, wherever
+   * the thumb started and whatever the perspective.
+   */
+  const yawForFlick = (th: Throw, ox: number, oy: number, dx: number, dy: number): number | undefined => {
+    const z = zoneOf(th);
+    const r = round.range;
+    const want = Math.atan2(dy, dx);
+    const straight = yawToHouse(z.x, z.z, r);
+    const deep = r.depth * T.shot.perfect.depth;
+    let best: number | undefined;
+    let bd = Infinity;
+    let locked: AimPoint | null = null;
+    for (let yaw = straight - T.swing.maxYaw; yaw <= straight + T.swing.maxYaw + 1e-6; yaw += 0.4) {
+      const c = Math.cos(yaw * DEG);
+      const aim = round.aimPoint(z.x, z.z, yaw);
+      const d = (z.z - r.wallZ + (aim.depth ?? deep)) / c;
+      const P = onScreen(z.x + Math.sin(yaw * DEG) * d, aim.y, z.z - c * d);
+      if (!P) continue;
+      let diff = Math.abs(Math.atan2(P.y - oy, P.x - ox) - want);
+      if (diff > Math.PI) diff = 2 * Math.PI - diff;
+      if (diff < bd) {
+        bd = diff;
+        best = yaw;
+        locked = aim.depth === undefined ? null : aim;
       }
-    });
-    // The tether runs from the thumb to the bottom of the ring. With no lift (a mouse) there is none.
-    const gap = Math.hypot(drag.x - cx, drag.y - cy);
-    const show = gap > r + 14;
-    tether.classList.toggle('hidden', !show);
-    if (show) {
-      const k = (gap - r - 4) / gap;
-      tether.setAttribute('x1', String(drag.x));
-      tether.setAttribute('y1', String(drag.y));
-      tether.setAttribute('x2', (drag.x + (cx - drag.x) * k).toFixed(1));
-      tether.setAttribute('y2', (drag.y + (cy - drag.y) * k).toFixed(1));
     }
-    // Nothing in the air to swing at yet (or the ball is already away): the aimer waits, dimmed.
-    svg.classList.toggle('wait', !round.canSwing);
+    // Every line in a weak point's lock projects onto the weak point itself, so the match above
+    // cannot tell them apart: a flick that picked one goes dead on it.
+    const w = locked && round.world.weak.find((k) => k.alive && k.y === locked.y && Math.abs(r.wallZ - k.z - (locked.depth as number)) < 1e-6);
+    return w ? Math.atan2(w.x - z.x, z.z - w.z) / DEG : best;
   };
 
-  const endAim = (): void => {
-    drag = null;
-    svg.classList.remove('on', 'wait');
-    el.classList.remove('pulling');
-  };
-
-  /** The swing: straight to the round, in the same task as the release. Nothing waits on a frame. */
-  const swing = (x: number, y: number): boolean => {
-    if (blocked() || hitStop > 0 || !round.swing(x, y, POWER)) return false;
+  /** The swing: straight to the round, in the same task as the gesture. Nothing waits on a frame. */
+  const swing = (input: SwingInput = {}, ago = 0): boolean => {
+    if (blocked() || hitStop > 0) return false;
+    const plan = round.swing(input, ago);
+    if (!plan) return false;
     swingT = 0.45;
+    sticks.swung();
     app.play('driverPing', 1);
     app.buzz(8);
     return true;
   };
 
-  const follow = (ev: PointerEvent): void => {
-    if (!drag) return;
-    drag.x = ev.clientX;
-    drag.y = ev.clientY;
-    plant(ev.clientX, ev.clientY - drag.lift);
+  /** The flick so far, read as an aim: its line from where the thumb came down, and its power. */
+  const flick = (): SwingInput | null => {
+    const th = inPlay();
+    const last = touch?.pts[touch.pts.length - 1];
+    if (!touch || !th || !last) return null;
+    const dx = last.x - touch.x0;
+    const dy = last.y - touch.y0;
+    // Speed: the fastest stretch of the flick so far, over a short window, in screen heights a second.
+    const pts = touch.pts;
+    for (let i = pts.length - 1, j = i; i > 0 && i >= pts.length - 4; i--) {
+      while (j > 0 && (pts[i] as { t: number }).t - (pts[j] as { t: number }).t < SPEED_WINDOW) j--;
+      const p = pts[i] as { t: number; x: number; y: number };
+      const q = pts[j] as { t: number; x: number; y: number };
+      const dt = p.t - q.t;
+      if (dt >= 0.008) touch.speed = Math.max(touch.speed, Math.hypot(p.x - q.x, p.y - q.y) / dt);
+    }
+    const rect = canvas.getBoundingClientRect();
+    const yaw = yawForFlick(th, touch.x0 - rect.left, touch.y0 - rect.top, dx, dy);
+    return yaw === undefined ? null : { yaw, power: swipePower(touch.speed / (renderer.height || window.innerHeight)) };
   };
 
+  const drawTrail = (): void => {
+    if (!touch) return;
+    const pts = touch.pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+    trailRim.setAttribute('points', pts);
+    trailLine.setAttribute('points', pts);
+  };
+
+  let trailTimer = 0;
+  const endTouch = (): void => {
+    touch = null;
+    window.clearTimeout(trailTimer);
+    svg.classList.add('fade');
+    trailTimer = window.setTimeout(() => svg.classList.remove('on', 'fade', 'perfect'), 380);
+  };
+
+  // A mouse swings on the press (the click is the timing; a drag after it still aims). A thumb is
+  // read as a flick the moment it has moved far enough, and swings then, aimed; one that lifts
+  // without moving was a tap, and swings dated back to when it touched.
   canvas.addEventListener('pointerdown', (ev) => {
-    if (drag || blocked()) return;
+    if (touch || blocked()) return;
+    const mouse = ev.pointerType === 'mouse';
+    if (mouse && !swing({})) return;
     canvas.setPointerCapture(ev.pointerId);
-    // A thumb or a pen hides what is under it, so the aimer rides above it; a mouse aims where it points.
-    const lift = ev.pointerType === 'mouse' ? 0 : thumbLift(renderer.height || window.innerHeight);
-    drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, lift };
-    follow(ev);
-    el.classList.add('pulling');
-    app.buzz(6);
-    drawAim();
+    touch = { id: ev.pointerId, x0: ev.clientX, y0: ev.clientY, t0: ev.timeStamp / 1000, pts: [{ t: ev.timeStamp / 1000, x: ev.clientX, y: ev.clientY }], speed: 0, swung: mouse };
+    window.clearTimeout(trailTimer);
+    svg.classList.remove('fade', 'perfect');
+    svg.classList.add('on');
+    drawTrail();
   });
   canvas.addEventListener('pointermove', (ev) => {
-    if (!drag || drag.id !== ev.pointerId) return;
-    follow(ev);
-    drawAim();
+    if (!touch || touch.id !== ev.pointerId) return;
+    const evs = ev.getCoalescedEvents?.() ?? [];
+    for (const e of evs.length ? evs : [ev]) touch.pts.push({ t: e.timeStamp / 1000, x: e.clientX, y: e.clientY });
+    if (touch.pts.length > 40) touch.pts.splice(0, touch.pts.length - 40);
+    drawTrail();
+    if (Math.hypot(ev.clientX - touch.x0, ev.clientY - touch.y0) < COMMIT) return;
+    const aim = flick();
+    if (!aim) return;
+    if (!touch.swung) touch.swung = swing(aim);
+    else round.steer(aim);
   });
   canvas.addEventListener('pointerup', (ev) => {
-    if (!drag || drag.id !== ev.pointerId) return;
-    follow(ev);
-    endAim();
-    swing(aim.x, aim.y);
+    if (!touch || touch.id !== ev.pointerId) return;
+    if (!touch.swung) swing({}, Math.max(0, ev.timeStamp / 1000 - touch.t0));
+    endTouch();
   });
   canvas.addEventListener('pointercancel', (ev) => {
-    if (drag && drag.id === ev.pointerId) endAim();
+    if (touch && touch.id === ev.pointerId) endTouch();
   });
   const onKey = (ev: KeyboardEvent): void => {
     if (ev.key === 'Escape') openPause();
+    else if ((ev.key === ' ' || ev.key === 'Enter') && !ev.repeat && document.activeElement === document.body) {
+      ev.preventDefault();
+      swing({});
+    }
   };
   window.addEventListener('keydown', onKey);
-  // Nothing on this screen scrolls or zooms: aiming must never turn into a page gesture.
+  // Nothing on this screen scrolls or zooms: a flick must never turn into a page gesture.
   const stopTouch = (ev: TouchEvent): void => {
     if (ev.cancelable && !(ev.target as HTMLElement).closest('.sheet-wrap')) ev.preventDefault();
   };
@@ -359,28 +426,6 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
   document.addEventListener('gesturestart', stopGesture);
 
   // ------------------------------------------------------------ feedback
-
-  const sectionDown = (part: number, x: number, y: number, z: number, heard = true): void => {
-    if (landed.has(part)) return;
-    landed.add(part);
-    const { total } = round.roof;
-    if (heard) {
-      app.play('sectionThud', Math.min(1, 0.6 + landed.size / Math.max(1, total)));
-      renderer.sectionLanded(x, y, z);
-      app.buzz(18);
-    }
-    app.play('jobTick', Math.min(1, landed.size / Math.max(1, total)));
-    renderCard();
-    const seg = roofBar.children[landed.size - 1] as HTMLElement | undefined;
-    if (seg) {
-      seg.classList.remove('tick');
-      void seg.offsetWidth;
-      seg.classList.add('tick');
-    }
-  };
-  const syncSections = (): void => {
-    for (const p of round.world.parts) if (isRoofSection(p) && p.state !== PartState.Intact && !landed.has(p.id)) sectionDown(p.id, p.x, p.y, p.z, false);
-  };
 
   const variant = (p: Part): 'wood' | 'steel' | 'concrete' | 'brick' => {
     const m = MATERIALS[p.mat].sound;
@@ -395,18 +440,25 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
       if (budget-- > 0) app.play(...args);
     };
     let glass = 0;
+    let booms = 0;
     for (const e of events) {
       switch (e.t) {
         case 'toss':
           app.play('trapSnap', e.crate ? 1 : 0.8);
           break;
-        case 'skip':
-          play('thump', 0.5);
-          break;
         case 'dud':
           app.play('dud', e.crate ? 1 : 0.8);
           app.buzz(10);
           break;
+        case 'fizzle':
+          app.play('dud', 1);
+          break;
+        case 'punch': {
+          if (e.glass) {
+            if (glass++ === 0) play('glass', 0.9);
+          } else play('crack', 0.8, variant(P[e.part] as Part));
+          break;
+        }
         case 'hit': {
           const p = P[e.part] as Part;
           if (p.kind === 'glass' || e.broke) break;
@@ -415,7 +467,6 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
         }
         case 'break': {
           const p = P[e.part] as Part;
-          if (isRoofSection(p)) sectionDown(p.id, e.x, e.y, e.z);
           const m = MATERIALS[p.mat];
           if (m.sound === 'glass' || m.sound === 'ceramic') {
             if (glass++ === 0) play('glass', p.kind === 'glass' ? 0.9 : 0.55);
@@ -435,31 +486,27 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
         case 'collapse':
           play('rumble', Math.min(1, e.count / 60));
           app.buzz([20, 40, 20]);
-          if (e.roof && !finale) {
-            const size = e.count + e.roof * 30;
-            collapseWant = { x: e.x, y: e.y, z: e.z, size: Math.max(size, collapseWant?.size ?? 0) };
-            if (!calm()) renderer.fx.shake = Math.min(1, renderer.fx.shake + 0.2 + Math.min(0.3, size / 300));
-          } else if (e.count > 30) rattle();
+          if (e.count > 30) rattle();
+          if (e.roof && !calm()) renderer.fx.shake = Math.min(1, renderer.fx.shake + 0.2);
           break;
         case 'land':
-          if (isRoofSection(P[e.part] as Part)) sectionDown(e.part, e.x, e.y, e.z);
-          else if (e.speed > 5) play('impact', Math.min(0.8, e.speed / 14));
+          if (e.speed > 5) play('impact', Math.min(0.8, e.speed / 14));
           break;
         case 'blast': {
           booms++;
           const stick = e.stick !== undefined;
           const crate = e.grade === 'crate';
-          if (stick) app.play('dynamite', crate ? 1 : e.grade === 'clipped' ? 0.6 : e.grade === 'dead' ? 0.95 : 0.8);
+          if (stick) app.play('dynamite', crate ? 1.2 : e.weak ? 1.15 : e.grade === 'sliced' ? 0.6 : e.grade === 'perfect' || e.inside ? 1 : 0.8);
           else app.play('detonate', 1, 'heavy');
-          // The heavy one: the blast itself, in the hand.
+          if (e.inside) app.play('rumble', 0.7);
           app.buzz(crate ? [60, 40, 90] : stick ? [45, 25, 30] : 30);
-          flash(crate ? 'rgba(255,236,170,0.55)' : e.grade === 'dead' ? 'rgba(255,240,200,0.36)' : 'rgba(255,170,70,0.26)');
-          rattle(crate || e.grade === 'dead' || booms > 1);
+          flash(crate ? 'rgba(255,236,170,0.55)' : e.weak ? 'rgba(255,236,190,0.45)' : e.grade === 'perfect' ? 'rgba(255,240,200,0.34)' : 'rgba(255,170,70,0.24)');
+          rattle(crate || !!e.weak || booms > 1);
+          if (e.inside || e.weak) renderer.punch(e.weak ? 3.2 : 1.8);
           if (!calm()) {
-            // Time slows for the ones worth watching: dead centre, both sticks of a double, a chain.
             if (crate) slow(1.2, 0.25);
-            else if (booms > 1) slow(0.45 + Math.min(3, booms) * 0.15, 0.3);
-            else if (e.grade === 'dead') slow(0.45, 0.3);
+            else if (e.weak) slow(0.7, 0.3);
+            else if (booms > 1) slow(0.5, 0.35);
           }
           break;
         }
@@ -473,62 +520,99 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
 
   /** The caddie: dry, unimpressed, on your side. A line now and then, never every throw. */
   let quips = houseIx + store.data.dynamite.rounds;
-  const line = (kind: 'miss' | 'chain' | 'fail' | 'three' | 'two' | 'one' | 'crate'): string => {
+  const line = (kind: 'miss' | 'chain' | 'fail' | 'three' | 'two' | 'one' | 'crate' | 'dud'): string => {
     const lines = {
-      miss: ['It was right there.', 'The house thanks you for the window.', 'Swing at the stick. The stick.', 'Closer than the last one. Barely.'],
+      miss: ['Swing when the shadow meets the ring. Not before.', 'It was right there.', 'The ring is the clock. Watch the shadow, not the stick.', 'Closer than the last one. Barely.'],
       chain: ['That is the idea.', 'Now you are just showing off.', 'I felt that one in my teeth.'],
-      fail: ['Out of sticks. The house is still laughing.', 'Still standing. Same again, different throws.', 'They are easier to hit low. Worth more, too.'],
+      fail: ['Out of sticks. The house is still laughing.', 'Aim for the glow. It is there for a reason.', 'Deeper is better. Hit them clean and hard.'],
       three: ['That will play.', 'Do not let it go to your head.', 'I would have ducked. Glad you did not.'],
       two: ['Par. Nobody ever bought a round for par.', 'Down is down. Could be prettier.'],
       one: ['Ugly. It counts.', 'We do not have to tell anybody how many that took.'],
       crate: ['One free swing. Make it loud.', 'The whole crate. Do not think about it.'],
+      dud: ['Good eye. That one was dead.', 'No fuse, no swing. You get that one back.'],
     }[kind];
     return lines[quips++ % lines.length] as string;
   };
 
   /** What the round decided this frame: the calls, the hits and misses, the end. */
   const react = (events: RoundEvent[]): void => {
+    // A weak point going up from inside is one callout, not two on top of each other.
+    const weakNow = events.some((e) => e.t === 'weak');
     for (const e of events) {
       switch (e.t) {
         case 'telegraph':
-          booms = 0;
-          sticks.telegraph(e.side, e.crate);
-          app.play('fore', e.crate ? 1 : 0.85);
-          showCall(e.side, e.crate);
+          throwFrom = round.world.demolition();
+          gainChip.classList.remove('on');
+          sticks.telegraph(e.launcher, e.side, e.crate);
+          sticks.setZone(round.throwInPlay);
+          if (e.launcher) {
+            tellAt = round.world.time;
+            beeps = 0;
+          } else app.play('fore', 0.85);
+          showCall(e.launcher, e.side, e.crate);
           if (e.crate) say(line('crate'), 2400);
           renderCard();
           break;
-        case 'hit': {
-          if (e.crate) {
-            readout('SKY HIGH', '', 'pure');
-            break;
-          }
-          const both = e.double && round.current.every((s) => !s.alive || s.fuse >= 0);
-          readout(both ? 'BOTH' : GRADE_WORD[e.grade], e.streak >= 2 ? `${e.streak} in a row` : '', e.grade === 'clipped' ? 'plain' : 'pure');
-          renderFuse();
-          if (houseIx === 0) store.dynTaught();
-          coach.classList.add('hidden');
+        case 'fake':
+          tellAt = -1;
+          sticks.fake();
+          app.play('clunk');
+          app.buzz(12);
           break;
-        }
+        case 'throw':
+          if (e.dud) callSr.textContent = 'A dud. No fuse.';
+          break;
+        case 'hit':
+          renderCombo();
+          if (houseIx === 0 && !e.crate) store.dynTaught();
+          break;
         case 'miss':
           misses++;
-          readout(e.timing === 'early' ? 'EARLY' : 'LATE', `by ${e.by < 0.095 ? e.by.toFixed(2) : e.by.toFixed(1)} s`, e.timing, (e.timing === 'early' ? -1 : 1) * Math.min(1, 0.2 + e.by / 0.5));
-          renderFuse();
-          // The caddie has something to say about every third one.
+          if (e.fake) {
+            const z = round.throwInPlay ? zoneOf(round.throwInPlay) : null;
+            readout('FAKED', 'It never left', 'plain', z ? onScreen(z.x, z.y, z.z) : null);
+          }
+          else readout(e.timing === 'early' ? 'EARLY' : 'LATE', `by ${e.by.toFixed(2)} s`, e.timing === 'late' ? 'late' : 'early', null, (e.timing === 'early' ? -1 : 1) * e.by);
+          renderCombo();
           if (misses % 3 === 0) say(line('miss'));
           break;
         case 'unhit':
-          renderFuse();
+          renderCombo();
           break;
+        case 'free':
+          readout('DUD', 'Throw back', 'plain', null);
+          say(line('dud'), 2000);
+          renderCard();
+          break;
+        case 'fizzle':
+          readout('DUD', 'It had no fuse', 'plain', onScreen(e.x, e.y, e.z));
+          renderCombo();
+          break;
+        case 'deep':
+          if (weakNow) break;
+          if (e.inside) pop('INSIDE!', `+${Math.round(e.bonus * 100)}% depth`, e.depth > 0.45 ? 'gold' : 'hot', e.x, e.y, e.z);
+          else pop('DEEP', `+${Math.round(e.bonus * 100)}%`, 'paper', e.x, e.y, e.z);
+          break;
+        case 'weak': {
+          const deep = events.find((k): k is Extract<RoundEvent, { t: 'deep' }> => k.t === 'deep');
+          pop('WEAK POINT', `${WEAK_WORD[e.kind]} down${deep?.inside ? ` · inside +${Math.round(deep.bonus * 100)}%` : ''}`, 'gold', e.x, e.y, e.z, 40);
+          app.play('heavyLanding', 1);
+          app.play('earned');
+          app.buzz([30, 30, 50]);
+          break;
+        }
         case 'chain':
-          if (e.n >= 3) {
-            shout(`CHAIN OF ${e.n}`, e.n >= 4 ? 'gold' : 'hot', '', 'chain');
-            app.play(e.n >= 4 ? 'earned' : 'bonus');
-            if (e.n >= 4) say(line('chain'));
+          if (e.n >= 2) {
+            shout(`CHAIN ×${e.n}`, e.n >= 3 ? 'gold' : 'hot', '', 'chain');
+            app.play(e.n >= 3 ? 'earned' : 'bonus');
+            if (e.n >= 3) say(line('chain'));
           }
           break;
         case 'job':
           renderCard();
+          card.classList.remove('tick');
+          void card.offsetWidth;
+          card.classList.add('tick');
           app.play('bonus');
           break;
         case 'end':
@@ -544,13 +628,11 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
   const onWin = (): void => {
     const used = round.stats.throws;
     const stars = dynamiteStars(house, used);
-    const next = store.dynComplete(house, { used, stars, streak: round.stats.bestStreak, chain: round.stats.chain });
+    const next = store.dynComplete(house, { used, stars, streak: round.stats.bestCombo, chain: round.stats.chain });
     const fireworks = round.fireworks;
-    endAim();
+    endTouch();
     finale = true;
     finaleAt = performance.now();
-    collapseView = collapseWant = null;
-    round.hold = false;
     app.play('rumble', 1);
     app.play('houseDown');
     app.buzz([30, 60, 30, 60, 40]);
@@ -559,13 +641,11 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
       renderer.fx.shake = Math.min(1, renderer.fx.shake + 0.5);
     }
     finaleDone = () => {
-      syncSections();
       el.classList.add('celebrate');
-      const word = fireworks ? (stars === 3 ? 'SKY HIGH' : 'ROOF IS DOWN') : stars === 3 ? 'ROOF IS DOWN' : 'DOWN. QUIETLY.';
+      const word = fireworks ? (stars === 3 ? 'SKY HIGH' : 'FLATTENED') : stars === 3 ? 'FLATTENED' : 'DOWN. QUIETLY.';
       const stamp = h('div', { class: `dd-stamp${fireworks && stars >= 2 ? ' gold' : ''}`, 'aria-hidden': 'true' }, h('b', { text: word }), h('span', { text: house.name }));
       el.append(stamp);
       app.play('total');
-      // A missed crate still brings the house down. It just does it without the fireworks.
       if (fireworks) {
         confetti(stars === 3 ? 90 : stars === 2 ? 55 : 30);
         flash('rgba(255,214,102,0.5)');
@@ -590,10 +670,14 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
       { class: 'dd-tally' },
       h('dt', { text: 'Hits' }),
       h('dd', { text: `${s0.hits} of ${used}` }),
-      h('dt', { text: 'Dead centers' }),
-      h('dd', { text: String(s0.dead) }),
-      h('dt', { text: 'Best streak' }),
-      h('dd', { text: String(s0.bestStreak) }),
+      h('dt', { text: 'Perfect' }),
+      h('dd', { text: String(s0.perfect) }),
+      h('dt', { text: 'Inside the house' }),
+      h('dd', { text: String(s0.inside) }),
+      h('dt', { text: 'Weak points' }),
+      h('dd', { text: `${s0.weak} of ${round.world.weak.length}` }),
+      h('dt', { text: 'Best combo' }),
+      h('dd', { text: s0.bestCombo >= 2 ? `${s0.bestCombo} in a row` : 'none' }),
       h('dt', { text: 'Biggest chain' }),
       h('dd', { text: s0.chain >= 2 ? `${s0.chain} blasts` : 'none' }),
     );
@@ -620,12 +704,11 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
   /** Out of throws: a beat to read it, then straight back in on new throws. No sheet in the way. */
   let failTimer = 0;
   const onFail = (): void => {
-    endAim();
-    syncSections();
-    store.dynFailed(house, { streak: round.stats.bestStreak, chain: round.stats.chain });
+    endTouch();
+    store.dynFailed(house, { streak: round.stats.bestCombo, chain: round.stats.chain });
     app.play('fail');
-    const { down } = round.roof;
-    const stamp = h('div', { class: 'dd-stamp dy-fail', role: 'status' }, h('b', { text: 'OUT OF THROWS' }), h('span', { text: `${down} of ${def.roof} down. Going again.` }));
+    const pct = Math.round(round.world.demolition() * 100);
+    const stamp = h('div', { class: 'dd-stamp dy-fail', role: 'status' }, h('b', { text: 'OUT OF THROWS' }), h('span', { text: `${pct}% of ${Math.round(def.target * 100)}% down. Going again.` }));
     el.append(stamp);
     say(line('fail'), 2200);
     failTimer = window.setTimeout(() => {
@@ -638,7 +721,7 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
 
   const openPause = (): void => {
     if (modal || paused) return;
-    endAim();
+    endTouch();
     app.play('tap');
     paused = true;
     const toggle = (text: string, key: 'sound' | 'reducedMotion' | 'haptics'): HTMLElement => {
@@ -682,7 +765,7 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
 
   /** A new attempt: a standing house, new throws. */
   const restart = (seed = newSeed()): void => {
-    endAim();
+    endTouch();
     window.clearTimeout(failTimer);
     failWaiting = false;
     document.querySelectorAll('.sheet-wrap').forEach((s) => s.remove());
@@ -692,29 +775,33 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
     renderer.load(round.world);
     sticks.load(round.world, round.range);
     renderer.snapCamera();
-    landed.clear();
     pending = null;
     hitStop = 0;
     slowmo = 0;
     slowRate = SLOW_RATE;
     swingT = 0;
-    collapseView = collapseWant = null;
     finale = false;
     finaleDone = null;
-    booms = 0;
     misses = 0;
     acc = 0;
     modal = false;
     paused = false;
-    fuseShown = -1;
+    assist = false;
+    comboShown = -1;
+    shownPct = -1;
+    throwFrom = 0;
+    tickStep = 0;
+    tellAt = -1;
+    gainChip.classList.remove('on', 'pop');
     strikeCall.classList.remove('show');
+    for (const p of pops) p.classList.remove('show');
     callUntil = 0;
-    callL.classList.remove('on');
-    callR.classList.remove('on');
+    for (const n of [callLaunch, callL, callR]) n.classList.remove('on');
     el.classList.remove('celebrate');
     app.play('tap');
     renderCard();
-    renderFuse();
+    renderCombo();
+    renderBar();
   };
 
   // --------------------------------------------------------------- loop
@@ -734,6 +821,36 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
     if (b.round.length) react(b.round);
   };
 
+  /** Contact, at once: the crack, the white stick, the starburst, the arc it will fly, the punch. */
+  const contact = (hit: Extract<RoundEvent, { t: 'hit' }>): number => {
+    const stop = calm() ? 0 : hit.crate ? 0.12 : HIT_STOP[hit.grade];
+    sticks.contact(hit.x, hit.y, hit.z, hit.grade, hit.crate, stop);
+    // The word lands on the frozen frame, not after it.
+    if (hit.crate) readout('SKY HIGH', '', 'pure', onScreen(hit.x, hit.y, hit.z));
+    else readout(GRADE_WORD[hit.grade], hit.mult > 1 ? `Combo ×${hit.mult.toFixed(1)}` : hit.grade === 'sliced' ? 'Weak and wide' : '', hit.grade === 'perfect' ? 'pure' : hit.grade, onScreen(hit.x, hit.y, hit.z), hit.err);
+    renderCombo();
+    const pred = round.prediction;
+    if (pred && !hit.crate) sticks.showArc({ pts: pred.pts, end: pred.end, grade: hit.grade });
+    renderer.punch(hit.crate ? 4 : PUNCH[hit.grade]);
+    if (hit.grade === 'perfect' || hit.crate) {
+      app.play('stickCrack', Math.min(1, (hit.combo - 1) / 4));
+      app.play('pure', 1);
+      app.play('sweet');
+      app.buzz([18, 20, 26]);
+      flash('rgba(255,246,214,0.42)');
+      svg.classList.add('perfect');
+      if (!calm()) slow(0.55, 0.38);
+    } else if (hit.grade === 'good') {
+      app.play('stickCrack', Math.min(1, (hit.combo - 1) / 4));
+      app.play('thwack', 0.8);
+      app.buzz(14);
+    } else {
+      app.play('mishit', 1);
+      app.buzz(8);
+    }
+    return stop;
+  };
+
   let raf = 0;
   let last = performance.now();
   let acc = 0;
@@ -749,7 +866,7 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
     }
     const stopped = paused || held;
     let scale = stopped ? 0 : 1;
-    // The hit-stop: the world holds on the frame of contact, then the blast lands all at once.
+    // The hit-stop: the world holds on the frame of contact, then the rest lands all at once.
     if (hitStop > 0 && !stopped) {
       hitStop -= realDt;
       scale = 0;
@@ -772,16 +889,18 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
       acc -= DT;
       steps++;
       for (const e of round.events) if (e.t === 'hit') struck = e;
+      // The assisted swing goes on a fair moment, just inside GOOD: it never earns a perfect.
+      const s = round.current[0];
+      if (assist && s && round.canSwing && s.age >= s.th.tStar - T.swing.drive - (T.swing.perfect + T.swing.good) / 2) {
+        assist = false;
+        swing({});
+      }
     }
     if (steps >= 12) acc = 0;
     if (steps) {
       const batch = round.drain();
       if (struck) {
-        // Contact, at once: the crack, the white stick, the starburst. Pitch climbs with the streak.
-        const stop = calm() ? 0 : struck.crate ? 0.12 : HIT_STOP[struck.grade];
-        sticks.contact(struck.x, struck.y, struck.z, struck.grade, struck.crate, stop);
-        app.play('stickCrack', Math.min(1, (struck.streak - 1) / STREAK_CAP));
-        app.buzz(14);
+        const stop = contact(struck);
         if (stop > 0) {
           hitStop = stop;
           pending = batch;
@@ -791,17 +910,16 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
     }
     if (swingT > 0) swingT -= realDt * scale;
 
-    // The collapse camera only ever leaves between throws, and the next call waits for it to be back.
-    const between = round.phase === 'gap' || round.phase === 'settle';
-    if (collapseWant && between && !calm() && !finale) {
-      collapseView = collapseWant;
-      collapseAt = now;
-      slow(Math.min(1.1, 0.3 + collapseWant.size / 220), Math.max(0.25, 0.5 - collapseWant.size / 500));
-    }
-    collapseWant = null;
-    if (collapseView && (now - collapseAt > 1900 || (round.world.activeDebris === 0 && now - collapseAt > 800))) collapseView = null;
-    round.hold = !!collapseView || (between && !calm() && !renderer.atTee());
-    el.classList.toggle('cam', !!collapseView || (finale && !calm()));
+    // The launcher's tell, beeped on the world clock: two low, one high, then it goes.
+    if (tellAt >= 0 && round.phase === 'telegraph') {
+      const beat = (round.world.time - tellAt) / (T.launcher.tell / 3);
+      while (beeps < 3 && beat >= beeps) {
+        app.play('tell', beeps === 2 ? 1 : 0.5);
+        beeps++;
+      }
+    } else if (round.phase !== 'telegraph') tellAt = -1;
+    if (round.phase === 'gap' || round.over) sticks.setZone(null);
+
     if (finale && finaleDone && now - finaleAt > 2400 && (round.world.settled || now - finaleAt > 9000)) {
       const done = finaleDone;
       finaleDone = null;
@@ -810,39 +928,40 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
 
     if (callUntil && round.world.time > callUntil) {
       callUntil = 0;
-      callL.classList.remove('on');
-      callR.classList.remove('on');
+      for (const n of [callLaunch, callL, callR]) n.classList.remove('on');
     }
-    const lead = round.phase === 'lead';
-    legend.classList.toggle('hidden', !lead);
-    el.classList.toggle('inspecting', lead);
-    // The first round ever: the two lines, until the first hit.
-    const teaching = houseIx === 0 && store.data.dynamite.taught === 0 && !round.over && !lead;
+    // The first rounds on the first house: the two lines, the timing one until the first hit.
+    const taught = store.data.dynamite.taught;
+    const teaching = houseIx === 0 && taught < 3 && !round.over && round.phase !== 'lead';
     coach.classList.toggle('hidden', !teaching);
     if (teaching) {
-      const step = drag ? 1 : 0;
+      const step = taught === 0 ? 0 : 1;
       coach.querySelectorAll('li').forEach((li, i) => li.classList.toggle('now', i === step));
     }
-    if (drag) drawAim();
+    renderBar();
 
     const tee = golferSpots(round.world.info, 1)[0] as { x: number; z: number };
+    const th = round.throwInPlay;
+    const zone = th ? zoneOf(th) : null;
+    const face = zone ? (Math.atan2(zone.x - tee.x, tee.z - zone.z) * 180) / Math.PI : 0;
+    const r = round.range;
     const view: ViewState = {
       phase: swingT > 0 ? 'flight' : 'aim',
       ball: 'driver',
-      yaw: drag || swingT > 0 ? (Math.atan2(aim.x - tee.x, tee.z - round.range.planeZ) * 180) / Math.PI : 0,
+      yaw: face,
       pitch: 10,
-      power: drag || swingT > 0 ? POWER : 0.1,
+      power: swingT > 0 ? (round.plan?.shot?.power ?? 1) : 0.1,
       prediction: null,
       guideFull: false,
       guideStretch: 0,
       golfers: 1,
-      inspect: lead ? loadMap : null,
+      inspect: null,
       zoom: false,
       pins: [],
       target: null,
-      collapse: collapseView,
+      collapse: null,
       finale: finale && !calm(),
-      dynamite: { trapX: round.range.trapX, planeZ: round.range.planeZ, ceiling: round.range.ceiling },
+      dynamite: { trapX: r.trapX, planeZ: r.planeZ, ceiling: r.ceiling, apex: { y: T.toss.lob.apex[1], z: (r.tee.z + r.frontZ) / 2 } },
     };
     renderer.update(realDt * scale, view);
     sticks.update(stopped ? 0 : hitStop > 0 ? realDt : realDt * scale, { frozen: hitStop > 0 });
@@ -850,7 +969,8 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
   };
 
   renderCard();
-  renderFuse();
+  renderCombo();
+  renderBar();
   raf = requestAnimationFrame(frame);
 
   // Automation hook for the look script and the smoke run.
@@ -859,26 +979,26 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
       return round;
     },
     renderer,
-    aim,
     /** Stops time in the world (and starts it again), with no pause sheet: frame-exact screenshots. */
     hold(on: boolean) {
       held = on;
     },
     swing,
     restart,
-    /** Where to hold the aimer right now to meet the stick in the air, or null. */
+    /** The stick age at which a perfect swing goes for the throw in the air, and its age now. */
     plan() {
-      const s = round.current.find((k) => k.alive && !k.loose);
-      return s ? intercept(s.th, s.age, POWER) : null;
+      const s = round.current[0];
+      return s && round.canSwing ? { at: s.th.tStar - T.swing.drive, age: s.age } : null;
     },
-    /** How far above the touch the aimer rides for a thumb at this screen size (px). */
-    get lift() {
-      return thumbLift(renderer.height || window.innerHeight);
+    /** The world yaw a flick (screen px, from a thumb at ox, oy) would aim at, for the throw in play. */
+    yawFor(ox: number, oy: number, dx: number, dy: number) {
+      const t = inPlay() ?? round.throwInPlay;
+      return t ? yawForFlick(t, ox, oy, dx, dy) : undefined;
     },
-    /** Where a point on the stick plane is on screen (CSS px), for driving the real pointer. */
-    screen: (x: number, y: number) => renderer.project(x, y, round.range.planeZ),
+    /** Where a world point is on screen (CSS px), for driving the real pointer. */
+    screen: (x: number, y: number, z: number) => renderer.project(x, y, z),
     get show() {
-      return { finale, hitStop, collapse: collapseView, landed: landed.size, modal };
+      return { finale, hitStop, modal, pct: shownPct };
     },
   };
 
@@ -895,6 +1015,7 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
       window.clearTimeout(failTimer);
       window.clearTimeout(captionTimer);
       window.clearTimeout(strikeTimer);
+      window.clearTimeout(trailTimer);
       cancelAnimationFrame(raf);
       window.removeEventListener('keydown', onKey);
       document.removeEventListener('visibilitychange', onHide);
