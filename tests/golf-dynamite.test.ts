@@ -1,28 +1,45 @@
 import { describe, expect, it } from 'vitest';
-import { apexBot, exactBot, neverBot, perfectBot, playRound } from '../src/golf/game/dynamite-bots';
+import { neverBot, perfectBot, playRound, tapBot } from '../src/golf/game/dynamite-bots';
 import { DYNAMITE, dynamiteDef, dynamiteSetup, dynamiteStars } from '../src/golf/game/dynamite';
-import { HOUSES, roofTotal } from '../src/golf/game/houses';
+import { HOUSES } from '../src/golf/game/houses';
 import type { StorageLike } from '../src/game/save';
 import { TAUGHT_HITS, GOLF_SAVE_KEY, GOLF_SAVE_VERSION, GolfStore, normalizeGolfSave } from '../src/golf/save';
-import { BALLS } from '../src/golf/sim/balls';
-import { DOUBLE_FROM, DRIVE_FAST, MIN_AIR, STICK_REACH, driveTime, intercept, makeDouble, makeThrow, pickKind, stickAt, type Throw, type ThrowKind } from '../src/golf/sim/dynamite';
-import { DynamiteRound } from '../src/golf/sim/dynamite-round';
+import { DYNAMITE_TUNING as T, comboMult, difficulty, gradeFor, makeThrow, pickKind, planSwing, stickAt, swipePower, trickFor, yawToHouse, zoneOf, type Throw, type ThrowKind } from '../src/golf/sim/dynamite';
+import { DynamiteRound, type RoundEvent } from '../src/golf/sim/dynamite-round';
 import { Rng } from '../src/golf/sim/math';
-import { PartState } from '../src/golf/sim/parts';
-import { DT, World, type SimEvent } from '../src/golf/sim/world';
+import { DT, type SimEvent } from '../src/golf/sim/world';
 
 const h1 = HOUSES[0]!;
 const h10 = HOUSES[9]!;
-const still = (x: number, y: number): Throw => ({ kind: 'lob', side: -1, x0: x, y0: y, vx: 0, vy: 0, g: 0, t1: 60, end: 60, vx2: 0, vy2: 0 });
-const KINDS: ThrowKind[] = ['lob', 'crosser', 'riser', 'skipper'];
+const AWAY: ThrowKind[] = ['lob', 'line', 'angled'];
 
-function run(w: World, seconds: number): SimEvent[] {
-  const out: SimEvent[] = [];
-  for (let i = 0; i < seconds / DT; i++) {
-    w.step();
-    out.push(...w.drainEvents());
+interface Log {
+  round: RoundEvent[];
+  sim: SimEvent[];
+}
+
+/** Steps a round until `done` says so (or `seconds` run out), keeping every event. */
+function play(round: DynamiteRound, done: (log: Log) => boolean, seconds = 30, log: Log = { round: [], sim: [] }): Log {
+  for (let i = 0; i < seconds / DT && !round.over; i++) {
+    round.step();
+    const d = round.drain();
+    log.round.push(...d.round);
+    log.sim.push(...d.sim);
+    if (done(log)) break;
   }
-  return out;
+  return log;
+}
+
+/** A round on a house with no lead, stepped to the moment its first toss leaves the arm. */
+function inFlight(h = h1, seed = 5): { round: DynamiteRound; th: Throw; log: Log } {
+  const round = new DynamiteRound(dynamiteSetup(h, seed, { lead: 0 }));
+  const log = play(round, () => round.phase === 'flight');
+  return { round, th: round.current[0]!.th, log };
+}
+
+/** Steps until the stick in play is `age` seconds out of the arm. */
+function until(round: DynamiteRound, age: number): void {
+  play(round, () => (round.current[0]?.age ?? 0) >= age - 1e-9);
 }
 
 describe('the throws', () => {
@@ -30,360 +47,407 @@ describe('the throws', () => {
     const range = new DynamiteRound(dynamiteSetup(h10, 1)).range;
     const deal = (seed: number): Throw[] => {
       const rng = new Rng(seed);
-      return Array.from({ length: 40 }, (_, i) => makeThrow(rng, pickKind(rng, 0.6, i / 39), i % 2 ? 1 : -1, range, 1));
+      return Array.from({ length: 40 }, (_, i) => makeThrow(rng, pickKind(rng, i / 39), i % 2 ? 1 : -1, range, 1));
     };
     expect(deal(7)).toEqual(deal(7));
     expect(deal(7)).not.toEqual(deal(8));
   });
 
-  it('stay in the air long enough to hit, at any tempo, on every house', () => {
+  it('go away from the golfer, from the launcher beside them, and come down through the ring at a hittable height', () => {
     for (const h of [h1, HOUSES[4]!, h10]) {
       const range = new DynamiteRound(dynamiteSetup(h, 1)).range;
       const rng = new Rng(3);
-      for (const kind of KINDS)
-        for (let i = 0; i < 60; i++) {
-          const th = makeThrow(rng, kind, i % 2 ? 1 : -1, range, 0.8 + rng.next() * 0.6);
-          expect(th.end, `${h.id} ${kind}`).toBeGreaterThanOrEqual(MIN_AIR - 1e-9);
-          // A full swing let go the moment the stick leaves the arm still leaves 0.7 s to choose in.
-          expect(th.end - DRIVE_FAST, `${h.id} ${kind}`).toBeGreaterThanOrEqual(0.7);
-          // It leaves from its own trap, crosses toward the other side and never leaves the lot.
-          expect(Math.sign(th.vx)).toBe(-th.side);
-          expect(Math.abs(stickAt(th, th.end).x)).toBeLessThan(15.5);
-          for (let t = 0; t < th.end; t += 0.05) expect(stickAt(th, t).y).toBeLessThanOrEqual(range.ceiling);
+      for (const kind of AWAY)
+        for (let i = 0; i < 40; i++) {
+          const tempo = 0.8 + rng.next() * 0.6;
+          const th = makeThrow(rng, kind, i % 2 ? 1 : -1, range, tempo);
+          const at = stickAt(th, th.tStar);
+          const band = T.toss[kind as 'lob' | 'line' | 'angled'].hit;
+          const msg = `${h.id} ${kind} ${tempo.toFixed(2)}`;
+          // It leaves the launcher, a stride to the golfer's right, and flies toward the house.
+          expect([th.x0, th.y0, th.z0], msg).toEqual([range.launcher.x, range.launcher.y, range.launcher.z]);
+          expect(range.launcher.x - range.tee.x, msg).toBeGreaterThan(1);
+          expect(th.vz, msg).toBeLessThan(0);
+          // At the perfect moment it is over the ring, on its way down, between knee and head height.
+          expect(at.z, msg).toBeCloseTo(range.zoneZ, 6);
+          expect(at.vy, msg).toBeLessThan(0);
+          expect(at.y, msg).toBeGreaterThanOrEqual(band[0] - 1e-6);
+          expect(at.y, msg).toBeLessThanOrEqual(band[1] + 1e-6);
+          // Never sooner than the floor, never above the camera's ceiling, and it lands after the ring.
+          expect(th.tStar, msg).toBeGreaterThanOrEqual(T.toss.minReach - 1e-9);
+          expect(th.end, msg).toBeGreaterThan(th.tStar + 0.1);
+          for (let t = 0; t < th.end; t += 0.05) expect(stickAt(th, t).y, msg).toBeLessThanOrEqual(range.ceiling);
         }
     }
   });
 
-  it('a skipper skips once off the lawn and a double crosses in the middle', () => {
+  it('the ring is as wide as the stick travels in the ball’s flight, so the shadow touches it on the perfect swing', () => {
+    const range = new DynamiteRound(dynamiteSetup(h1, 1)).range;
+    const rng = new Rng(9);
+    for (const kind of AWAY) {
+      const th = makeThrow(rng, kind, 1, range, 1);
+      const z = zoneOf(th);
+      const swingAt = stickAt(th, th.tStar - T.swing.drive);
+      expect(Math.hypot(swingAt.x - z.x, swingAt.z - z.z), kind).toBeCloseTo(z.ring, 2);
+    }
+  });
+
+  it('an angled launch veers to its own side; a crosser flies trap to trap and is met over the middle', () => {
     const range = new DynamiteRound(dynamiteSetup(h10, 1)).range;
-    const rng = new Rng(11);
-    const sk = makeThrow(rng, 'skipper', -1, range, 1);
-    expect(stickAt(sk, sk.t1 - 0.01).skipped).toBe(false);
-    expect(stickAt(sk, sk.t1 + 0.05).skipped).toBe(true);
-    expect(stickAt(sk, sk.t1 + 0.05).vy).toBeGreaterThan(0);
-    const [a, b] = makeDouble(rng, range, 1);
-    const t = Math.abs(a.x0 / a.vx);
-    expect(stickAt(a, t).x).toBeCloseTo(0, 6);
-    expect(stickAt(b, t).x).toBeCloseTo(0, 6);
-    expect(Math.abs(stickAt(a, t).y - stickAt(b, t).y)).toBeLessThan(STICK_REACH);
+    const rng = new Rng(4);
+    for (const side of [-1, 1] as const) {
+      for (let i = 0; i < 20; i++) {
+        const a = makeThrow(rng, 'angled', side, range, 1);
+        expect((stickAt(a, a.tStar).x - (range.tee.x + 0.55)) * side).toBeGreaterThan(T.toss.angled.wide[0] - 0.46);
+        const c = makeThrow(rng, 'crosser', side, range, 1);
+        expect(c.x0).toBeCloseTo(side * range.trapX, 6);
+        expect(Math.sign(c.vx)).toBe(-side);
+        expect(stickAt(c, c.tStar).x).toBeCloseTo(0, 6);
+        expect(c.z0).toBeCloseTo(range.planeZ, 6);
+      }
+    }
+  });
+
+  it('ramp: slow lobs first, then lines, angles and crossers; no tricks early', () => {
+    const rng = new Rng(2);
+    const count = (d: number): Record<ThrowKind, number> => {
+      const n: Record<ThrowKind, number> = { lob: 0, line: 0, angled: 0, crosser: 0, crate: 0 };
+      for (let i = 0; i < 400; i++) n[pickKind(rng, d)]++;
+      return n;
+    };
+    expect(count(0)).toEqual({ lob: 400, line: 0, angled: 0, crosser: 0, crate: 0 });
+    const late = count(1);
+    for (const k of ['line', 'angled', 'crosser'] as const) expect(late[k], k).toBeGreaterThan(40);
+    expect(late.lob).toBeLessThan(150);
+    for (let i = 0; i < 400; i++) expect(trickFor(rng, 0.3)).toEqual({ fake: false, dud: false });
+    let tricks = 0;
+    for (let i = 0; i < 400; i++) {
+      const t = trickFor(rng, 1);
+      tricks += +t.fake + +t.dud;
+    }
+    expect(tricks).toBeGreaterThan(40);
+    expect(difficulty(0, 0)).toBe(0);
+    expect(difficulty(1, 1)).toBeGreaterThan(difficulty(1, 0));
+  });
+
+  it('crossers in a round alternate sides, and every throw is called on the launcher before it flies', () => {
+    const round = new DynamiteRound({ ...dynamiteSetup(h10, 12, { lead: 0 }), throws: 30, target: 2 });
+    const log = play(round, () => false, 120);
+    const calls = log.round.filter((e): e is Extract<RoundEvent, { t: 'telegraph' }> => e.t === 'telegraph');
+    const crossers = calls.filter((e) => e.kind === 'crosser').map((e) => e.side);
+    expect(crossers.length).toBeGreaterThan(2);
+    crossers.forEach((s, i) => expect(s).toBe(i % 2 ? 1 : -1));
+    for (const c of calls) expect(c.launcher).toBe(c.kind !== 'crosser');
+    // A throw always follows its own call.
+    let open = 0;
+    for (const e of log.round) {
+      if (e.t === 'telegraph') open++;
+      if (e.t === 'throw') expect(open--).toBe(1);
+    }
   });
 });
 
 describe('the swing', () => {
-  it('passes through the planted spot at any power, in the promised time', () => {
-    for (const h of [h1, HOUSES[3]!, h10]) {
-      for (const power of [0, 0.4, 1]) {
-        for (const [x, y] of [[-6, 1], [0, 4], [5, 14]] as Array<[number, number]>) {
-          const round = new DynamiteRound(dynamiteSetup(h, 2));
-          const w = round.world;
-          w.toss(still(40, 40), round.range.planeZ);
-          const b = w.drive(x, y, power, round.range.planeZ);
-          let t = 0;
-          while (b.z > round.range.planeZ && t < 2) {
-            w.step();
-            t += DT;
-          }
-          expect(b.crossX, `${h.id} ${power}`).toBeCloseTo(x, 1);
-          expect(b.crossY, `${h.id} ${power}`).toBeCloseTo(y, 1);
-          expect(Math.abs(t - driveTime(power))).toBeLessThanOrEqual(DT + 1e-9);
-        }
-      }
-    }
-    expect(driveTime(1)).toBeCloseTo(0.28);
-    expect(driveTime(0)).toBeCloseTo(0.56);
+  const range = new DynamiteRound(dynamiteSetup(h1, 1)).range;
+  const th = makeThrow(new Rng(5), 'lob', 0, range, 1);
+  const perfectAge = th.tStar - T.swing.drive;
+  const S = T.swing;
+
+  it('grades by timing: PERFECT, GOOD, SLICED, then a whiff', () => {
+    expect(gradeFor(0)).toBe('perfect');
+    expect(gradeFor(-S.perfect)).toBe('perfect');
+    expect(gradeFor(S.perfect + 0.001)).toBe('good');
+    expect(gradeFor(-S.good)).toBe('good');
+    expect(gradeFor(S.good + 0.001)).toBe('sliced');
+    expect(gradeFor(-S.slice)).toBe('sliced');
+    expect(gradeFor(S.slice + 0.001)).toBeNull();
+    const whiff = planSwing(th, perfectAge + S.slice + 0.02, {}, range);
+    expect(whiff.hit).toBe(false);
+    expect(whiff.shot).toBeNull();
   });
 
-  it('never tunnels through a stick at top speed, wherever in the step the two meet', () => {
-    // House 10 has the longest drive: about 95 m/s at a full pull, most of a metre a step.
-    const probe = new DynamiteRound(dynamiteSetup(h10, 2));
-    const far = probe.world.drive(0, 6, 1, probe.range.planeZ);
-    expect(Math.hypot(far.vx, far.vy, far.vz) * DT).toBeGreaterThan(0.7);
-    expect(BALLS.driver.radius * 2).toBeLessThan(Math.hypot(far.vx, far.vy, far.vz) * DT);
-    let hits = 0;
-    let n = 0;
-    for (let lag = 0; lag < 12; lag++) {
-      for (const off of [0, 0.15, 0.4, STICK_REACH - 0.04]) {
-        const round = new DynamiteRound(dynamiteSetup(h10, 2));
-        const w = round.world;
-        // The stick crosses at 14 m/s; the ball is aimed where it will be, a little off its middle.
-        const th: Throw = { kind: 'crosser', side: -1, x0: -9, y0: 4, vx: 14, vy: 0, g: 0, t1: 9, end: 9, vx2: 0, vy2: 0 };
-        w.toss(th, round.range.planeZ);
-        // Start the swing part-way through a step's worth of stick travel, so the meeting falls anywhere inside a step.
-        for (let i = 0; i < 30; i++) w.step();
-        const lead = stickAt(th, 30 * DT + driveTime(1) + (lag / 12) * DT);
-        w.drive(lead.x, lead.y + off, 1, round.range.planeZ);
-        n++;
-        if (run(w, 0.6).some((e) => e.t === 'stickHit')) hits++;
-      }
-    }
-    expect(hits).toBe(n);
+  it('a tap goes straight on the perfect moment, pulls early and pushes late, wider the further off', () => {
+    const yaw = (off: number): number => planSwing(th, perfectAge + off, {}, range).shot!.yaw;
+    const straight = yawToHouse(stickAt(th, th.tStar).x, stickAt(th, th.tStar).z, range);
+    expect(yaw(0)).toBeCloseTo(straight, 6);
+    expect(yaw(-0.07)).toBeLessThan(straight - 2);
+    expect(yaw(0.07)).toBeGreaterThan(straight + 2);
+    expect(yaw(-0.09)).toBeLessThan(yaw(-0.06));
+    expect(yaw(0.13)).toBeGreaterThan(yaw(0.07) + 4);
   });
 
-  it('a wide ball goes past, reports where it crossed, and the intercept says where to aim', () => {
-    const round = new DynamiteRound(dynamiteSetup(h1, 2));
-    const w = round.world;
-    const th = makeThrow(new Rng(5), 'lob', -1, round.range, 1);
-    w.toss(th, round.range.planeZ);
-    run(w, 0.5);
-    const aim = intercept(th, 0.5, 1);
-    w.drive(aim.x + 2, aim.y, 1, round.range.planeZ);
-    const ev = run(w, 0.5);
-    expect(ev.some((e) => e.t === 'stickHit')).toBe(false);
-    const pass = ev.find((e) => e.t === 'pass');
-    expect(pass && pass.t === 'pass' && pass.x).toBeCloseTo(aim.x + 2, 1);
-  });
-});
-
-describe('the hit', () => {
-  it('grades by how close to the middle, and a clip goes off a beat later along the ball’s line', () => {
-    const grade = (off: number): { ev: SimEvent[]; w: World; plane: number } => {
-      const round = new DynamiteRound(dynamiteSetup(h1, 2));
-      const w = round.world;
-      w.toss(still(0, 9), round.range.planeZ);
-      w.drive(off, 9, 1, round.range.planeZ);
-      return { ev: run(w, 1.2), w, plane: round.range.planeZ };
-    };
-    const g = (off: number): string => {
-      const e = grade(off).ev.find((x) => x.t === 'stickHit');
-      return e && e.t === 'stickHit' ? e.grade : 'none';
-    };
-    expect(g(0.05)).toBe('dead');
-    expect(g(0.35)).toBe('solid');
-    expect(g(0.62)).toBe('clipped');
-    expect(g(0.9)).toBe('none');
-    const reach = (off: number): number => {
-      const b = grade(off).ev.find((x) => x.t === 'blast');
-      return b && b.t === 'blast' ? b.r : 0;
-    };
-    expect(reach(0.05)).toBeGreaterThan(reach(0.35));
-    expect(reach(0.35)).toBeGreaterThan(reach(0.62));
-    // A solid hit reaches twice as far as a gas bottle.
-    expect(reach(0.35)).toBeCloseTo(4.4, 5);
-    const clip = grade(0.62);
-    const hitAt = clip.ev.findIndex((e) => e.t === 'stickHit');
-    const blast = clip.ev.find((e) => e.t === 'blast');
-    expect(clip.ev.slice(0, hitAt + 1).some((e) => e.t === 'blast')).toBe(false);
-    // Knocked toward the house before it goes.
-    expect(blast && blast.t === 'blast' && blast.z).toBeLessThan(clip.plane - 0.5);
+  it('a swipe sets the line (clamped to the house) and its speed sets the power', () => {
+    const at = stickAt(th, th.tStar);
+    const straight = yawToHouse(at.x, at.z, range);
+    expect(planSwing(th, perfectAge, { yaw: straight + 11, power: 1 }, range).shot!.yaw).toBeCloseTo(straight + 11, 6);
+    expect(planSwing(th, perfectAge, { yaw: straight - 80, power: 1 }, range).shot!.yaw).toBeCloseTo(straight - S.maxYaw, 6);
+    expect(swipePower(0)).toBe(S.minPower);
+    expect(swipePower(S.swipeHard + 1)).toBe(1);
+    expect(swipePower(1.6)).toBeGreaterThan(swipePower(1.2));
+    const soft = planSwing(th, perfectAge, { yaw: straight, power: 0.3 }, range).shot!;
+    const hard = planSwing(th, perfectAge, { yaw: straight, power: 1 }, range).shot!;
+    expect(hard.speed).toBeGreaterThan(soft.speed);
+    expect(hard.pen).toBeGreaterThan(soft.pen);
   });
 
-  it('a harder hit and a longer streak make a bigger blast', () => {
-    const r = (power: number, boost: number): number => {
-      const round = new DynamiteRound(dynamiteSetup(h1, 2));
-      const w = round.world;
-      w.stickBoost = boost;
-      w.toss(still(0, 9), round.range.planeZ);
-      w.drive(0.3, 9, power, round.range.planeZ);
-      const b = run(w, 1).find((x) => x.t === 'blast');
-      return b && b.t === 'blast' ? b.r : 0;
-    };
-    expect(r(1, 1)).toBeGreaterThan(r(0.2, 1));
-    expect(r(1, 1.2)).toBeGreaterThan(r(1, 1));
-  });
-
-  it('chains: a blast lights the sticks and the gas bottles in reach, and a bottle lights a stick', () => {
-    const round = new DynamiteRound(dynamiteSetup(h10, 2));
-    const w = round.world;
-    const bottle = w.parts.find((p) => p.volatile && p.z > 0)!;
-    const z = round.range.planeZ;
-    // One stick over the bottle, a second in reach of the first, a third only in reach of the bottle.
-    w.toss(still(bottle.x + 1.5, 2.6), z);
-    w.toss(still(bottle.x + 4.5, 4.5), z);
-    w.toss(still(bottle.x - 1.2, 0.5), z);
-    w.drive(bottle.x + 1.5, 2.6, 1, z);
-    const ev = run(w, 1.5);
-    const blasts = ev.filter((e) => e.t === 'blast');
-    expect(blasts.filter((e) => e.t === 'blast' && e.stick !== undefined)).toHaveLength(3);
-    expect(blasts.some((e) => e.t === 'blast' && e.stick === undefined)).toBe(true);
-    expect(bottle.state).not.toBe(PartState.Intact);
-    // After a short fuse, not all at once.
-    const first = ev.findIndex((e) => e.t === 'blast');
-    expect(ev.slice(first + 1).findIndex((e) => e.t === 'blast')).toBeGreaterThan(0);
-    expect(w.activeSticks).toBe(0);
-  });
-
-  it('a miss carries on into the house: a patch like a standard ball, and never a blast', () => {
-    const round = new DynamiteRound(dynamiteSetup(h1, 2));
-    const w = round.world;
-    w.toss(still(-7, 12), round.range.planeZ);
-    w.drive(2.4, 2.2, 1, round.range.planeZ);
-    const ev = run(w, 3);
-    expect(ev.some((e) => e.t === 'blast')).toBe(false);
-    expect(ev.some((e) => e.t === 'pass')).toBe(true);
-    const broke = ev.filter((e) => e.t === 'break' && e.cause === 'ball').length;
-    expect(broke).toBeGreaterThanOrEqual(1);
-    // The same wall from a Classic standard ball at a good pull, for scale.
-    const classic = new World(dynamiteSetup(h1, 2).spec, dynamiteSetup(h1, 2).yard, 2);
-    classic.launch({ ball: 'standard', yaw: 6.5, pitch: 9, power: 0.85 });
-    const ref = run(classic, 3).filter((e) => e.t === 'break' && e.cause === 'ball').length;
-    expect(ref).toBeGreaterThanOrEqual(1);
-    expect(broke).toBeLessThanOrEqual(ref * 3 + 4);
-  });
-
-  it('an unhit stick is a dud: no blast, nothing broken', () => {
-    const round = new DynamiteRound(dynamiteSetup(h1, 2));
-    const w = round.world;
-    w.toss(makeThrow(new Rng(4), 'lob', -1, round.range, 1), round.range.planeZ);
-    const ev = run(w, 5);
-    expect(ev.filter((e) => e.t === 'dud')).toHaveLength(1);
-    expect(ev.some((e) => e.t === 'blast' || e.t === 'break')).toBe(false);
+  it('the sweet spot: PERFECT is a flat rocket that punches deep, SLICED is a weak lob that comes down short', () => {
+    const shot = (off: number) => planSwing(th, perfectAge + off, { yaw: 0, power: 1 }, range).shot!;
+    const p = shot(0);
+    const g = shot(0.07);
+    const s = shot(0.14);
+    expect([p.grade, g.grade, s.grade]).toEqual(['perfect', 'good', 'sliced']);
+    expect(p.pitch).toBeLessThan(g.pitch);
+    expect(g.pitch).toBeLessThan(s.pitch);
+    expect(p.speed).toBeGreaterThan(g.speed);
+    expect(p.pen).toBeGreaterThan(g.pen * 1.5);
+    expect(s.pen).toBeLessThan(0.5);
+    // A slice also strays: wider than any good hit gets.
+    expect(Math.abs(s.yaw)).toBeGreaterThan(Math.abs(g.yaw) + 4);
   });
 });
 
 describe('the round', () => {
   it('is the same round for the same seed and the same swings', () => {
-    const a = playRound(dynamiteSetup(HOUSES[2]!, 42), perfectBot);
-    const b = playRound(dynamiteSetup(HOUSES[2]!, 42), perfectBot);
-    expect(a).toEqual(b);
-    expect(playRound(dynamiteSetup(HOUSES[2]!, 44), perfectBot)).not.toEqual(a);
+    const go = (): Played => {
+      const r = playRound(dynamiteSetup(HOUSES[2]!, 77), perfectBot, 3);
+      return { win: r.win, used: r.used, stats: r.stats };
+    };
+    expect(go()).toEqual(go());
   });
 
-  it('an exact intercept hits every throw, on the first house and the last', () => {
-    for (const h of [h1, h10]) {
-      for (const seed of [1, 2, 3]) {
-        // A job that cannot be finished, so the whole budget is thrown.
-        const r = playRound({ ...dynamiteSetup(h, seed), need: 99 }, exactBot);
-        expect(r.stats.hits, `${h.id} seed ${seed}`).toBe(r.stats.throws);
-        expect(r.stats.throws).toBe(DYNAMITE[h.id]!.throws);
-      }
+  it('the launcher gives its tell first: no swing until the stick leaves the arm, and one swing per throw', () => {
+    const round = new DynamiteRound(dynamiteSetup(h1, 5, { lead: 0 }));
+    play(round, () => round.phase === 'telegraph');
+    expect(round.canSwing).toBe(false);
+    expect(round.swing()).toBeNull();
+    const log = play(round, () => round.phase === 'flight');
+    expect(log.round.some((e) => e.t === 'throw')).toBe(true);
+    expect(round.world.time).toBeCloseTo(T.launcher.tell, 1);
+    expect(round.canSwing).toBe(true);
+    expect(round.swing()).not.toBeNull();
+    expect(round.canSwing).toBe(false);
+    expect(round.swing()).toBeNull();
+  });
+
+  it('a flick steers the shot until the ball meets the stick, and not after; timing stays what it was', () => {
+    const { round, th } = inFlight();
+    until(round, th.tStar - T.swing.drive);
+    const first = round.swing({ yaw: -8, power: 1 })!;
+    expect(first.grade).toBe('perfect');
+    const steered = round.steer({ yaw: 6, power: 0.9 })!;
+    expect(steered.err).toBe(first.err);
+    expect(steered.shot!.yaw).toBeCloseTo(6, 6);
+    play(round, (l) => l.round.some((e) => e.t === 'hit'));
+    expect(round.steer({ yaw: -12, power: 1 })).toBeNull();
+    expect(round.plan!.shot!.yaw).toBeCloseTo(6, 6);
+  });
+
+  it('a tap is timed from the touch, not the lift', () => {
+    const a = inFlight();
+    const b = inFlight();
+    const touch = a.th.tStar - T.swing.drive - 0.02;
+    until(a.round, touch);
+    until(b.round, touch + 0.06);
+    const now = a.round.swing({})!;
+    const lifted = b.round.swing({}, 0.06)!;
+    // The same swing, to the step.
+    expect(Math.abs(lifted.err - now.err)).toBeLessThanOrEqual(DT + 1e-9);
+    expect(lifted.grade).toBe(now.grade);
+  });
+
+  it('a line on a weak point is aimed at it: the shot goes in at its height and depth', () => {
+    const round = new DynamiteRound(dynamiteSetup(h1, 5));
+    const r = round.range;
+    const at = { x: r.tee.x + 0.55, z: r.zoneZ };
+    expect(round.world.weak.length).toBe(DYNAMITE.h1!.weak);
+    for (const w of round.world.weak) {
+      const yaw = (Math.atan2(w.x - at.x, at.z - w.z) * 180) / Math.PI;
+      expect(round.aimPoint(at.x, at.z, yaw), w.kind).toEqual({ y: w.y, depth: Math.max(0.1, r.wallZ - w.z) });
+      // Off every line, it is not aimed at anything in particular.
+      expect(round.aimPoint(at.x, at.z, 89).depth).toBeUndefined();
     }
   });
 
-  it('throws alternate strictly left and right, each called before it flies', () => {
-    const round = new DynamiteRound({ ...dynamiteSetup(h1, 9), need: 99 });
-    const sides: number[] = [];
-    let called = 0;
-    let lastCall = 0;
-    while (!round.over) {
+  it('a perfect, hard flick at the deep tank blows it from inside: weak point, depth bonus, a big jump on the bar', () => {
+    const { round, th } = inFlight(h1, 5);
+    const tank = round.world.weak.find((w) => w.kind === 'tank')!;
+    const at = stickAt(th, th.tStar);
+    until(round, th.tStar - T.swing.drive);
+    round.swing({ yaw: (Math.atan2(tank.x - at.x, at.z - tank.z) * 180) / Math.PI, power: 1 });
+    const log = play(round, (l) => l.round.some((e) => e.t === 'telegraph'), 8);
+    expect(log.round.find((e) => e.t === 'hit')).toMatchObject({ grade: 'perfect', combo: 1 });
+    expect(log.round.find((e) => e.t === 'weak')).toMatchObject({ kind: 'tank' });
+    const deep = log.round.find((e): e is Extract<RoundEvent, { t: 'deep' }> => e.t === 'deep');
+    expect(deep?.inside).toBe(true);
+    expect(deep!.depth).toBeGreaterThan(0.3);
+    expect(tank.alive).toBe(false);
+    expect(round.stats).toMatchObject({ hits: 1, perfect: 1, inside: 1, weak: 1 });
+    expect(round.world.demolition()).toBeGreaterThan(0.25);
+  });
+
+  it('the swing decides where it goes off: flicked left it blows left, flicked right it blows right', () => {
+    const where = (yaw: number): number => {
+      const { round, th } = inFlight(h1, 8);
+      // Knock the weak points out of play so nothing locks the line.
+      for (const w of round.world.weak) w.alive = false;
+      until(round, th.tStar - T.swing.drive);
+      round.swing({ yaw, power: 1 });
+      const log = play(round, (l) => l.sim.some((e) => e.t === 'blast' && e.stick !== undefined), 6);
+      return (log.sim.find((e) => e.t === 'blast' && e.stick !== undefined) as { x: number }).x;
+    };
+    const left = where(-14);
+    const right = where(14);
+    expect(left).toBeLessThan(-1);
+    expect(right).toBeGreaterThan(1);
+  });
+
+  it('every hit moves the bar, even a near miss; the bar never goes back', () => {
+    const round = new DynamiteRound(dynamiteSetup(HOUSES[3]!, 21, { lead: 0 }));
+    const rng = new Rng(4);
+    let last = 0;
+    let plan: ReturnType<typeof tapBot.plan> = null;
+    let hits = 0;
+    let wasHit = false;
+    while (!round.over && round.world.time < 90) {
       round.step();
       for (const e of round.drain().round) {
+        if (e.t === 'throw') plan = (hits % 2 ? perfectBot : tapBot).plan(round, rng);
         if (e.t === 'telegraph') {
-          called++;
-          lastCall = round.world.time;
+          // Each throw that was hit moved the bar before the next call.
+          if (wasHit) expect(round.world.demolition()).toBeGreaterThan(last + 0.01);
+          last = round.world.demolition();
+          wasHit = false;
         }
-        if (e.t === 'throw') {
-          sides.push(e.side);
-          expect(round.world.time - lastCall).toBeGreaterThanOrEqual(0.6 - DT);
+        if (e.t === 'hit') {
+          hits++;
+          wasHit = true;
         }
       }
+      expect(round.world.demolition()).toBeGreaterThanOrEqual(last - 1e-9);
+      const s = round.current[0];
+      if (plan && s && round.canSwing && s.age >= plan.at) {
+        round.swing(plan.input);
+        plan = null;
+      }
     }
-    expect(called).toBe(sides.length);
-    expect(sides).toEqual(sides.map((_, i) => (i % 2 ? 1 : -1)));
+    expect(hits).toBeGreaterThan(2);
   });
 
-  it('builds a streak, throws a double from streak three, and a miss resets it', () => {
-    const round = new DynamiteRound({ ...dynamiteSetup(h10, 5), need: 99 });
-    const seen: Array<{ double: boolean; streak: number }> = [];
-    let missNext = false;
-    let after = -1;
-    while (!round.over && seen.length < 7) {
+  it('combo: every GOOD-or-better hit in a row multiplies; a miss resets it', () => {
+    expect([1, 2, 3, 4, 5, 9].map(comboMult)).toEqual([1, 1.2, 1.4, 1.7, 2, 2]);
+    const round = new DynamiteRound({ ...dynamiteSetup(h1, 5, { lead: 0 }), target: 2, throws: 5 });
+    const combos: number[] = [];
+    let n = 0;
+    while (!round.over && round.world.time < 60) {
       round.step();
       for (const e of round.drain().round) {
-        if (e.t === 'throw') {
-          seen.push({ double: e.double, streak: round.streak });
-          missNext = seen.length === 5;
-        }
-        if (e.t === 'miss') after = round.streak;
+        if (e.t === 'hit') combos.push(e.combo);
+        if (e.t === 'unhit') combos.push(round.combo);
       }
       const s = round.current[0];
-      if (s && round.canSwing && s.age > 0.4) {
-        const aim = intercept(s.th, s.age, 1);
-        if (round.double) {
-          const o = round.current[1]!;
-          const t = Math.abs(s.th.x0 / s.th.vx);
-          if (s.age < t - driveTime(1)) continue;
-          round.swing(0, (stickAt(s.th, t).y + stickAt(o.th, t).y) / 2, 1);
-        } else round.swing(aim.x + (missNext ? 3 : 0), aim.y, 1);
+      // Perfect on throws 1, 2 and 4; throw 3 goes by.
+      if (s && round.canSwing && round.thrown !== 3 && s.age >= s.th.tStar - T.swing.drive) {
+        round.swing({});
+        n++;
       }
     }
-    expect(seen.slice(0, 3).every((x) => !x.double)).toBe(true);
-    expect(seen[3]).toEqual({ double: true, streak: DOUBLE_FROM });
-    // Never two doubles running, and the swing at the crossing took both sticks.
-    expect(seen[4]!.double).toBe(false);
-    expect(seen[4]!.streak).toBe(DOUBLE_FROM + 1);
-    expect(after).toBe(0);
-    expect(seen[5]).toEqual({ double: false, streak: 0 });
-    expect(round.stats.chain).toBeGreaterThanOrEqual(2);
+    expect(n).toBeGreaterThanOrEqual(3);
+    expect(combos.slice(0, 4)).toEqual([1, 2, 0, 1]);
   });
 
-  it('only one swing per throw, and none with nothing in the air', () => {
-    const round = new DynamiteRound(dynamiteSetup(h1, 5));
-    expect(round.swing(0, 5, 1)).toBe(false);
-    while (round.phase !== 'flight') round.step();
-    expect(round.swing(8, 20, 1)).toBe(true);
-    expect(round.swing(0, 5, 1)).toBe(false);
-    expect(round.world.balls).toHaveLength(1);
+  it('an unhit stick lands, smokes and burns out on the lawn; the next throw is called', () => {
+    const { round, log } = inFlight(h1, 5);
+    const stick = round.world.sticks[0]!;
+    play(round, (l) => l.sim.some((e) => e.t === 'out'), 12, log);
+    expect(log.sim.find((e) => e.t === 'out')).toMatchObject({ stick: stick.id, dud: false });
+    // The round does not wait for it to burn out: the next call comes a beat after it lands.
+    expect(log.round.filter((e) => e.t === 'telegraph').length).toBe(2);
+    expect(log.sim.some((e) => e.t === 'blast')).toBe(false);
+    expect(log.round.some((e) => e.t === 'unhit')).toBe(true);
+    expect(round.world.demolition()).toBe(0);
   });
 
-  it('out of throws short of the job is a fail; the bot that never swings fails every house', () => {
+  it('a dud let go is given back; a fake swung at is a whiff that breaks the combo', () => {
+    const round = new DynamiteRound(dynamiteSetup(h1, 5, { lead: 0 }));
+    play(round, () => round.phase === 'telegraph');
+    round.throwInPlay!.dud = true;
+    const log = play(round, (l) => l.round.some((e) => e.t === 'free'), 12);
+    expect(log.round.some((e) => e.t === 'free')).toBe(true);
+    expect(round.thrown).toBe(0);
+    expect(log.sim.some((e) => e.t === 'blast')).toBe(false);
+
+    const faked = new DynamiteRound(dynamiteSetup(h1, 5, { lead: 0 }));
+    play(faked, () => faked.phase === 'telegraph');
+    Object.assign(faked, { fakeNext: true, combo: 2 });
+    const f = play(faked, () => faked.phase === 'fake');
+    expect(f.round.some((e) => e.t === 'fake')).toBe(true);
+    expect(faked.canSwing).toBe(true);
+    expect(faked.swing({})!.hit).toBe(false);
+    expect(faked.combo).toBe(0);
+    const after = play(faked, () => faked.phase === 'flight');
+    expect(after.round.some((e) => e.t === 'throw')).toBe(true);
+    // The real launch after a fake has already had its swing.
+    expect(faked.canSwing).toBe(false);
+  });
+
+  it('the job done throws the crate: hit it for fireworks, let it go and the house still comes down', () => {
+    const hit = playRound(dynamiteSetup(h1, 3), perfectBot);
+    expect(hit.win).toBe(true);
+    expect(hit.fireworks).toBe(true);
+    const lazy = { name: 'skips-crate', plan: (r: DynamiteRound, rng: Rng) => (r.crate ? null : perfectBot.plan(r, rng)) };
+    const missed = playRound(dynamiteSetup(h1, 3), lazy);
+    expect(missed.win).toBe(true);
+    expect(missed.fireworks).toBe(false);
+    expect(missed.used).toBe(hit.used);
+  });
+});
+
+interface Played {
+  win: boolean;
+  used: number;
+  stats: unknown;
+}
+
+describe('down the street', () => {
+  it('a perfect player clears every house inside par; a player who never swings clears none', () => {
     for (const h of HOUSES) {
-      const r = playRound(dynamiteSetup(h, 3), neverBot);
-      expect(r.win, h.id).toBe(false);
-      expect(r.used).toBe(DYNAMITE[h.id]!.throws);
-      expect(r.stats.hits).toBe(0);
-    }
-  });
-
-  it('the job done inside the budget throws the crate: hit it for fireworks, miss it and the house still comes down', () => {
-    for (const hit of [true, false]) {
-      const round = new DynamiteRound(dynamiteSetup(h1, 12));
-      let crate = false;
-      let end: boolean | undefined;
-      let plan: ReturnType<typeof perfectBot.plan> = null;
-      const rng = new Rng(1);
-      while (!round.over) {
-        round.step();
-        for (const e of round.drain().round) {
-          if (e.t === 'throw') {
-            if (e.crate) crate = true;
-            plan = e.crate && !hit ? null : perfectBot.plan(round, rng);
-          }
-          if (e.t === 'end') end = e.win;
-        }
-        const s = round.current[0];
-        if (plan && s && round.canSwing && s.age >= plan.meet - driveTime(plan.power)) {
-          round.swing(plan.x, plan.y, plan.power);
-          plan = null;
-        }
+      for (const seed of [1, 2]) {
+        const r = playRound(dynamiteSetup(h, seed * 101), perfectBot, seed);
+        expect(r.win, `${h.id} seed ${seed}`).toBe(true);
+        expect(r.used, `${h.id} seed ${seed}`).toBeLessThanOrEqual(dynamiteDef(h).par);
       }
-      expect(crate).toBe(true);
-      expect(end).toBe(true);
-      expect(round.fireworks).toBe(hit);
-      expect(round.thrown).toBeLessThanOrEqual(DYNAMITE.h1!.throws);
-      // letGo has run: the rest of the house is on its way down.
-      expect(round.world.condemned.size).toBeGreaterThan(0);
-      for (let i = 0; i < 6 / DT; i++) round.step();
-      expect(round.roof.down).toBe(round.roof.total);
+      expect(playRound(dynamiteSetup(h, 7), neverBot).win, h.id).toBe(false);
     }
   });
 
-  it('every house has a job its roof can give, and a par inside its budget', () => {
+  it('aiming pays: flicking at weak points beats tapping straight at the house', () => {
+    let aimed = 0;
+    let tapped = 0;
+    for (const h of [HOUSES[2]!, HOUSES[5]!])
+      for (const seed of [1, 2, 3]) {
+        const setup = { ...dynamiteSetup(h, seed * 31), throws: 16 };
+        aimed += playRound(setup, perfectBot).used;
+        tapped += playRound(setup, tapBot).used;
+      }
+    expect(aimed).toBeLessThan(tapped * 0.75);
+  });
+
+  it('every house has a budget above its par and 1 to 3 weak points', () => {
     for (const h of HOUSES) {
       const d = dynamiteDef(h);
-      expect(d.roof).toBeGreaterThan(0);
-      expect(d.roof).toBeLessThanOrEqual(roofTotal(h));
-      expect(d.par).toBeLessThan(d.throws);
-      expect(d.par).toBeGreaterThan(1);
+      expect(d.par, h.id).toBeLessThan(d.throws);
+      expect(d.weak, h.id).toBeGreaterThanOrEqual(1);
+      expect(d.weak, h.id).toBeLessThanOrEqual(3);
+      expect(d.target, h.id).toBeGreaterThan(0.3);
+      expect(d.target, h.id).toBeLessThan(0.8);
     }
   });
 
   it('stars: one for the job, two at par, three under it', () => {
-    const par = DYNAMITE.h3!.par;
-    expect(dynamiteStars(HOUSES[2]!, par + 2)).toBe(1);
-    expect(dynamiteStars(HOUSES[2]!, par)).toBe(2);
-    expect(dynamiteStars(HOUSES[2]!, par - 1)).toBe(3);
-  });
-
-  it('breaking sticks beside the walls beats breaking them at the top of the arc', () => {
-    let walls = 0;
-    let apex = 0;
-    for (const h of [HOUSES[3]!, HOUSES[6]!])
-      for (const seed of [1, 2, 3]) {
-        const setup = { ...dynamiteSetup(h, seed * 31), throws: 16 };
-        walls += playRound(setup, perfectBot).used;
-        apex += playRound(setup, apexBot).used;
-      }
-    expect(walls).toBeLessThan(apex * 0.75);
+    const par = dynamiteDef(h1).par;
+    expect(dynamiteStars(h1, par - 1)).toBe(3);
+    expect(dynamiteStars(h1, par)).toBe(2);
+    expect(dynamiteStars(h1, par + 1)).toBe(1);
   });
 });
 

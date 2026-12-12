@@ -67,7 +67,10 @@ export type Cue =
   | 'stickCrack'
   | 'dynamite'
   | 'dud'
-  | 'fullPull';
+  | 'fullPull'
+  | 'tell'
+  | 'clunk'
+  | 'sweet';
 
 /** Flavour for cues that vary: a charge type or a material. */
 export type Variant = 'small' | 'heavy' | 'directional' | 'shaped' | 'wood' | 'brick' | 'concrete' | 'steel';
@@ -451,6 +454,31 @@ export class AudioEngine {
         break;
       case 'fullPull':
         this.blip(1480, 0.03, 0.06, 0, 'triangle');
+        break;
+      case 'tell':
+        // The launcher's lamp: a hard little chirp on each blink. Strength 1 is the launch beat,
+        // a fifth up and a touch longer, so the ear knows which one to swing to.
+        {
+          const f = strength >= 1 ? 1320 : 880;
+          this.tone(f, strength >= 1 ? 0.11 : 0.07, 0.09, 0, 'square', f * 0.995);
+          this.tone(f * 2, 0.05, 0.03, 0, 'sine');
+          this.hit(0.012, 0.05, 3600, 'bandpass', 0, 3);
+        }
+        break;
+      case 'clunk':
+        // A fake: the arm jerks and hits its stop. Steel on steel, the spring buzzing, nothing leaves.
+        this.thud(140, 0.12, 0.42);
+        this.hit(0.04, 0.32, 1900, 'bandpass', 0, 2.2);
+        this.tone(96, 0.3, 0.12, 0.01, 'sawtooth', 88);
+        this.tone(611, 0.22, 0.05, 0.01, 'triangle', 590);
+        break;
+      case 'sweet':
+        // The sweet spot: a chord that rings out over the crack, bright and a little too pleased with itself.
+        this.blip(1318.5, 0.55, 0.07, 0, 'sine');
+        this.blip(1975.5, 0.5, 0.05, 0.015, 'sine');
+        this.blip(2637, 0.6, 0.045, 0.03, 'sine');
+        this.sub(70, 0.22, 0.34);
+        this.sweepNoise(0.22, 0.05, 3000, 9000, 0.25);
         break;
       case 'ping':
         // Superball off a hard surface: a bright rising ping.

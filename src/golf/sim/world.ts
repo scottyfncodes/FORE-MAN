@@ -1,5 +1,5 @@
 import { BALLS, type BallDef, type BallId } from './balls';
-import { CHAIN_FUSE, CLIP_FUSE, CLIP_SPEED, CRATE_CHARGE, CRATE_REACH, MISS_SPEED, REST_Y, STICK_REACH, chargeFor, driveTime, gradeFor, stickAt, type Charge, type Grade, type StickPose, type Throw } from './dynamite';
+import { CHAIN_FUSE, CRATE_CHARGE, CRATE_REACH, DRIVEN_R, DYNAMITE_TUNING, MISS_SPEED, STICK_REACH, chargeFor, depthMult, depthOf, stickAt, type Charge, type Grade, type Shot as StickShot, type StickPose, type Throw } from './dynamite';
 import { FOUNDATION_TOP, buildLevel, type HouseInfo, type HouseSpec, type YardSpec } from './house';
 import { MATERIALS } from './materials';
 import { DEG, Rng, clamp } from './math';
@@ -45,10 +45,14 @@ export type SimEvent =
   | { t: 'creak'; part: number }
   | { t: 'land'; part: number; speed: number; x: number; y: number; z: number }
   | { t: 'collapse'; count: number; x: number; y: number; z: number; roof: number; floor: number }
-  | { t: 'blast'; ball: number; x: number; y: number; z: number; r: number; stick?: number; grade?: Grade | 'lit' | 'crate' }
-  | { t: 'toss'; stick: number; side: -1 | 1; crate: boolean }
-  | { t: 'skip'; stick: number; x: number; z: number }
-  | { t: 'dud'; stick: number; x: number; z: number; crate: boolean }
+  | { t: 'blast'; ball: number; x: number; y: number; z: number; r: number; stick?: number; grade?: Grade | 'lit' | 'crate'; depth?: number; inside?: boolean; weak?: WeakKind }
+  | { t: 'toss'; stick: number; side: -1 | 0 | 1; crate: boolean; launcher: boolean }
+  | { t: 'dud'; stick: number; x: number; z: number; crate: boolean; inert: boolean }
+  /** A stick left on the lawn is spent: a live one's fuse burns out, a dud is just a dud. */
+  | { t: 'out'; stick: number; x: number; z: number; dud: boolean }
+  | { t: 'fizzle'; stick: number; x: number; y: number; z: number }
+  | { t: 'punch'; stick: number; part: number; x: number; y: number; z: number; glass: boolean }
+  | { t: 'weak'; kind: WeakKind; part: number; x: number; y: number; z: number }
   | { t: 'stickHit'; stick: number; ball: number; grade: Grade; x: number; y: number; z: number; power: number; crate: boolean }
   | { t: 'pass'; ball: number; x: number; y: number; z: number }
   | { t: 'enter'; ball: number; room: string }
@@ -122,13 +126,51 @@ export interface Ball {
   power: number;
   /** A drive (Dynamite Golf): the stick plane it was aimed at, where it crossed it, and whether it touched a stick. */
   planeZ?: number;
+  /** What a hit on a stick does with it (Dynamite Golf). */
+  shot?: StickShot;
   crossX?: number;
   crossY?: number;
   struck?: boolean;
   passed?: boolean;
 }
 
-/** A stick of dynamite in the air (or the whole crate). It touches nothing but balls and the lawn. */
+export type WeakKind = 'crack' | 'tank' | 'beam';
+
+/** A weak point of the house (Dynamite Golf): a stick going off right on it brings a lot down. */
+export interface WeakSpot {
+  kind: WeakKind;
+  part: number;
+  x: number;
+  y: number;
+  z: number;
+  /** How deep in the house it sits, 0 at the front wall, 1 at the back. */
+  depth: number;
+  alive: boolean;
+}
+
+/** Where a flight state is, for the driven-stick stepper and its dry run. */
+interface Flier {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  pen: number;
+  flown: number;
+  /** Seconds of flight before it goes off. */
+  life: number;
+  /** Where it last punched through: what it meets right there is the same hole, already paid for. */
+  holeX?: number;
+  holeY?: number;
+  holeZ?: number;
+}
+
+/**
+ * A stick of dynamite (or the whole crate). Tossed, it flies its throw and touches only balls and
+ * the lawn. Hit, it is driven: a projectile that punches through what it can and goes off on what
+ * it cannot. Unhit, it lies on the lawn live, and a blast near it sets it off.
+ */
 export interface Stick {
   id: number;
   th: Throw;
@@ -146,9 +188,20 @@ export interface Stick {
   py: number;
   pz: number;
   alive: boolean;
-  skipped: boolean;
-  /** Clipped by a ball: off its thrown path, tumbling free. */
-  loose: boolean;
+  /** Hit: flying free along the shot, no longer on its toss. */
+  driven: boolean;
+  /** What it can still punch through (driven). */
+  pen: number;
+  /** Seconds since it was hit (driven). */
+  flown: number;
+  /** Its fuse once driven: seconds of flight before it goes off. */
+  life: number;
+  /** Lying on the lawn: unhit, or a dud that thudded. A live one smokes there until its fuse burns out, and a blast near it can still set it off. */
+  grounded: boolean;
+  /** When it came down on the lawn (sim time). */
+  downAt: number;
+  /** No fuse: it never goes off. */
+  dud: boolean;
   /** When it goes off (sim time), or -1 while nothing has lit it. */
   fuse: number;
   /** What it goes off with, set by whatever lit it. */
@@ -289,9 +342,13 @@ export class World {
   /** Dynamite in the air (Dynamite Golf). Always empty in Classic. */
   sticks: Stick[] = [];
   private nextStick = 1;
-  /** Blast reach multiplier for a ball's hit on a stick: the round sets it from the streak. */
-  stickBoost = 1;
-  private pose: StickPose = { x: 0, y: 0, vx: 0, vy: 0, skipped: false, down: false };
+  /** The combo multiplier for the hit the ball in the air will make: the round sets it at the swing. */
+  comboMult = 1;
+  /** Weak points of the house (Dynamite Golf). */
+  weak: WeakSpot[] = [];
+  /** The house as depth sees it (Dynamite Golf): the front wall's face, its depth and size. */
+  dyn: { wallZ: number; depth: number; halfW: number; ridgeY: number; wallTop: number } | null = null;
+  private pose: StickPose = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, down: false };
   private resting = new Map<number, number[]>();
   private heights: Float32Array;
   private lastBlast = { x: 0, y: 0, z: 0, t: -10, r: 0 };
@@ -408,11 +465,12 @@ export class World {
    * stick plane exactly driveTime(power) after it leaves the tee, wherever the spot is. No drag,
    * no hook, no wind: fast, flat and straight.
    */
-  drive(tx: number, ty: number, power: number, planeZ: number): Ball {
+  drive(tx: number, ty: number, tz: number, T: number, shot?: StickShot): Ball {
     const def = BALLS.driver;
     const spot = golferSpots(this.info, 1)[0] as { x: number; z: number };
     const y0 = def.radius + 0.04;
-    const T = driveTime(power);
+    const planeZ = tz;
+    const power = shot?.power ?? 1;
     const vx = (tx - spot.x) / T;
     const vy = (ty - y0) / T + 0.5 * GRAVITY * T;
     const vz = (planeZ - spot.z) / T;
@@ -449,16 +507,17 @@ export class World {
       launchZ: spot.z,
       power,
       planeZ,
+      shot,
     };
     this.balls.push(b);
     return b;
   }
 
-  /** Throws a stick (or the crate) along a throw, in the plane at z. */
-  toss(th: Throw, z: number, crate = false): Stick {
-    const s: Stick = { id: this.nextStick++, th, crate, age: 0, x: th.x0, y: th.y0, z, vx: th.vx, vy: th.vy, vz: 0, px: th.x0, py: th.y0, pz: z, alive: true, skipped: false, loose: false, fuse: -1, charge: crate ? CRATE_CHARGE : chargeFor('lit', 1, 1), grade: crate ? 'crate' : 'lit', by: 0 };
+  /** Throws a stick (or the crate) along a throw. */
+  toss(th: Throw, crate = false): Stick {
+    const s: Stick = { id: this.nextStick++, th, crate, age: 0, x: th.x0, y: th.y0, z: th.z0, vx: th.vx, vy: th.vy, vz: th.vz, px: th.x0, py: th.y0, pz: th.z0, alive: true, driven: false, pen: 0, flown: 0, life: 0, grounded: false, downAt: 0, dud: th.dud, fuse: -1, charge: crate ? CRATE_CHARGE : chargeFor('lit', 1, 1), grade: crate ? 'crate' : 'lit', by: 0 };
     this.sticks.push(s);
-    this.events.push({ t: 'toss', stick: s.id, side: th.side, crate });
+    this.events.push({ t: 'toss', stick: s.id, side: th.side, crate, launcher: th.kind !== 'crosser' });
     return s;
   }
 
@@ -552,8 +611,8 @@ export class World {
     }
     this.pending.clear();
     this.condemned.clear();
-    // Dynamite still in the air: what is lit goes off, the rest is a dud.
-    for (const s of this.sticks) if (s.alive) s.fuse >= 0 ? this.setOff(s) : (s.alive = false);
+    // Dynamite still in the air: what is lit or driven goes off, the rest is a dud.
+    for (const s of this.sticks) if (s.alive) s.fuse >= 0 || s.driven ? this.setOff(s) : (s.alive = false);
     // Lit bottles go off now; one can light another, so keep going until none are left.
     for (let guard = 0; this.fuses.size && guard < 50; guard++) {
       const id = this.fuses.keys().next().value as number;
@@ -855,17 +914,17 @@ export class World {
    * One blast, whatever set it off: the Charge ball, a gas bottle or a stick of dynamite. Everything
    * within R takes damage that falls off with distance, (5.5 f² · core + 0.4 f) · scale with
    * f = 1 - d/R, and anything it knocks loose is thrown outward from here. Dynamite in reach is
-   * lit, so chains ripple.
+   * lit, the live sticks lying on the lawn included, so chains ripple.
    */
-  private blast(x: number, y: number, z: number, R: number, core: number, scale: number, src: Ball | undefined, skip: number, stick?: Stick): void {
+  private blast(x: number, y: number, z: number, R: number, core: number, scale: number, src: Ball | undefined, skip: number, stick?: Stick, meta?: { depth: number; inside: boolean; weak?: WeakKind }): void {
     const ball = src ? src.id : 0;
-    this.events.push(stick ? { t: 'blast', ball, x, y, z, r: R, stick: stick.id, grade: stick.grade } : { t: 'blast', ball, x, y, z, r: R });
+    this.events.push(stick ? { t: 'blast', ball, x, y, z, r: R, stick: stick.id, grade: stick.grade, depth: meta?.depth ?? 0, inside: meta?.inside ?? false, weak: meta?.weak } : { t: 'blast', ball, x, y, z, r: R });
     this.lastBlast = { x, y, z, t: this.time, r: R };
-    const deep = stick ? BLAST_CARRY : 1;
+    // Outside, the house is mostly behind the blast and depth counts for less; inside, it is all around.
+    const deep = stick && !meta?.inside ? DYNAMITE_TUNING.blast.outsideCarry : 1;
     for (const p of this.query(x - R, y - R, z - R / deep, x + R, y + R, z + R, [])) {
       if (p.soft || p.id === skip) continue;
       const bx = partBox(p);
-      // Dynamite is driven at the house: its blast carries forward, so depth behind it counts for less.
       const d = Math.hypot(Math.max(bx.minX - x, 0, x - bx.maxX), Math.max(bx.minY - y, 0, y - bx.maxY), Math.max(bx.minZ - z, 0, (z - bx.maxZ) * deep));
       if (d > R) continue;
       const f = 1 - d / R;
@@ -875,9 +934,10 @@ export class World {
       else this.damagePart(p, (5.5 * f * f * core + 0.4 * f) * scale, 'blast', ball, p.x, p.y, p.z, src);
     }
     for (const s of this.sticks) {
-      if (!s.alive || s === stick || Math.hypot(s.x - x, s.y - y, s.z - z) > R) continue;
+      if (s === stick || s.dud || !(s.alive || s.grounded) || Math.hypot(s.x - x, s.y - y, s.z - z) > R) continue;
       const at = this.time + CHAIN_FUSE + this.rng.next() * 0.06;
       if (s.fuse < 0 || at < s.fuse) s.fuse = at;
+      if (s.grounded) s.alive = true;
     }
     if (!stick) return;
     // Glass goes a little beyond the damage: the windows blow out of a wall that is still standing.
@@ -885,7 +945,7 @@ export class World {
     for (const p of this.query(x - G, y - G, z - G, x + G, y + G, z + G, [])) {
       if (p.mat !== 'glass' && p.mat !== 'tile') continue;
       const d = Math.hypot(p.x - x, p.y - y, p.z - z);
-      // And it lifts roof tiles from further off still, thinning with distance: a blast in the sky strips the roof and leaves it standing.
+      // And it lifts roof tiles from further off still, thinning with distance.
       if (p.mat === 'glass' ? d <= R * GLASS_BEYOND : d <= R * TILES_BEYOND && this.rng.next() < 1.15 - d / (R * TILES_BEYOND)) this.damagePart(p, 1, 'blast', ball, p.x, p.y, p.z);
     }
   }
@@ -899,60 +959,221 @@ export class World {
 
   // -------------------------------------------------------------- dynamite
 
-  /** Moves the sticks: along their thrown paths, or tumbling free once clipped. Lit ones go off on time. */
+  /** Moves the sticks: along their tosses, or driven once hit. Lit ones go off on time. */
   private stepSticks(dt: number): void {
     for (const s of this.sticks) {
+      if (s.grounded && !s.alive) {
+        // Left lying on the lawn: its fuse burns out and it is spent, so the lawn by the ring is
+        // clear for the next toss. Until then a blast near it can still set it off.
+        if (this.time - s.downAt > BURN_OUT) {
+          s.grounded = false;
+          this.events.push({ t: 'out', stick: s.id, x: s.x, z: s.z, dud: s.dud });
+        }
+        continue;
+      }
       if (!s.alive) continue;
       s.px = s.x;
       s.py = s.y;
       s.pz = s.z;
       s.age += dt;
-      if (s.loose) {
-        s.vy -= GRAVITY * dt;
-        s.x += s.vx * dt;
-        s.y += s.vy * dt;
-        s.z += s.vz * dt;
-        if (s.y < REST_Y) {
-          s.y = REST_Y;
-          s.vy = Math.abs(s.vy) * 0.35;
-          s.vx *= 0.6;
-          s.vz *= 0.6;
+      if (s.grounded) {
+        // A live stick on the lawn, lit by a blast: it goes off where it lies.
+        if (s.fuse >= 0 && this.time >= s.fuse) this.setOff(s);
+        continue;
+      }
+      if (s.driven) {
+        if (this.fly(s, dt, null, s) !== 'fly') this.setOff(s);
+        continue;
+      }
+      const p = stickAt(s.th, s.age, this.pose);
+      s.x = p.x;
+      s.y = p.y;
+      s.z = p.z;
+      s.vx = p.vx;
+      s.vy = p.vy;
+      s.vz = p.vz;
+      if (p.down) {
+        if (s.fuse >= 0) this.setOff(s);
+        else {
+          // Unhit: it thuds down and lies there. A live one can still be set off by a blast near it.
+          s.alive = false;
+          s.grounded = !s.crate;
+          s.downAt = this.time;
+          this.events.push({ t: 'dud', stick: s.id, x: s.x, z: s.z, crate: s.crate, inert: s.dud });
         }
-      } else {
-        const p = stickAt(s.th, s.age, this.pose);
-        s.x = p.x;
-        s.y = p.y;
-        s.vx = p.vx;
-        s.vy = p.vy;
-        if (p.skipped && !s.skipped) {
-          s.skipped = true;
-          this.events.push({ t: 'skip', stick: s.id, x: s.th.x0 + s.th.vx * s.th.t1, z: s.z });
-        }
-        if (p.down) {
-          // Lit on the way down, it still goes off. Otherwise it is a dud: a thud and a puff of dust.
-          if (s.fuse >= 0) this.setOff(s);
-          else {
-            s.alive = false;
-            this.events.push({ t: 'dud', stick: s.id, x: s.x, z: s.z, crate: s.crate });
-          }
-          continue;
-        }
+        continue;
       }
       if (s.fuse >= 0 && this.time >= s.fuse) this.setOff(s);
     }
   }
 
+  /** What punching through a part costs a driven stick. Infinity: it stops there. */
+  private penCost(p: Part): number {
+    if (p.volatile || !Number.isFinite(p.hp0) || p.kind === 'foundation') return Infinity;
+    // A weak point takes the stick: it goes off right on it.
+    if (this.weak.some((w) => w.alive && w.part === p.id)) return Infinity;
+    if (p.knock) return 0.1;
+    const P = DYNAMITE_TUNING.pen as Record<string, number>;
+    return P[p.kind] ?? P.other ?? 0.7;
+  }
+
+  /**
+   * One step of a driven stick (or of its dry run, with `gone` holding what the dry run has punched
+   * through): gravity, then sub-steps short enough that it cannot pass through a wall unnoticed.
+   * Through what it can afford, punching a hole; stopped by what it cannot, by the lawn, or by
+   * its fuse. Returns how the step ended.
+   */
+  private fly(f: Flier, dt: number, gone: Set<number> | null, stick?: Stick): 'fly' | 'stop' | 'ground' | 'fuse' {
+    const n = Math.max(1, Math.ceil((Math.hypot(f.vx, f.vy, f.vz) * dt) / 0.1));
+    const h = dt / n;
+    const r = DRIVEN_R;
+    for (let i = 0; i < n; i++) {
+      f.vy -= GRAVITY * h;
+      f.x += f.vx * h;
+      f.y += f.vy * h;
+      f.z += f.vz * h;
+      f.flown += h;
+      if (f.y <= r) {
+        f.y = r;
+        return 'ground';
+      }
+      let best: Contact | null = null;
+      for (const p of this.query(f.x - r, f.y - r, f.z - r, f.x + r, f.y + r, f.z + r, this.tmp)) {
+        if (!p.solid || p.soft || gone?.has(p.id)) continue;
+        const c = sphereBox(p, f.x, f.y, f.z, r);
+        if (c && (!best || c.depth > best.depth)) best = c;
+      }
+      if (best) {
+        const same = f.holeX !== undefined && Math.hypot(best.px - f.holeX, best.py - (f.holeY as number), best.pz - (f.holeZ as number)) < SAME_HOLE;
+        const raw = this.penCost(best.part);
+        const cost = same && Number.isFinite(raw) ? 0 : raw;
+        if (f.pen < cost) {
+          // Stopped: it goes off against the face it hit.
+          f.x = best.px + best.nx * r * 0.5;
+          f.y = best.py + best.ny * r * 0.5;
+          f.z = best.pz + best.nz * r * 0.5;
+          return 'stop';
+        }
+        f.pen -= cost;
+        const glass = best.part.kind === 'glass';
+        this.hole(best, gone, stick);
+        if (!glass && !same) {
+          f.holeX = best.px;
+          f.holeY = best.py;
+          f.holeZ = best.pz;
+          const k = DYNAMITE_TUNING.pen.slow;
+          f.vx *= k;
+          f.vy *= k;
+          f.vz *= k;
+        }
+      }
+      if (f.flown >= f.life) return 'fuse';
+    }
+    return 'fly';
+  }
+
+  /** A driven stick punches through: the part it hit and what is right around it go. */
+  private hole(c: Contact, gone: Set<number> | null, stick?: Stick): void {
+    const R = DYNAMITE_TUNING.pen.hole;
+    const glass = c.part.kind === 'glass';
+    const take = (q: Part): void => {
+      if (gone) gone.add(q.id);
+      else if (q.knock) this.damagePart(q, 99, 'blast', 0, q.x, q.y, q.z);
+      else this.breakPart(q, 'blast', 0, c.px, c.py, c.pz);
+    };
+    take(c.part);
+    if (stick && !gone) this.events.push({ t: 'punch', stick: stick.id, part: c.part.id, x: c.px, y: c.py, z: c.pz, glass });
+    if (glass) return;
+    for (const q of this.query(c.px - R, c.py - R, c.pz - R, c.px + R, c.py + R, c.pz + R, [])) {
+      if (q === c.part || !q.solid || q.soft || gone?.has(q.id) || q.volatile || !Number.isFinite(q.hp0) || q.kind === 'foundation') continue;
+      if (Math.hypot(q.x - c.px, q.y - c.py, q.z - c.pz) < R) take(q);
+    }
+  }
+
+  /**
+   * Where a driven stick will go, without changing anything: the same stepper as the real flight,
+   * so the arc drawn after a hit is the arc it flies. Points every 1/60 s, and where it ends.
+   */
+  predictDriven(s: Stick): { pts: number[]; end: { x: number; y: number; z: number }; depth: number; inside: boolean } {
+    const f: Flier = { x: s.x, y: s.y, z: s.z, vx: s.vx, vy: s.vy, vz: s.vz, pen: s.pen, flown: s.flown, life: s.life };
+    const gone = new Set<number>();
+    const pts = [f.x, f.y, f.z];
+    for (let i = 0; i < 240; i++) {
+      const r = this.fly(f, 2 * DT, gone);
+      pts.push(f.x, f.y, f.z);
+      if (r !== 'fly') break;
+    }
+    const m = this.depthAt(f.x, f.y, f.z);
+    return { pts, end: { x: f.x, y: f.y, z: f.z }, depth: m.depth, inside: m.inside };
+  }
+
+  /** How deep in the house a point is, and whether it is inside it. */
+  depthAt(x: number, y: number, z: number): { depth: number; inside: boolean } {
+    const d = this.dyn;
+    if (!d) return { depth: 0, inside: false };
+    return { depth: depthOf(z, d), inside: z < d.wallZ - 0.2 && Math.abs(x) < d.halfW && y < d.ridgeY };
+  }
+
+  /**
+   * A stick goes off. Driven in deep, it is worth more; right on a weak point, much more, and the
+   * weak point brings down what is around it. A dud only thuds.
+   */
   private setOff(s: Stick): void {
     s.alive = false;
-    this.blast(s.x, s.y, s.z, s.charge.reach, s.charge.core, 1, undefined, -1, s);
+    s.grounded = false;
+    if (s.dud && !s.crate) {
+      this.events.push({ t: 'fizzle', stick: s.id, x: s.x, y: s.y, z: s.z });
+      return;
+    }
+    let { reach, core } = s.charge;
+    const at = this.depthAt(s.x, s.y, s.z);
+    core *= depthMult(at.depth);
+    const W = DYNAMITE_TUNING.weak;
+    let weak: WeakSpot | null = null;
+    if (s.grade !== 'lit') {
+      let best = W.hit;
+      for (const w of this.weak) {
+        const p = this.parts[w.part] as Part;
+        if (!w.alive || p.state !== PartState.Intact) continue;
+        const bx = partBox(p);
+        const d = Math.hypot(Math.max(bx.minX - s.x, 0, s.x - bx.maxX), Math.max(bx.minY - s.y, 0, s.y - bx.maxY), Math.max(bx.minZ - s.z, 0, s.z - bx.maxZ));
+        if (d <= best) {
+          best = d;
+          weak = w;
+        }
+      }
+    }
+    if (weak) {
+      reach *= W.reach;
+      core *= W.core;
+      this.popWeak(weak);
+    }
+    this.blast(s.x, s.y, s.z, reach, core, 1, undefined, -1, s, { depth: at.depth, inside: at.inside, weak: weak?.kind });
     this.dirty = true;
   }
 
   /**
+   * A weak point taken out directly: the part goes (a gas bottle goes off), and so does the
+   * structure in a column around it, from just under it to the top of the walls. What stood on that
+   * has nothing left under it, and the support solver brings it down.
+   */
+  private popWeak(w: WeakSpot): void {
+    w.alive = false;
+    const p = this.parts[w.part] as Part;
+    this.events.push({ t: 'weak', kind: w.kind, part: w.part, x: w.x, y: w.y, z: w.z });
+    if (p.state === PartState.Intact) this.breakPart(p, 'blast', 0);
+    const R = DYNAMITE_TUNING.weak.collapse;
+    const top = (this.dyn?.wallTop ?? this.info.wallTop) + 0.4;
+    for (const q of this.query(w.x - R, w.y - 1.2, w.z - R, w.x + R, top, w.z + R, [])) {
+      if (!q.house || q.soft || q.volatile || !Number.isFinite(q.hp0) || q.kind === 'foundation' || q.kind === 'tile' || q.kind === 'deck' || q.kind === 'ridge') continue;
+      if (Math.hypot(q.x - w.x, q.z - w.z) <= R) this.breakPart(q, 'blast', 0);
+    }
+  }
+
+  /**
    * A ball's step while there is dynamite about: the ordinary step, then the swept test against
-   * every stick. Ball and stick both move during the step, so the test is on the relative motion:
-   * the closest the two came anywhere along it, not where they ended up. A drive at full speed
-   * covers most of a metre a step and still cannot pass through.
+   * every stick on its toss. Ball and stick both move during the step, so the test is on the
+   * relative motion: the closest the two came anywhere along it, not where they ended up.
    */
   private stepDrive(b: Ball, dt: number): void {
     const x0 = b.x;
@@ -965,10 +1186,9 @@ export class World {
       b.crossX = x0 + (b.x - x0) * k;
       b.crossY = y0 + (b.y - y0) * k;
     }
-    if (!b.alive || b.bounces > 0) return;
+    if (!b.alive || b.bounces > 0 || b.struck) return;
     for (const s of this.sticks) {
-      if (!s.alive || s.by === b.id) continue;
-      // Relative position at the start and the end of the step; closest approach to the origin between.
+      if (!s.alive || s.driven || s.grounded || s.by === b.id) continue;
       const ax = x0 - s.px;
       const ay = y0 - s.py;
       const az = z0 - s.pz;
@@ -978,44 +1198,46 @@ export class World {
       const dd = dx * dx + dy * dy + dz * dz;
       const k = dd > 0 ? clamp(-(ax * dx + ay * dy + az * dz) / dd, 0, 1) : 0;
       const dist = Math.hypot(ax + dx * k, ay + dy * k, az + dz * k);
-      // Still closing at the end of the step: the true closest approach is in the next one, so grade it there.
+      // Still closing at the end of the step: the true closest approach is in the next one.
       if (k >= 1 || dist > (s.crate ? CRATE_REACH : STICK_REACH)) continue;
-      this.strike(b, s, dist, s.px + (s.x - s.px) * k, s.py + (s.y - s.py) * k, s.pz + (s.z - s.pz) * k);
-      if (!b.alive) return;
+      this.strike(b, s, s.px + (s.x - s.px) * k, s.py + (s.y - s.py) * k, s.pz + (s.z - s.pz) * k);
+      return;
     }
-    // Through the plane and well past it without touching anything: a miss, and where it crossed.
-    if (!b.struck && !b.passed && b.crossX !== undefined && b.z < b.planeZ - 0.9) {
+    // Through the zone and well past it without touching anything: a miss, and where it crossed.
+    if (!b.passed && b.crossX !== undefined && b.z < b.planeZ - 0.9) {
       b.passed = true;
       this.events.push({ t: 'pass', ball: b.id, x: b.crossX, y: b.crossY as number, z: b.planeZ });
     }
   }
 
-  /** Ball meets stick. Dead center and solid go off on the spot; a clip knocks it spinning and it goes off a beat later. */
-  private strike(b: Ball, s: Stick, dist: number, x: number, y: number, z: number): void {
-    const grade: Grade = s.crate ? 'dead' : gradeFor(dist);
+  /** Ball meets stick: the stick is driven off along the shot the swing made, and the ball is spent. */
+  private strike(b: Ball, s: Stick, x: number, y: number, z: number): void {
+    const shot = b.shot;
     b.struck = true;
     s.by = b.id;
     s.x = x;
     s.y = y;
     s.z = z;
+    const grade: Grade = shot?.grade ?? 'good';
     if (s.crate) s.grade = 'crate';
     else {
       s.grade = grade;
-      s.charge = chargeFor(grade, b.power, this.stickBoost);
+      s.charge = chargeFor(grade, b.power, this.comboMult);
     }
     this.events.push({ t: 'stickHit', stick: s.id, ball: b.id, grade, x, y, z, power: b.power, crate: s.crate });
-    if (grade === 'clipped') {
-      const sp = Math.max(1e-6, Math.hypot(b.vx, b.vy, b.vz));
-      s.loose = true;
-      s.vx = s.vx * 0.3 + (b.vx / sp) * CLIP_SPEED;
-      s.vy = s.vy * 0.3 + (b.vy / sp) * CLIP_SPEED + 2.4;
-      s.vz = (b.vz / sp) * CLIP_SPEED;
-      s.fuse = this.time + CLIP_FUSE;
-      return;
-    }
-    this.setOff(s);
     b.alive = false;
     this.events.push({ t: 'retire', ball: b.id, reason: 'blast', x, y, z });
+    if (!shot) {
+      this.setOff(s);
+      return;
+    }
+    s.driven = true;
+    s.vx = shot.vx;
+    s.vy = shot.vy;
+    s.vz = shot.vz;
+    s.pen = shot.pen;
+    s.flown = 0;
+    s.life = shot.life;
   }
 
   /** Applies damage. Knockable pieces come loose instead of soaking it up. */
@@ -2031,6 +2253,21 @@ export class World {
     return this.houseWeight > 0 ? lost / this.houseWeight : 0;
   }
 
+  /**
+   * Share of the house (by weight) knocked down or knocked about, 0..1: a piece that has gone
+   * counts whole, a standing one counts for the share of its strength it has lost. So a blast that
+   * cracks a wall without bringing it down still moves the needle (Dynamite Golf's job bar).
+   */
+  demolition(): number {
+    let lost = 0;
+    for (const p of this.parts) {
+      if (!p.house) continue;
+      if (p.state !== PartState.Intact) lost += scoreWeight(p);
+      else if (Number.isFinite(p.hp0) && p.hp0 > 0) lost += scoreWeight(p) * clamp(1 - p.hp / p.hp0, 0, 1) * CHIP_SHARE;
+    }
+    return this.houseWeight > 0 ? lost / this.houseWeight : 0;
+  }
+
   /** Roof sections (the decks the tiles sit on) no longer up, out of all of them. The porch roof is not one. */
   roofSections(): { down: number; total: number } {
     let total = 0;
@@ -2129,9 +2366,13 @@ const TANK_FUSE = 0.16;
 const TANK_POWER = 1.25;
 /** A stick's blast takes the glass out this much further than its damage reaches. */
 const GLASS_BEYOND = 1.25;
-/** How much a metre of depth behind a stick's blast counts for: the ball drives the blast at the house. */
-const BLAST_CARRY = 0.45;
 const TILES_BEYOND = 1.5;
+/** A driven stick's hole: what it meets this close to where it last punched through is the same wall. */
+const SAME_HOLE = 0.6;
+/** A stick left lying on the lawn is spent this long after it came down (s). */
+const BURN_OUT = 1.6;
+/** A standing piece's lost strength counts this much of its weight toward demolition(): cracked is not gone. */
+const CHIP_SHARE = 0.6;
 /** Falling pieces this heavy send a landing shock into what is around them (cascade houses only). */
 const SHOCK_MASS = 2.5;
 /** Share of the landing energy passed on as shock. */

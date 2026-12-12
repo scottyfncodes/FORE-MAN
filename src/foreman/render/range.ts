@@ -239,6 +239,7 @@ export function buildRange(width: number, teeZ: number): Range {
   heap.castShadow = true;
   group.add(heap);
   const bag = new THREE.Group();
+  bag.name = 'range-bag';
   const bagBody = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.15, 0.95, 10), mat(0x6f2f2a, 0.8));
   bagBody.position.y = 0.5;
   bagBody.castShadow = true;

@@ -31,24 +31,25 @@ export function aimPose(info: HouseInfo, aspect: number, zoom: boolean): Pose {
 }
 
 /**
- * The Dynamite Golf view: behind the golfer, both traps and the whole sky the sticks use in frame.
- * It never moves during play, because the player aims by touching the stick plane: a touch has to
- * mean the same spot from the first throw to the last.
+ * The Dynamite Golf view: a little above and behind the golfer, so the toss from the launcher at
+ * their side, the contact zone ahead of them and the arc into the house all read as depth on the
+ * lawn below. Fitted to the screen: the golfer's feet near the bottom, the top of the highest toss
+ * and the ridge under the HUD, and the traps at the corners of the house inside the sides. It never
+ * moves during play, so the timing a player learns is the timing they see.
  */
-export function dynamitePose(info: HouseInfo, range: { trapX: number; planeZ: number; ceiling: number }, aspect: number): Pose {
+export function dynamitePose(info: HouseInfo, range: { trapX: number; planeZ: number; ceiling: number; apex?: { y: number; z: number } }, aspect: number): Pose {
   const portrait = aspect < 0.9;
-  const halfW = range.trapX + 1.5;
-  // Upright, the width decides: stand far enough back that both traps fit without a fisheye.
-  const back = portrait ? Math.max(info.tee.z + 8, range.planeZ + halfW / (aspect * Math.tan(30 * DEG))) : info.tee.z + 7.5;
-  const pos = { x: info.tee.x * 0.45 + (portrait ? 0.1 : 0.5), y: portrait ? 3.1 : 1.9, z: back };
+  const tee = info.tee;
+  const pos = { x: tee.x * 0.6 + 0.55, y: portrait ? 5.9 : 5.1, z: tee.z + (portrait ? 7.4 : 6.6) };
+  const halfW = range.trapX + 0.9;
   const dist = pos.z - range.planeZ;
-  let fov = Math.max(30, (2 * Math.atan(Math.tan(Math.atan(halfW / dist)) / aspect)) / DEG);
-  // The golfer's feet sit near the bottom edge (just under it on a wide screen, where height is
-  // what is short); the top of the highest arc has to clear the HUD.
-  const feet = Math.atan2(-pos.y, pos.z - info.tee.z);
-  const top = Math.atan2(range.ceiling - pos.y, dist);
-  const sFeet = portrait ? 0.14 : -0.05;
-  const sTop = portrait ? 0.8 : 0.78;
+  let fov = Math.max(34, (2 * Math.atan(Math.tan(Math.atan(halfW / dist)) / aspect)) / DEG);
+  // The golfer's feet, and the highest thing that has to show: the ridge, or the top of a lob.
+  const feet = Math.atan2(-pos.y, pos.z - tee.z);
+  const apex = range.apex ?? { y: range.ceiling, z: tee.z - 10 };
+  const top = Math.max(Math.atan2(info.ridgeY + 0.8 - pos.y, pos.z + info.D * 0.5), Math.atan2(apex.y + 0.6 - pos.y, pos.z - apex.z));
+  const sFeet = portrait ? 0.15 : 0.06;
+  const sTop = portrait ? 0.76 : 0.8;
   let pitch = 0;
   for (let i = 0; i < 60; i++) {
     const half = Math.tan((fov / 2) * DEG);
@@ -56,6 +57,6 @@ export function dynamitePose(info: HouseInfo, range: { trapX: number; planeZ: nu
     if (Math.tan(top - pitch) <= (2 * sTop - 1) * half) break;
     fov += 1;
   }
-  const look = { x: pos.x * 0.2, y: pos.y + Math.tan(pitch) * dist, z: range.planeZ };
+  const look = { x: pos.x * 0.25, y: pos.y + Math.tan(pitch) * dist, z: range.planeZ };
   return { pos, look, fov };
 }

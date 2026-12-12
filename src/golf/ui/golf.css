@@ -2006,11 +2006,11 @@ html:has(.dd-title) body {
   background: var(--dd-paper);
 }
 
-/* The fuse: hits in a row. A cord of six lengths that burns in from the left; the notch is where
-   the traps start throwing two at once. */
-.dy-fuse {
+/* The combo: GOOD-or-better hits in a row, and what the next blast is worth. Four pips for the
+   four steps up the multiplier; it goes yellow once there is something to lose. */
+.dy-combo {
   flex: none;
-  width: 62px;
+  width: 66px;
   min-height: 52px;
   padding: 5px 7px 7px;
   border-radius: 14px;
@@ -2018,77 +2018,140 @@ html:has(.dd-title) body {
   border: 1.5px solid var(--dd-ink);
   box-shadow: var(--dd-card-shadow);
   display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: baseline;
-  row-gap: 5px;
+  grid-template-columns: 1fr;
+  row-gap: 3px;
   font-family: var(--head);
   text-transform: uppercase;
 }
 
-.dy-fuse-label {
+.dy-combo-label {
   font-weight: 800;
   font-size: 10.5px;
   letter-spacing: 0.06em;
   color: var(--dd-ink-2);
 }
 
-.dy-fuse b {
+.dy-combo b {
   font-weight: 800;
-  font-size: 19px;
-  line-height: 0.9;
+  font-size: 21px;
+  line-height: 0.95;
   font-variant-numeric: tabular-nums;
 }
 
-.dy-fuse.out b {
+.dy-combo.out b {
   color: var(--dd-ink-2);
 }
 
-.dy-fuse.hot {
+.dy-combo.hot {
   background: var(--dd-yellow);
 }
 
-.dy-fuse.hot .dy-fuse-label {
+.dy-combo.hot .dy-combo-label {
   color: var(--dd-ink);
 }
 
-.dy-fuse-cord {
-  grid-column: 1 / -1;
+.dy-combo-pips {
   display: flex;
   gap: 2px;
   height: 6px;
 }
 
-.dy-fuse-cord i {
+.dy-combo-pips i {
   flex: 1;
   border-radius: 2px;
   background: var(--dd-paper-2);
   box-shadow: inset 0 0 0 1px var(--dd-line);
 }
 
-.dy-fuse.hot .dy-fuse-cord i {
+.dy-combo.hot .dy-combo-pips i {
   background: rgba(34, 27, 20, 0.16);
+  box-shadow: none;
 }
 
-.dy-fuse-cord i.notch {
-  margin-right: 3px;
-}
-
-.dy-fuse .dy-fuse-cord i.lit {
+.dy-combo .dy-combo-pips i.lit {
   background: var(--dd-brick);
   box-shadow: none;
 }
 
-.dy-fuse.tick {
-  animation: dy-fuse-tick 0.32s cubic-bezier(0.2, 1.6, 0.4, 1);
+.dy-combo.tick {
+  animation: dy-tick 0.32s cubic-bezier(0.2, 1.6, 0.4, 1);
 }
 
-@keyframes dy-fuse-tick {
+@keyframes dy-tick {
   0% {
     transform: scale(1.22);
   }
   100% {
     transform: none;
   }
+}
+
+/* The job: how much of the house is down, filling continuously, with a notch where the job is. */
+.dy-count {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.dy-bar {
+  position: relative;
+  height: 9px;
+  margin-top: 6px;
+  border-radius: 3px;
+  background: var(--dd-paper-2);
+  box-shadow: inset 0 0 0 1px var(--dd-line);
+}
+
+.dy-bar-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: 3px;
+  background: var(--dd-brick);
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.dd-card.done .dy-bar-fill {
+  background: var(--dd-go);
+}
+
+.dy-bar-notch {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 3px;
+  margin-left: -1.5px;
+  border-radius: 1.5px;
+  background: var(--dd-ink);
+}
+
+/* What this throw has done: a chip that knocks on every gain and stays until the next tell. */
+.dy-gain {
+  font-family: var(--head);
+  font-weight: 800;
+  font-size: 12.5px;
+  line-height: 1;
+  padding: 2px 5px 1px;
+  border-radius: 6px;
+  color: var(--dd-ink);
+  background: var(--dd-yellow);
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+
+.dy-gain.on {
+  opacity: 1;
+  transition-duration: 0.05s;
+}
+
+.dy-gain.pop {
+  animation: dy-tick 0.3s cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+
+.dd-card.tick {
+  animation: dy-tick 0.4s cubic-bezier(0.2, 1.6, 0.4, 1);
 }
 
 /* The call: a hand-painted paddle on the edge the stick is coming from. */
@@ -2136,6 +2199,27 @@ html:has(.dd-title) body {
 .dy-call.crate b {
   color: var(--dd-paper);
   background: var(--dd-brick);
+}
+
+/* Over the launcher: the paddle stands on a wedge pointing down at the lamp. */
+.dy-call.launch {
+  flex-direction: column-reverse;
+  transform: translate(-50%, calc(-100% + 10px));
+}
+
+.dy-call.launch.on {
+  transform: translate(-50%, -100%);
+}
+
+.dy-call.launch b {
+  font-size: 22px;
+  padding: 4px 9px 2px;
+  box-shadow: 0 3px 0 var(--dd-ink);
+}
+
+.dy-call.launch::after {
+  border-top: 10px solid var(--dd-ink);
+  margin-top: 3px;
 }
 
 /* Which way it will fly: a wedge on the inside edge of the paddle. */
@@ -2235,42 +2319,147 @@ html:has(.dd-title) body {
   font-size: min(46px, 11vw);
 }
 
-/* The aimer: ink under paper like every mark on the lot, open in the middle so the stick is seen
-   arriving in it. The ring is as wide as a hit reaches. */
-.dy-reticle-rim {
+/* The flick: the thumb's path, ink under paper like every mark on the lot, gold on a perfect hit,
+   fading once the thumb lifts. */
+.dy-trail-rim,
+.dy-trail-line {
   fill: none;
-  stroke: rgba(34, 27, 20, 0.62);
-  stroke-width: 5.5;
   stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
-.dy-reticle-ring {
-  fill: none;
+.dy-trail-rim {
+  stroke: rgba(34, 27, 20, 0.5);
+  stroke-width: 9;
+}
+
+.dy-trail-line {
   stroke: var(--dd-paper);
-  stroke-width: 2.25;
-  stroke-linecap: round;
+  stroke-width: 4;
 }
 
-.dy-reticle-pip {
-  fill: var(--dd-paper);
-  stroke: rgba(34, 27, 20, 0.62);
-  stroke-width: 1.5;
+.dy-trail.perfect .dy-trail-line {
+  stroke: var(--dd-yellow);
 }
 
-.dy-tether {
-  stroke: rgba(251, 244, 230, 0.7);
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-dasharray: 1 6;
+.dy-trail.fade {
+  opacity: 0;
+  transition: opacity 0.35s ease;
 }
 
-.dy-tether.hidden {
-  display: none;
+/* The readout's strip: GOOD is the paper band, PERFECT the yellow one inside it. */
+.dy-band-good {
+  position: absolute;
+  top: 1.5px;
+  bottom: 1.5px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(34, 27, 20, 0.14);
 }
 
-/* Nothing to swing at yet: the aimer can be set early, but it says it is waiting. */
-.dy-aim.wait .dy-reticle {
-  opacity: 0.45;
+.dy-strike.good b {
+  color: var(--dd-paper);
+}
+
+.dy-strike.sliced b {
+  color: #f0a184;
+}
+
+.dy-strike.sliced .dd-strike-sub {
+  color: var(--dd-paper);
+  background: var(--dd-brick);
+}
+
+/* Callouts where it went up: INSIDE!, a weak point. Stamped in at the blast, then lifted away. */
+.dy-pop {
+  position: absolute;
+  z-index: 5;
+  transform: translate(-50%, -100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.dy-pop.show {
+  animation: dy-pop 1.35s ease forwards;
+}
+
+.dy-pop b {
+  font-family: var(--head);
+  font-weight: 800;
+  font-size: min(44px, 10.5vw);
+  line-height: 1;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  color: var(--dd-paper);
+  -webkit-text-stroke: 2px var(--dd-ink);
+  paint-order: stroke fill;
+  /* It lands on smoke and fire: a hard drop and a dark halo keep it legible on both. */
+  text-shadow: 0 3px 0 var(--dd-ink), 0 0 16px rgba(20, 14, 8, 0.55);
+}
+
+.dy-pop.gold b {
+  color: var(--dd-yellow);
+  font-size: min(52px, 12vw);
+}
+
+.dy-pop.hot b {
+  color: #ff9a5c;
+}
+
+.dy-pop span {
+  font-family: var(--head);
+  font-weight: 800;
+  font-size: 14px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--dd-ink);
+  background: var(--dd-paper);
+  border-radius: 8px;
+  padding: 1px 8px;
+}
+
+.dy-pop.gold span {
+  background: var(--dd-yellow);
+}
+
+@keyframes dy-pop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -100%) scale(1.5) rotate(-3deg);
+  }
+  14% {
+    opacity: 1;
+    transform: translate(-50%, -100%) scale(1) rotate(-3deg);
+  }
+  70% {
+    opacity: 1;
+    transform: translate(-50%, calc(-100% - 14px)) rotate(-3deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, calc(-100% - 28px)) rotate(-3deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dy-pop.show {
+    animation: dy-pop-calm 1.35s ease forwards;
+  }
+}
+
+@keyframes dy-pop-calm {
+  0%,
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
 }
 
 /* Four ways on from the front door instead of three: set a little tighter so they share the line. */
@@ -2323,7 +2512,7 @@ html:has(.dd-title) body {
     align-self: center;
   }
 
-  .dy .dy-fuse {
+  .dy .dy-combo {
     margin-left: auto;
   }
 
