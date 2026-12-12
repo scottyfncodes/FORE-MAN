@@ -35,6 +35,8 @@ async function open(query) {
   }, [OWN_SAVE, JSON.stringify({ version: 3, levels: {}, daily: {}, coached: true, campaign: { current: 'h6', reached: 9, houses: {} } })]);
   await page.goto(`${BASE}${query}`, { waitUntil: 'networkidle' });
   const start = async () => {
+    // The front door is Dynamite Golf now: this run is about Classic (a ?playtest page opens there anyway).
+    await page.evaluate(() => window.__demoDay.go('classic-golf'));
     await page.locator('.dd-play').tap();
     await page.waitForFunction(() => window.__golf && window.__golf.caddie.ready, null, { timeout: 120_000 });
   };

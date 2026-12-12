@@ -14,6 +14,8 @@ async function open(house) {
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.addInitScript((id) => localStorage.setItem('demo-day:golf', JSON.stringify({ version: 3, levels: {}, daily: {}, coached: true, campaign: { current: id, reached: 9, houses: {} } })), house);
   await page.goto(BASE, { waitUntil: 'networkidle' });
+  // The front door is Dynamite Golf now: this run is about Classic.
+  await page.evaluate(() => window.__demoDay.go('classic-golf'));
   await page.locator('.dd-play').tap();
   await page.waitForFunction(() => window.__golf);
   await page.waitForFunction(() => window.__golf.caddie.ready, null, { timeout: 120_000 });

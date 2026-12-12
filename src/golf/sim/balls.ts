@@ -3,7 +3,7 @@
  * picking one changes what a shot does, not only how it looks.
  */
 
-export type BallId = 'standard' | 'power' | 'super' | 'multi' | 'heavy' | 'blast';
+export type BallId = 'standard' | 'power' | 'super' | 'multi' | 'heavy' | 'blast' | 'driver';
 
 export interface BallDef {
   id: BallId;
@@ -44,6 +44,8 @@ export interface BallDef {
   color: number;
   /** Ring/stripe colour that identifies the ball at a glance. */
   accent: number;
+  /** Goes straight through anything that knocks loose (garden pieces), sending it flying, without slowing. */
+  plow?: boolean;
 }
 
 export const BALLS: Record<BallId, BallDef> = {
@@ -190,6 +192,34 @@ export const BALLS: Record<BallId, BallDef> = {
     guide: 0.42,
     color: 0xd9452b,
     accent: 0xf2b705,
+  },
+  // Dynamite Golf's ball (sim/dynamite.ts): launched straight at a spot by World.drive, never from
+  // the tray. Fast, flat and straight: no drag, no hook. Its speeds here are only representative;
+  // the launch sets the real one from the tee distance.
+  driver: {
+    id: 'driver',
+    name: 'Driver',
+    blurb: 'Fast, flat and straight. Made for hitting things out of the air.',
+    hint: 'fast, flat and straight',
+    radius: 0.11,
+    mass: 1,
+    minSpeed: 32,
+    maxSpeed: 64,
+    bounce: 0.3,
+    grip: 1,
+    damage: 1,
+    drag: 0,
+    maxBounces: 4,
+    lifetime: 2.5,
+    count: 1,
+    spread: 0,
+    blastRadius: 0,
+    knock: 0,
+    hook: 0,
+    guide: 0,
+    color: 0xfbfaf6,
+    accent: 0xfbfaf6,
+    plow: true,
   },
 };
 

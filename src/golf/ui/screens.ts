@@ -3,6 +3,7 @@ import { h } from '../../ui/dom';
 import { ICON } from '../../ui/icons';
 import WORDMARK from '../../brand/wordmark.svg?raw';
 import { sheet } from '../../ui/screens/common';
+import { dynamiteDef, dynamiteJob, dynamiteYard } from '../game/dynamite';
 import { HOUSES, houseLevel, type HouseDef, roofJob } from '../game/houses';
 import { SPECIALS } from '../game/rewards';
 import { GolfRenderer, type ViewState } from '../render/scene';
@@ -33,48 +34,68 @@ function starLabel(stars: number, par: number): string {
 /**
  * Title: the house the player is on fills the screen, standing as every
  * attempt starts. One big button goes straight to it; the other modes sit
- * quietly under it.
+ * quietly under it. The front door is Dynamite Golf; Classic (the puzzle
+ * street) has the same page of its own, one link away.
  */
-export function golfTitleScreen(app: App): ScreenInstance {
+function titleScreen(app: App, classic: boolean): ScreenInstance {
   const store = app.golf;
   // Once the whole street is down, the title points at the next house with a star still in it.
-  const done = store.streetDone;
-  const hd = (done && store.nextForStars) || store.currentHouse;
-  const rec = store.houseRec(hd.id);
-  const stars = rec.stars ?? 0;
+  const done = classic ? store.streetDone : store.dynDone;
+  const hd = classic ? (done && store.nextForStars) || store.currentHouse : (done && store.dynNextForStars) || store.dynHouse;
+  const stars = (classic ? store.houseRec(hd.id).stars : store.data.dynamite.houses[hd.id]?.stars) ?? 0;
   const level = houseLevel(hd);
   const canvas = h('canvas', { class: 'title-canvas', 'aria-hidden': 'true' });
   const lowPower = (navigator.hardwareConcurrency ?? 8) <= 4;
-  const renderer = new GolfRenderer(canvas, new World(level.house, level.yard, 7), { lowPower, reducedMotion: app.reducedMotion });
-  const started = rec.shots > 0 || store.data.campaign.reached > 0;
+  const renderer = new GolfRenderer(canvas, new World(level.house, classic ? level.yard : dynamiteYard(hd), 7), { lowPower, reducedMotion: app.reducedMotion });
+  const started = classic ? store.houseRec(hd.id).shots > 0 || store.data.campaign.reached > 0 : store.data.dynamite.rounds > 0;
+  const d = dynamiteDef(hd);
+  const par = classic ? hd.par : d.par;
 
-  const inv = SPECIALS.filter((b) => (store.data.economy.inventory[b] ?? 0) > 0);
+  const inv = classic ? SPECIALS.filter((b) => (store.data.economy.inventory[b] ?? 0) > 0) : [];
   const play = h(
     'button',
-    { class: 'dd-play', onClick: () => (app.play('select'), app.go('golf', { id: hd.id })) },
+    { class: 'dd-play', onClick: () => (app.play('select'), app.go(classic ? 'golf' : 'dynamite', { id: hd.id })) },
     h('span', { class: 'dd-play-label', text: started ? 'Play' : 'Start' }),
-    h('span', { class: 'dd-play-sub', text: `${hd.shots} shots · par ${hd.par}${rec.stars ? ` · ${'★'.repeat(rec.stars)}` : ''}` }),
+    h('span', { class: 'dd-play-sub', text: `${classic ? `${hd.shots} shots` : `${d.throws} throws`} · par ${par}${stars ? ` · ${'★'.repeat(stars)}` : ''}` }),
   );
   const link = (label: string, go: () => void): HTMLElement => h('button', { class: 'dd-link', onClick: () => (app.play('tap'), go()) }, h('span', { text: label }));
+  const total = classic ? store.streetStars : store.dynStars;
   const el = h(
     'main',
-    { class: 'screen dd dd-title' },
+    { class: `screen dd dd-title${classic ? ' classic' : ''}` },
     canvas,
-    h('header', { class: 'dd-title-head' }, h('h1', { class: 'dd-wordmark', html: WORDMARK }), h('button', { class: 'dd-icon', 'aria-label': 'Settings', html: ICON.settings, onClick: () => (app.play('tap'), app.go('golf-settings')) })),
+    h(
+      'header',
+      { class: 'dd-title-head' },
+      h('div', { class: 'dd-brand' }, h('h1', { class: 'dd-wordmark', html: WORDMARK }), h('p', { class: 'dd-tagline', text: classic ? 'Classic' : 'Dynamite Golf' })),
+      h(
+        'div',
+        { class: 'dd-title-tools' },
+        classic ? h('button', { class: 'dd-icon', 'aria-label': 'Back to Dynamite Golf', html: ICON.back, onClick: () => (app.play('tap'), app.go('title')) }) : null,
+        h('button', { class: 'dd-icon', 'aria-label': 'Settings', html: ICON.settings, onClick: () => (app.play('tap'), app.go('golf-settings', { from: classic ? 'classic-golf' : 'title' })) }),
+      ),
+    ),
     h(
       'section',
       { class: 'dd-title-panel' },
       h(
         'button',
-        { class: 'dd-house-line', 'aria-label': 'The Street', onClick: () => (app.play('tap'), app.go('houses')) },
-        h('span', { class: 'dd-kicker', text: done ? `The Street · ${store.streetStars} of ${HOUSES.length * 3} stars` : `House ${hd.number} of ${HOUSES.length}` }),
+        { class: 'dd-house-line', 'aria-label': 'The Street', onClick: () => (app.play('tap'), app.go(classic ? 'houses' : 'dynamite-street')) },
+        h('span', { class: 'dd-kicker', text: done ? `The Street · ${total} of ${HOUSES.length * 3} stars` : `House ${hd.number} of ${HOUSES.length}` }),
         h('b', { text: hd.name }),
-        h('span', { class: 'dd-house-obj' }, h('span', { text: roofJob(hd) }), h('span', { class: 'dd-house-count', text: starLabel(stars, hd.par) })),
+        h('span', { class: 'dd-house-obj' }, h('span', { text: classic ? roofJob(hd) : dynamiteJob(hd) }), h('span', { class: 'dd-house-count', text: starLabel(stars, par) })),
         h('span', { class: 'dd-obj-bar' }, h('i', { class: 'dd-obj-fill', style: `transform:scaleX(${stars / 3})` })),
       ),
       inv.length ? h('div', { class: 'dd-inv', 'aria-label': 'Special balls' }, ...inv.map((b) => h('span', { class: 'dd-inv-ball', title: BALLS[b].name }, h('span', { class: 'dd-swatch', html: ballSwatch(b, 22) }), h('b', { text: String(store.data.economy.inventory[b]) })))) : null,
       play,
-      h('nav', { class: 'dd-modes' }, link('Daily Demo', () => app.go('golf', { id: `daily-${todayKey()}` })), link('Sandbox', () => app.go('golf', { id: 'sandbox' })), link('Challenges', () => app.go('challenges'))),
+      h(
+        'nav',
+        { class: 'dd-modes' },
+        classic ? null : link('Classic', () => app.go('classic-golf')),
+        link('Daily Demo', () => app.go('golf', { id: `daily-${todayKey()}` })),
+        link('Sandbox', () => app.go('golf', { id: 'sandbox' })),
+        link('Challenges', () => app.go('challenges')),
+      ),
     ),
   );
 
@@ -98,7 +119,44 @@ export function golfTitleScreen(app: App): ScreenInstance {
   return { el, destroy: () => (cancelAnimationFrame(raf), renderer.dispose()) };
 }
 
+/** The front door: Dynamite Golf. */
+export const dynamiteTitleScreen = (app: App): ScreenInstance => titleScreen(app, false);
+/** Classic: the puzzle street, as it always was. */
+export const golfTitleScreen = (app: App): ScreenInstance => titleScreen(app, true);
+
 // ------------------------------------------------------------------ houses
+
+/** Dynamite Golf's street: the same ten houses, with their own stars and records. */
+export function dynamiteStreetScreen(app: App): ScreenInstance {
+  const store = app.golf;
+  const row = (hd: HouseDef, i: number): HTMLElement => {
+    const open = store.dynOpen(hd.id);
+    const rec = store.data.dynamite.houses[hd.id];
+    const d = dynamiteDef(hd);
+    const current = store.data.dynamite.current === hd.id;
+    const record = [`${d.throws} throws, par ${d.par}`, rec?.stars ? starLabel(rec.stars, d.par) : 'Not cleared', rec?.bestIn ? `best ${rec.bestIn}` : '', rec && rec.bestStreak >= 3 ? `best streak ${rec.bestStreak}` : ''].filter(Boolean).join(' · ');
+    return h(
+      'li',
+      {},
+      h(
+        'button',
+        { class: `dd-row${open ? '' : ' locked'}${current ? ' current' : ''}${rec?.done ? ' done' : ''}`, disabled: !open, 'aria-label': `House ${hd.number}, ${hd.name}, ${open ? `${dynamiteJob(hd)}. ${record}` : 'Locked'}`, onClick: () => (app.play('select'), app.go('dynamite', { id: hd.id })) },
+        h('span', { class: 'dd-row-no', text: hd.number }),
+        h('span', { class: 'dd-row-main' }, h('b', { text: hd.name }), open ? h('small', { class: 'dd-row-status', text: dynamiteJob(hd) }) : h('small', { text: i > 0 ? `Clear ${(HOUSES[i - 1] as HouseDef).name} to open` : '' }), open ? h('small', { class: 'dd-row-record', text: record }) : null),
+        h('span', { class: 'dd-row-side' }, rec?.done ? h('span', { class: 'dd-tick', html: ICON.check }) : !open ? h('span', { class: 'icon', html: ICON.lock }) : null),
+      ),
+    );
+  };
+  const el = h(
+    'main',
+    { class: 'screen dd dd-page' },
+    pageHead(app, 'The Street', () => app.go('title')),
+    h('p', { class: 'dd-page-lede', text: 'Ten houses, two traps. Break the sticks in the air and bring each roof job down inside the throw budget to open the next house. Fewer throws earn more stars.' }),
+    store.dynStars ? h('p', { class: 'dd-page-tally', text: `${store.dynStars} of ${HOUSES.length * 3} stars${store.dynDone ? ' · every house down' : ''}` }) : null,
+    h('ol', { class: 'dd-rows' }, ...HOUSES.map(row)),
+  );
+  return { el };
+}
 
 export function golfHousesScreen(app: App): ScreenInstance {
   const store = app.golf;
@@ -183,8 +241,9 @@ export const golfLevelsScreen = golfChallengesScreen;
 
 // ---------------------------------------------------------------- settings
 
-export function golfSettingsScreen(app: App): ScreenInstance {
+export function golfSettingsScreen(app: App, params: Record<string, string> = {}): ScreenInstance {
   const save = app.save;
+  const home = params.from === 'classic-golf' ? 'classic-golf' : 'title';
   const toggle = (label: string, note: string, key: 'sound' | 'haptics' | 'reducedMotion'): HTMLElement => {
     const btn = h('button', {
       class: `toggle${save.settings[key] ? ' on' : ''}`,
@@ -205,18 +264,25 @@ export function golfSettingsScreen(app: App): ScreenInstance {
   const el = h(
     'main',
     { class: 'screen dd dd-page' },
-    pageHead(app, 'Settings'),
+    pageHead(app, 'Settings', () => app.go(home)),
     h(
       'section',
       { class: 'dd-panel' },
       toggle('Sound', 'Bricks, glass, snapping supports and collapses.', 'sound'),
       toggle('Vibration', 'Short buzzes on seam shots, supports and collapses, where the device supports it.', 'haptics'),
-      toggle('Reduce motion', 'No camera shake, slow motion or collapse camera. The beat shows as the band brightening, and the caddie’s spot glows steady instead of pulsing.', 'reducedMotion'),
+      toggle('Reduce motion', 'No camera shake, slow motion, hit-stop, flashes or collapse camera. In Classic the beat shows as the band brightening, and the caddie’s spot glows steady instead of pulsing.', 'reducedMotion'),
     ),
     h(
       'section',
       { class: 'dd-panel' },
-      h('h3', { text: 'How to shoot' }),
+      h('h3', { text: 'Dynamite Golf' }),
+      h('p', { text: 'The traps at the front corners throw sticks of dynamite across the house, left then right. Touch where the stick is going to be, pull back, and let go: the ball leaves the moment you do. One swing a throw. The harder the pull, the faster the ball gets there and the bigger the blast.' }),
+      h('p', { text: 'Where you break a stick is the game. At the top of its arc it is easy to hit and mostly strips tiles. Low, in front of a wall, a corner or a porch column, it takes out what carries the roof. Hits in a row light the fuse: each one adds a little reach, and from three the traps throw two at once. A miss still puts the ball through the house.' }),
+    ),
+    h(
+      'section',
+      { class: 'dd-panel' },
+      h('h3', { text: 'Classic: how to shoot' }),
       h('p', { text: 'Touch the spot you want to hit, then pull back. The further you pull, the harder the shot: a full pull at a low brick is a flat drive, a soft one a lob. Touch a window or a hole and the ball goes through it. Let go before the ring starts to fill to just move your aim.' }),
       h('p', { text: 'While you hold the pull, a pulse closes in on the yellow band round the ring, once a beat. Let go as it reaches the band for a pure strike: true to your spot, and a little harder. Let go early and the ball hooks left, late and it slices right, by as much as you missed.' }),
       h('p', { text: 'From the fourth house the wind blows. The flag on the range and the readout under Caddie show which way and how hard. The aim does not allow for it: aim off into it.' }),
@@ -229,7 +295,7 @@ export function golfSettingsScreen(app: App): ScreenInstance {
       h(
         'div',
         { class: 'setting-row' },
-        h('div', {}, h('b', { text: 'Reset progress' }), h('small', { text: 'Clears houses, specials, challenges and daily scores on this device.' })),
+        h('div', {}, h('b', { text: 'Reset progress' }), h('small', { text: 'Clears both streets, specials, challenges and daily scores on this device.' })),
         h('button', {
           class: 'btn danger sm',
           text: 'Reset',
@@ -251,7 +317,7 @@ export function golfSettingsScreen(app: App): ScreenInstance {
                       s.close();
                       app.golf.reset();
                       app.toast('Progress reset.');
-                      app.go('classic-golf');
+                      app.go(home);
                     },
                   }),
                 ),

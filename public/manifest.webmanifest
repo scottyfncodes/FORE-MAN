@@ -1,7 +1,7 @@
 {
   "name": "FORE MAN",
   "short_name": "FORE MAN",
-  "description": "Golf shots knocking down houses. Bring each one down inside the shot budget.",
+  "description": "Dynamite Golf: drive golf balls into flying dynamite and bring each house down inside the throw budget.",
   "id": "demo-day",
   "start_url": "./",
   "scope": "./",

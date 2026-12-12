@@ -2,21 +2,26 @@ import './styles.css';
 import './golf/ui/golf.css';
 import { App } from './app';
 import { golfPlayScreen } from './golf/ui/play';
-import { golfChallengesScreen, golfHousesScreen, golfSettingsScreen, golfTitleScreen } from './golf/ui/screens';
+import { dynamitePlayScreen } from './golf/ui/dynamite-play';
+import { playtestFlags } from './golf/ui/playtest';
+import { dynamiteStreetScreen, dynamiteTitleScreen, golfChallengesScreen, golfHousesScreen, golfSettingsScreen, golfTitleScreen } from './golf/ui/screens';
 
 const root = document.getElementById('app');
 if (!root) throw new Error('Missing #app root');
 
 const app = new App(root);
-// The game: golf shots knocking down houses.
-app.register('title', golfTitleScreen);
+// The front door is Dynamite Golf; Classic is the puzzle street, with a title of its own.
+app.register('title', dynamiteTitleScreen);
+app.register('dynamite', dynamitePlayScreen);
+app.register('dynamite-street', dynamiteStreetScreen);
 app.register('classic-golf', golfTitleScreen);
 app.register('houses', golfHousesScreen);
 app.register('challenges', golfChallengesScreen);
 app.register('levels', golfChallengesScreen);
 app.register('golf', golfPlayScreen);
 app.register('golf-settings', golfSettingsScreen);
-app.go('title');
+// A ?playtest session studies Classic: it opens there.
+app.go(playtestFlags(location.search).houses ? 'classic-golf' : 'title');
 
 // From the iOS Home Screen the viewport can come up short of the real screen, leaving a
 // dark band under fixed layers. There the app fills the whole screen, so size to it.

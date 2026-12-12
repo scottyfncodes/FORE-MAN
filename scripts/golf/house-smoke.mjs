@@ -15,6 +15,8 @@ page.on('pageerror', (e) => errors.push(String(e)));
 await page.goto(BASE, { waitUntil: 'networkidle' });
 await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('demo-day:golf')).forEach((k) => localStorage.removeItem(k)));
 await page.reload({ waitUntil: 'networkidle' });
+// The front door is Dynamite Golf now: this run is about Classic.
+await page.evaluate(() => window.__demoDay.go('classic-golf'));
 await page.waitForSelector('.dd-play');
 const sub = await page.locator('.dd-play-sub').textContent();
 if (!/shots · par/.test(sub ?? '')) fail(`title does not show the budget: ${sub}`);

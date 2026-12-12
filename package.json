@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "FORE MAN: golf shots knocking down houses, as a shot-budget puzzle game for the phone browser.",
+  "description": "FORE MAN: Dynamite Golf. Golf balls driven into flying dynamite to knock down houses, for the phone browser.",
   "packageManager": "pnpm@10.33.0",
   "scripts": {
     "dev": "vite",
@@ -14,6 +14,7 @@
     "test:watch": "vitest",
     "icons": "node scripts/generate-icons.mjs",
     "smoke": "node scripts/golf-smoke.mjs && node scripts/golf/house-smoke.mjs && node scripts/golf/caddie-touch-smoke.mjs && node scripts/golf/playtest-smoke.mjs",
+    "dynamite": "vitest run --config scripts/golf/vitest.config.ts dynamite --disable-console-intercept",
     "tune": "vitest run --config scripts/vitest.tune.config.ts --disableConsoleIntercept scripts/tune",
     "check": "pnpm typecheck && pnpm test && pnpm build",
     "facilitator": "node scripts/golf/facilitator/run-playwright.mjs",
