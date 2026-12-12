@@ -66,7 +66,7 @@ export interface DynamiteSave {
   houses: Record<string, DynamiteRecord>;
   /** Rounds started, ever. The very first one opens with a slow lob and the coach lines. */
   rounds: number;
-  /** Sticks hit on the first house, ever: the ghost that shows the lead fades as this climbs. */
+  /** Sticks hit on the first house, ever (counted to TAUGHT_HITS): the coach lines show until the first. */
   taught: number;
 }
 
@@ -103,8 +103,8 @@ export function emptyDynamiteRecord(): DynamiteRecord {
   return { done: false, stars: 0, bestIn: 0, bestStreak: 0, bestChain: 0 };
 }
 
-/** Hits on the first house after which the ghost is gone for good. */
-export const GHOST_HITS = 6;
+/** The most first-house hits the save counts. */
+export const TAUGHT_HITS = 6;
 
 export function emptyLevelRecord(): LevelRecord {
   return { attempts: 0, completions: 0, bestStars: 0, bestScore: 0, bestShots: 0 };
@@ -165,7 +165,7 @@ export function normalizeGolfSave(raw: unknown): GolfSave | null {
   if (dyn) {
     out.dynamite.reached = Math.min(HOUSES.length - 1, Math.floor(num(dyn.reached)));
     out.dynamite.rounds = Math.floor(num(dyn.rounds));
-    out.dynamite.taught = Math.min(GHOST_HITS, Math.floor(num(dyn.taught)));
+    out.dynamite.taught = Math.min(TAUGHT_HITS, Math.floor(num(dyn.taught)));
     const houses = dyn.houses && typeof dyn.houses === 'object' ? (dyn.houses as Record<string, unknown>) : {};
     for (const h of HOUSES) {
       const r = houses[h.id];
@@ -311,9 +311,9 @@ export class GolfStore {
     return first;
   }
 
-  /** A stick hit on the first house: the ghost fades a step. */
+  /** A stick hit on the first house. */
   dynTaught(): void {
-    if (this.data.dynamite.taught >= GHOST_HITS) return;
+    if (this.data.dynamite.taught >= TAUGHT_HITS) return;
     this.data.dynamite.taught++;
     this.save();
   }

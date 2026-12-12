@@ -2156,7 +2156,7 @@ html:has(.dd-title) body {
   margin-right: 3px;
 }
 
-/* The first round's three lines, low on the lawn. The one that applies now is the bright one. */
+/* The first round's two lines, low on the lawn. The one that applies now is the bright one. */
 .dy-coach {
   position: absolute;
   left: 50%;
@@ -2170,7 +2170,6 @@ html:has(.dd-title) body {
   display: flex;
   gap: 6px;
   pointer-events: none;
-  counter-reset: step;
 }
 
 .dy-coach.hidden {
@@ -2178,7 +2177,6 @@ html:has(.dd-title) body {
 }
 
 .dy-coach li {
-  counter-increment: step;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -2197,7 +2195,8 @@ html:has(.dd-title) body {
 }
 
 .dy-coach li::before {
-  content: counter(step);
+  /* Written on each line: only the bright one shows, and a hidden line would not count. */
+  content: attr(data-n);
   display: grid;
   place-items: center;
   width: 19px;
@@ -2236,11 +2235,42 @@ html:has(.dd-title) body {
   font-size: min(46px, 11vw);
 }
 
-/* The ring marks the spot and nothing more: the stick has to be seen arriving in it. */
-.dy-pull .dd-ring-back {
-  fill: rgba(251, 244, 230, 0.14);
-  stroke: rgba(34, 27, 20, 0.5);
-  stroke-width: 6;
+/* The aimer: ink under paper like every mark on the lot, open in the middle so the stick is seen
+   arriving in it. The ring is as wide as a hit reaches. */
+.dy-reticle-rim {
+  fill: none;
+  stroke: rgba(34, 27, 20, 0.62);
+  stroke-width: 5.5;
+  stroke-linecap: round;
+}
+
+.dy-reticle-ring {
+  fill: none;
+  stroke: var(--dd-paper);
+  stroke-width: 2.25;
+  stroke-linecap: round;
+}
+
+.dy-reticle-pip {
+  fill: var(--dd-paper);
+  stroke: rgba(34, 27, 20, 0.62);
+  stroke-width: 1.5;
+}
+
+.dy-tether {
+  stroke: rgba(251, 244, 230, 0.7);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 1 6;
+}
+
+.dy-tether.hidden {
+  display: none;
+}
+
+/* Nothing to swing at yet: the aimer can be set early, but it says it is waiting. */
+.dy-aim.wait .dy-reticle {
+  opacity: 0.45;
 }
 
 /* Four ways on from the front door instead of three: set a little tighter so they share the line. */
