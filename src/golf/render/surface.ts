@@ -114,6 +114,10 @@ float surfNoise(vec3 x) {
     mix(mix(surfHash(i + vec3(0, 0, 1)), surfHash(i + vec3(1, 0, 1)), f.x), mix(surfHash(i + vec3(0, 1, 1)), surfHash(i + vec3(1, 1, 1)), f.x), f.y),
     f.z);
 }
+// Noise under a detail that fades out by k: not worked out where none of it is left to see.
+float surfFade(vec3 x, float k) {
+  return k > 0.0 ? surfNoise(x) : 0.5;
+}
 float surfRand(float s, float k) {
   return fract(sin(s * 91.345 + k * 47.853) * 43758.5453);
 }
@@ -151,8 +155,8 @@ const FRAG_BODY = /* glsl */ `
       tone *= r2 > 0.9 ? 1.1 : r2 < 0.11 ? 0.86 : 1.0;
       float warm = (r3 - 0.5) * 0.07;
       sDet = tone * vec3(1.0 + warm, 1.0, 1.0 - warm);
-      sDet *= 1.0 + (surfNoise(sO * 5.0) - 0.5) * 0.1 * sMid;
-      sDet *= 1.0 - smoothstep(0.6, 0.9, surfNoise(sO * 22.0)) * 0.14 * sFine;
+      sDet *= 1.0 + (surfFade(sO * 5.0, sMid) - 0.5) * 0.1 * sMid;
+      sDet *= 1.0 - smoothstep(0.6, 0.9, surfFade(sO * 22.0, sFine)) * 0.14 * sFine;
       float mortar = 1.0 - smoothstep(0.0, 0.032 + sPx, sEdge);
       sDet *= mix(vec3(1.0), vec3(0.6, 0.6, 0.63), mortar);
       // Light along the top arris, shadow under the bottom one: each brick stands out of its joint.
@@ -162,13 +166,13 @@ const FRAG_BODY = /* glsl */ `
     } else if (sKind < 2.5) {
       // Cast stone and concrete: mottled, lightly pitted, grubby near the ground.
       sDet = vec3(1.0 + (r1 - 0.5) * 0.07);
-      sDet *= 1.0 + (surfNoise(sO * 3.5) - 0.5) * 0.1 * sMid;
-      sDet *= 1.0 - smoothstep(0.6, 0.9, surfNoise(sO * 20.0)) * 0.1 * sFine;
+      sDet *= 1.0 + (surfFade(sO * 3.5, sMid) - 0.5) * 0.1 * sMid;
+      sDet *= 1.0 - smoothstep(0.6, 0.9, surfFade(sO * 20.0, sFine)) * 0.1 * sFine;
       sDet *= 1.0 - (1.0 - smoothstep(0.0, 0.025 + sPx * 1.5, sEdge)) * 0.16;
       sDet *= mix(vec3(1.0), vec3(0.9, 0.87, 0.82), sDust);
     } else if (sKind < 3.5) {
       // Plaster: soft trowel marks and a faint shadow at the joints.
-      sDet = vec3(1.0 + (surfNoise(sO * 2.6) - 0.5) * 0.09 * sMid);
+      sDet = vec3(1.0 + (surfFade(sO * 2.6, sMid) - 0.5) * 0.09 * sMid);
       sDet *= 1.0 - (1.0 - smoothstep(0.0, 0.03 + sPx * 1.5, sEdge)) * 0.07;
     } else if (sKind < 4.5) {
       // Roof tile: a row of clay barrels, dark in the valleys, its own shade, a dark lower lip, pale weathered streaks down the slope.
@@ -180,8 +184,9 @@ const FRAG_BODY = /* glsl */ `
       sDet *= 1.0 + smoothstep(-0.2, -1.0, down) * 0.06;
       float barrel = abs(sin(sP.x / max(sH.x, 0.001) * 3.14159265 * TILE_BARRELS * 0.5));
       sDet *= mix(0.52, 1.1, smoothstep(0.0, 0.75, barrel));
-      float streak = surfNoise(vec3(sO.x * 9.0, sO.z * 1.4, sSeed * 9.0));
-      sDet *= 1.0 + smoothstep(0.5, 0.85, streak) * 0.11 * (1.0 - smoothstep(0.01, 0.035, sPx));
+      float sStreak = 1.0 - smoothstep(0.01, 0.035, sPx);
+      float streak = surfFade(vec3(sO.x * 9.0, sO.z * 1.4, sSeed * 9.0), sStreak);
+      sDet *= 1.0 + smoothstep(0.5, 0.85, streak) * 0.11 * sStreak;
       sDet *= 1.0 - (1.0 - smoothstep(0.0, 0.02 + sPx * 1.5, sEdge)) * 0.14;
     } else if (sKind > 5.5) {
       // Hedge: clipped once, years ago. Dusty leaves over dark gaps.
@@ -201,9 +206,9 @@ const FRAG_BODY = /* glsl */ `
       float bt = surfRand(sSeed + bi * 0.071, 4.0);
       sDet = vec3(1.0 + (mix(r1, bt, boards) - 0.5) * 0.08);
       sDet *= 1.0 - boards * smoothstep(1.0 - (0.012 + sPx) / bw * 2.0, 1.0, bf) * 0.13 * sMid;
-      float g = surfNoise(vec3(q.x * 1.7 + bt * 9.0 * boards, q.y * 46.0, q.z * 46.0) + sSeed * 23.0);
+      float g = surfFade(vec3(q.x * 1.7 + bt * 9.0 * boards, q.y * 46.0, q.z * 46.0) + sSeed * 23.0, sFine);
       sDet *= 1.0 + (g - 0.5) * 0.14 * sFine;
-      sDet *= 1.0 + (surfNoise(vec3(q.x * 0.9, q.y * 9.0, q.z * 9.0) + sSeed * 5.0) - 0.5) * 0.07 * sMid;
+      sDet *= 1.0 + (surfFade(vec3(q.x * 0.9, q.y * 9.0, q.z * 9.0) + sSeed * 5.0, sMid) - 0.5) * 0.07 * sMid;
     }
     diffuseColor.rgb *= sDet;
   }
@@ -292,7 +297,7 @@ export function patchSurface(mat: THREE.MeshStandardMaterial, shade?: InteriorSh
       .replace('#include <color_fragment>', `#include <color_fragment>\n${FRAG_BODY}`);
     if (shade) addInterior(shader, shade);
   };
-  mat.customProgramCacheKey = () => (shade ? 'golf-surface-4-in' : 'golf-surface-4');
+  mat.customProgramCacheKey = () => (shade ? 'golf-surface-5-in' : 'golf-surface-5');
 }
 
 /** The interior shade alone, for house materials without the procedural detail (furniture). */

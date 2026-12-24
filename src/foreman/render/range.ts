@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import type { Mood } from './mood';
 import { brushGeometry, buildGrass, buildGround, cactusGeometry, foliageMaterial, groundY, leafMass, mesaGeometry, ridgeGeometry, rockGeometry, yuccaGeometry, type Lot } from './nature';
 import { seeded } from './noise';
+import { shadowReach } from './shadow';
 import { buildSky } from './sky';
 import { weld } from './weld';
 
@@ -26,6 +27,9 @@ function box(w: number, h: number, d: number, m: THREE.Material, x: number, y: n
   b.receiveShadow = shadow;
   return b;
 }
+
+/** Metres from the tee past which a small thing can be drawn plainly. */
+const FAR = 45;
 
 /** The stencil face the signs are painted in. Until it arrives they are set in the system's, then repainted. */
 const stencil: Promise<unknown> = typeof document !== 'undefined' && document.fonts ? document.fonts.load('400 64px "Saira Stencil One"').catch(() => undefined) : Promise.resolve();
@@ -225,6 +229,33 @@ export function buildRange(info: { W: number; D: number; tee: { x: number; z: nu
   const d = new THREE.Object3D();
   const col = new THREE.Color();
 
+  /**
+   * Many of one thing. Only what can reach the shadow map casts; what is a long way from the tee
+   * can come from a plainer shape.
+   */
+  const reach = shadowReach(mood.sunAt);
+  const spread = (geo: THREE.BufferGeometry, m: THREE.Material, at: Array<{ m: THREE.Matrix4; c: THREE.Color }>, receive: boolean, far?: THREE.BufferGeometry): void => {
+    geo.computeBoundingSphere();
+    const r = (geo.boundingSphere as THREE.Sphere).radius + (geo.boundingSphere as THREE.Sphere).center.length();
+    const p = new THREE.Vector3();
+    const casting: typeof at = [];
+    const near: typeof at = [];
+    const off: typeof at = [];
+    for (const o of at) {
+      p.setFromMatrixPosition(o.m);
+      (reach(p.x, p.y, p.z, r * o.m.getMaxScaleOnAxis()) ? casting : far && Math.hypot(p.x, p.z - teeZ) > FAR ? off : near).push(o);
+    }
+    for (const [set, g, casts] of [[casting, geo, true], [near, geo, false], [off, far ?? geo, false]] as const) {
+      if (!set.length) continue;
+      const mesh = new THREE.InstancedMesh(g, m, set.length);
+      set.forEach((o, i) => (mesh.setMatrixAt(i, o.m), mesh.setColorAt(i, o.c)));
+      mesh.castShadow = casts;
+      mesh.receiveShadow = receive;
+      mesh.computeBoundingSphere();
+      group.add(mesh);
+    }
+  };
+
   const sky = buildSky(mood);
   group.add(sky.mesh, buildGround(lot));
 
@@ -305,29 +336,25 @@ export function buildRange(info: { W: number; D: number; tee: { x: number; z: nu
   bucket.add(handle);
   bucket.position.set(0.95 + 0.3, 0.01, teeZ + 0.75);
   group.add(bucket);
-  const heap = new THREE.InstancedMesh(new THREE.SphereGeometry(0.055, 10, 7), mat(0xf4f1e4, 0.5), 130);
-  let n = 0;
+  const balls: Array<{ m: THREE.Matrix4; c: THREE.Color }> = [];
   for (let i = 0; i < 26; i++) {
     const a = rnd() * Math.PI * 2;
     const r = Math.sqrt(rnd()) * 0.15;
     d.position.set(bucket.position.x + Math.cos(a) * r, 0.08 + rnd() * 0.25, bucket.position.z + Math.sin(a) * r);
     d.updateMatrix();
-    heap.setMatrixAt(n++, d.matrix);
+    balls.push({ m: d.matrix.clone(), c: new THREE.Color(0xffffff) });
   }
   // A day's worth of range balls nobody has picked up, sunk in the dust and off the line of play.
-  while (n < 130) {
+  while (balls.length < 130) {
     const far = rnd();
     const x = (rnd() - 0.5) * (width + 24) * (0.6 + far);
     const z = teeZ - 4 - far * far * 60 - rnd() * 8;
     if ((Math.abs(x) < 2.6 && z > 3) || (z < 1.5 && z > -info.D - 1.5 && Math.abs(x) < width / 2 + 1.2)) continue;
     d.position.set(x, 0.035, z);
     d.updateMatrix();
-    heap.setColorAt(n, col.set(0xffffff).multiplyScalar(0.72 + rnd() * 0.28));
-    heap.setMatrixAt(n++, d.matrix);
+    balls.push({ m: d.matrix.clone(), c: new THREE.Color(0xffffff).multiplyScalar(0.72 + rnd() * 0.28) });
   }
-  for (let i = 0; i < 26; i++) heap.setColorAt(i, col.set(0xffffff));
-  heap.castShadow = true;
-  group.add(heap);
+  spread(new THREE.SphereGeometry(0.055, 10, 7), mat(0xf4f1e4, 0.5), balls, false, new THREE.SphereGeometry(0.055, 6, 4));
   const bag = golfBag();
   bag.name = 'range-bag';
   bag.position.set(1.9, 0, teeZ + 1.3);
@@ -388,8 +415,8 @@ export function buildRange(info: { W: number; D: number; tee: { x: number; z: nu
   const onLot = (x: number, z: number): boolean =>
     paved(x, z) || (Math.abs(x - tx) < 1.65 && Math.abs(z - teeZ - 0.1) < 1.35) || (x > teeX && x < teeX + 3.4 && z > teeZ - 1.6 && z < teeZ + 2.2) || (Math.abs(x) < width / 2 + 0.3 && z < 1.1 && z > -info.D - 0.4) || Math.hypot(x - bag.position.x, z - bag.position.z) < 0.5;
   group.add(buildGrass(lot, time, lowPower ? 1500 : 2600, onLot));
-  const scatter = (geo: THREE.BufferGeometry, m: THREE.Material, count: number, inner: number, outer: number, size: [number, number], sink: number, tone?: (c: THREE.Color) => THREE.Color): void => {
-    const mesh = new THREE.InstancedMesh(geo, m, count);
+  const scatter = (geo: THREE.BufferGeometry, m: THREE.Material, count: number, inner: number, outer: number, size: [number, number], sink: number, tone?: ((c: THREE.Color) => THREE.Color) | null, far?: THREE.BufferGeometry): void => {
+    const at: Array<{ m: THREE.Matrix4; c: THREE.Color }> = [];
     for (let i = 0; i < count; i++) {
       const side = rnd() < 0.5 ? -1 : 1;
       const back = rnd() < 0.3;
@@ -400,21 +427,17 @@ export function buildRange(info: { W: number; D: number; tee: { x: number; z: nu
       d.scale.set(s * (0.9 + rnd() * 0.4), s * (0.85 + rnd() * 0.3), s);
       d.rotation.set(0, rnd() * 6.3, 0);
       d.updateMatrix();
-      mesh.setMatrixAt(i, d.matrix);
       col.set(0xffffff);
-      mesh.setColorAt(i, tone ? tone(col) : col.multiplyScalar(0.85 + rnd() * 0.3));
+      at.push({ m: d.matrix.clone(), c: (tone ? tone(col) : col.multiplyScalar(0.85 + rnd() * 0.3)).clone() });
     }
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.computeBoundingSphere();
-    group.add(mesh);
+    spread(geo, m, at, true, far);
   };
   const leaf = foliageMaterial(time, 0.03);
   const plant = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   const boulder = new THREE.MeshLambertMaterial({ color: 0xffffff });
   scatter(brushGeometry(17), leaf, 60, 11, 90, [0.8, 2.3], 0.05);
   scatter(brushGeometry(41), leaf, 50, 12, 90, [0.6, 1.8], 0.05);
-  scatter(cactusGeometry(7), plant, 26, 9.5, 46, [0.9, 1.5], 0);
+  scatter(cactusGeometry(7), plant, 26, 9.5, 46, [0.9, 1.5], 0, null, cactusGeometry(7, true));
   scatter(yuccaGeometry(9), plant, 40, 9.5, 60, [0.8, 1.6], 0.1);
   scatter(rockGeometry(3), boulder, 60, 9, 90, [0.18, 1.5], 0.1, (c) => c.set(rnd() < 0.5 ? 0xc49368 : 0xa9795a).multiplyScalar(0.8 + rnd() * 0.4));
   d.scale.set(1, 1, 1);

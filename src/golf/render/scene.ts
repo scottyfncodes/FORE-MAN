@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { BALLS, type BallId } from '../sim/balls';
 import { MATERIALS } from '../sim/materials';
 import { DEG } from '../sim/math';
@@ -10,6 +9,8 @@ import { MOODS, type Mood, type MoodId } from '../../foreman/render/mood';
 import { noise2 } from '../../foreman/render/noise';
 import { buildRange, type Range } from '../../foreman/render/range';
 import { reflect, skyReflections } from '../../foreman/render/sky';
+import { SHADOW } from '../../foreman/render/shadow';
+import { chamferBox } from './chamfer';
 import { buildEnv, type Env } from './env';
 import { Fx } from './fx';
 import { buildBird, buildCat, buildGolfer, buildModel, buildSquirrel } from './models';
@@ -305,13 +306,11 @@ export class GolfRenderer {
     this.scene.add(hemi);
     this.sun = new THREE.DirectionalLight(mood.sun, mood.sunK);
     this.sun.position.set(...mood.sunAt);
-    this.sun.target.position.set(0, 0, -2);
+    this.sun.target.position.set(...SHADOW.at);
     this.sun.castShadow = true;
     const sc = this.sun.shadow.camera;
-    sc.left = -17;
-    sc.right = 17;
-    sc.top = 17;
-    sc.bottom = -17;
+    sc.left = sc.bottom = -SHADOW.half;
+    sc.right = sc.top = SHADOW.half;
     sc.near = 2;
     sc.far = 80;
     this.sun.shadow.mapSize.set(opts.lowPower ? 1024 : 2048, opts.lowPower ? 1024 : 2048);
@@ -517,7 +516,7 @@ export class GolfRenderer {
       const d = Math.max(0.01, p0.hz * 2 - gap);
       const minDim = Math.min(w, h, d);
       const geo =
-        p0.kind === 'tile' ? tileGeometry(w, h, d) : p0.kind === 'hedge' ? hedgeGeometry(w, h, d) : SHELL_KINDS.has(p0.kind) || p0.kind === 'column' ? new RoundedBoxGeometry(w, h, d, 1, Math.min(0.035, minDim * 0.22)) : new THREE.BoxGeometry(w, h, d);
+        p0.kind === 'tile' ? tileGeometry(w, h, d) : p0.kind === 'hedge' ? hedgeGeometry(w, h, d) : SHELL_KINDS.has(p0.kind) || p0.kind === 'column' ? chamferBox(w, h, d, Math.min(0.035, minDim * 0.22)) : new THREE.BoxGeometry(w, h, d);
       const mat = cls === 's' ? solid : glass;
       const mesh = new THREE.InstancedMesh(geo, mat, list.length);
       mesh.castShadow = cls === 's';
