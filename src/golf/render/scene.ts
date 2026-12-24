@@ -13,7 +13,7 @@ import { reflect, skyReflections } from '../../foreman/render/sky';
 import { buildEnv, type Env } from './env';
 import { Fx } from './fx';
 import { buildBird, buildCat, buildGolfer, buildModel, buildSquirrel } from './models';
-import { Governor } from './governor';
+import { Governor, heldRatio, holdRatio } from './governor';
 import { aimPose, dynamitePose, titlePose, type TitleInset } from './pose';
 import { TILE_BARRELS, interiorShade, patchInterior, patchSurface, surfaceAttribute, type InteriorShade } from './surface';
 
@@ -215,9 +215,6 @@ function hedgeGeometry(w: number, h: number, d: number): THREE.BufferGeometry {
   return flat;
 }
 
-/** The resolution this device has been held to so far: the next screen starts there. */
-let heldRatio = Infinity;
-
 export class GolfRenderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -266,6 +263,7 @@ export class GolfRenderer {
   private rangeKey = '';
   private readonly mood: Mood;
   private readonly governor: Governor;
+  private readonly fullRatio: number;
   private readonly env3: THREE.WebGLRenderTarget;
   private time = 0;
   private camPos = new THREE.Vector3();
@@ -287,8 +285,11 @@ export class GolfRenderer {
     this.lowPower = opts.lowPower;
     this.reducedMotion = opts.reducedMotion;
     const mood = (this.mood = MOODS[opts.mood]);
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    const ratio = Math.min(window.devicePixelRatio || 1, opts.lowPower ? 1.5 : 2, heldRatio);
+    // A device that could not keep up starts where it was held to, and without the smoothed edges.
+    const held = heldRatio();
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: held === Infinity, powerPreference: 'high-performance' });
+    this.fullRatio = Math.min(window.devicePixelRatio || 1, opts.lowPower ? 1.5 : 2);
+    const ratio = Math.min(this.fullRatio, held);
     this.renderer.setPixelRatio(ratio);
     this.governor = new Governor(ratio);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -1290,7 +1291,10 @@ export class GolfRenderer {
 
   render(): void {
     const ratio = this.governor.tick(performance.now());
-    if (ratio !== null) this.renderer.setPixelRatio((heldRatio = ratio));
+    if (ratio !== null) {
+      this.renderer.setPixelRatio(ratio);
+      holdRatio(ratio < this.fullRatio * 0.99 ? ratio : Infinity);
+    }
     this.renderer.render(this.scene, this.camera);
   }
 
