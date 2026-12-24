@@ -2836,3 +2836,16 @@ html:has(.dd-title) body {
     justify-content: flex-end;
   }
 }
+
+/* New round and Home stay in reach however tall the card is. */
+.dy-round-done .sheet-actions {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 10px;
+  align-items: stretch;
+  margin-bottom: calc(-1 * (var(--sb) + 18px));
+  padding: 10px 0 calc(var(--sb) + 14px);
+  background: var(--dd-paper);
+}
