@@ -1,4 +1,4 @@
-import { DYNAMITE_TUNING, GAP, type AimPoint, comboMult, depthOf, difficulty, makeThrow, pickKind, planSwing, rangeFor, tempoFor, trickFor, zoneOf, type Grade, type Range, type SwingInput, type SwingPlan, type Throw, type ThrowKind } from './dynamite';
+import { DYNAMITE_TUNING, GAP, type AimPoint, comboMult, depthOf, difficulty, makeThrow, pickKind, planSwing, rangeFor, stickAt, tempoFor, trickFor, zoneOf, type Grade, type Range, type SwingInput, type SwingPlan, type Throw, type ThrowKind, type ThrowMix } from './dynamite';
 import { FOUNDATION_TOP, STOREY_H, type HouseSpec, type YardSpec } from './house';
 import { Rng } from './math';
 import { PartState, type Part } from './parts';
@@ -30,6 +30,12 @@ export interface RoundSetup {
   firstEver?: boolean;
   /** Seconds before the first tell. */
   lead?: number;
+  /** Throws the ramp inside the round is spread over, when the budget is a whole round's bag. */
+  pace?: number;
+  /** GOOD-or-better hits in a row, carried in from the last house. */
+  combo?: number;
+  /** How often this house throws each kind (the ramp's own mix without one). */
+  mix?: ThrowMix;
 }
 
 export interface Prediction {
@@ -109,6 +115,9 @@ export class DynamiteRound {
   private chainN = 0;
   private jobClock = 0;
   private crateHit = false;
+  private crateGrade: Grade | null = null;
+  /** The last stretches of house a tap was sent at. */
+  private tapped: number[] = [];
   private swingAge = 0;
   private swingTh: Throw | null = null;
   private ball: Ball | null = null;
@@ -124,6 +133,7 @@ export class DynamiteRound {
     this.world.dyn = { wallZ: r.wallZ, depth: r.depth, halfW: r.halfW, ridgeY: r.ridgeY, wallTop: r.wallTop };
     this.world.weak = weakSpots(this.world, r, setup.weak, setup.seed);
     this.timer = setup.lead ?? 0;
+    this.combo = setup.combo ?? 0;
   }
 
   /** How much of the job is done, 0..1. */
@@ -180,6 +190,8 @@ export class DynamiteRound {
     const back = Math.max(0, Math.min(ago, D - MIN_DRIVE, s.age));
     this.swingAge = s.age - back;
     this.swingTh = s.th;
+    // A tap has no line of its own: a clean one goes where the caddie would send it.
+    if (input.yaw === undefined) input = { ...input, line: this.tapLine(stickAt(s.th, s.th.tStar)) };
     const plan = planSwing(s.th, this.swingAge, input, this.range, (x, z, yaw) => this.aimPoint(x, z, yaw));
     this.world.comboMult = plan.grade === 'perfect' || plan.grade === 'good' ? comboMult(this.combo + 1) : 1;
     this.ball = this.world.drive(plan.ball.x, plan.ball.y, plan.ball.z, D - back, plan.shot ?? undefined);
@@ -294,6 +306,39 @@ export class DynamiteRound {
     return { y: w > 0 ? wy / w - 0.6 : FOUNDATION_TOP + 0.45 };
   }
 
+  /**
+   * The line of a clean tap from a contact point: at the shallowest weak point still standing, else at
+   * the stretch of the house with the most left in it, spreading taps in a row about. A flick beats it
+   * by choosing: the deep targets first, at full power.
+   */
+  private tapLine(at: { x: number; z: number }): number {
+    const r = this.range;
+    const toward = (x: number, z: number): number => (Math.atan2(x - at.x, at.z - z) * 180) / Math.PI;
+    const spots = this.world.weak.filter((w) => w.alive && this.world.parts[w.part]?.state === PartState.Intact);
+    const spot = spots.sort((a, b) => a.depth - b.depth)[0];
+    if (spot) return toward(spot.x, spot.z);
+    const x = this.fullest(this.tapped);
+    this.tapped = [x, ...this.tapped].slice(0, 2);
+    return toward(x, r.wallZ - r.depth * 0.5);
+  }
+
+  /** The stretch of the house (its x) with the most still standing in it; the `recent` ones count for less. */
+  fullest(recent: readonly number[] = []): number {
+    const r = this.range;
+    let best = 0;
+    let most = -1;
+    for (let x = -r.halfW + 1.2; x <= r.halfW - 1.2; x += 0.6) {
+      let m = 0;
+      for (const p of this.world.parts) if (p.house && p.state === PartState.Intact && p.kind !== 'foundation' && p.kind !== 'tile' && Math.abs(p.x - x) < 1.8 && p.z < r.wallZ) m += Math.min(p.weight, 30);
+      for (const q of recent) if (Math.abs(q - x) < 1.8) m *= 0.55;
+      if (m > most) {
+        most = m;
+        best = x;
+      }
+    }
+    return best;
+  }
+
   /** Steps the world and reads what happened in it. */
   private pump(dt: number): void {
     const w = this.world;
@@ -306,7 +351,10 @@ export class DynamiteRound {
       if (e.t === 'stickHit') {
         if (this.hitThis) continue;
         this.hitThis = true;
-        if (e.crate) this.crateHit = true;
+        if (e.crate) {
+          this.crateHit = true;
+          this.crateGrade = this.plan?.grade ?? null;
+        }
         else {
           this.stats.hits++;
           if (e.grade === 'perfect') this.stats.perfect++;
@@ -397,10 +445,11 @@ export class DynamiteRound {
     let side: -1 | 0 | 1 = 0;
     if (this.crate) this.next = makeThrow(this.rng, 'crate', 0, this.range, 1);
     else {
-      const prog = s.throws > 1 ? this.thrown / (s.throws - 1) : 0;
+      const pace = s.pace ?? s.throws;
+      const prog = pace > 1 ? Math.min(1, this.thrown / (pace - 1)) : 0;
       const d = difficulty(s.level, prog);
       const first = !!s.firstEver && this.thrown === 0;
-      kind = first ? 'lob' : pickKind(this.rng, d);
+      kind = first ? 'lob' : pickKind(this.rng, d, s.mix);
       side = kind === 'crosser' ? (this.crossers++ % 2 === 0 ? -1 : 1) : kind === 'angled' ? (this.rng.next() < 0.5 ? -1 : 1) : 0;
       const th = makeThrow(this.rng, kind, side, this.range, first ? DYNAMITE_TUNING.toss.tempo.first : tempoFor(s.level, prog));
       // Tricks never in the first two throws of a round.
@@ -433,6 +482,11 @@ export class DynamiteRound {
   /** Did the crate go up (the finale with fireworks)? */
   get fireworks(): boolean {
     return this.crateHit;
+  }
+
+  /** The crate was hit PERFECT: in a round of the street, a stroke off. */
+  get cleanCrate(): boolean {
+    return this.crateHit && this.crateGrade === 'perfect';
   }
 }
 

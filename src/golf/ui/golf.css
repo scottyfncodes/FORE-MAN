@@ -1452,7 +1452,7 @@
   text-transform: uppercase;
 }
 
-.dd-house-line > b::after {
+button.dd-house-line > b::after {
   content: ' ›';
   color: var(--dd-ink-2);
 }
@@ -1770,20 +1770,24 @@
   color: var(--dd-ink-2);
 }
 
+.dd-sheet .toggle,
 .dd-panel .toggle {
   background: var(--dd-paper-2);
   box-shadow: inset 0 0 0 1.5px var(--dd-ink-2);
 }
 
+.dd-sheet .toggle::after,
 .dd-panel .toggle::after {
   background: var(--dd-ink-2);
 }
 
+.dd-sheet .toggle.on,
 .dd-panel .toggle.on {
   background: var(--dd-yellow);
   box-shadow: inset 0 0 0 1.5px var(--dd-ink);
 }
 
+.dd-sheet .toggle.on::after,
 .dd-panel .toggle.on::after {
   background: var(--dd-ink);
 }
@@ -2614,4 +2618,221 @@ html:has(.dd-title) body {
 .dd-title-tools {
   display: flex;
   gap: 8px;
+}
+
+/* ------------------------------------------------------- a round of the street */
+
+/* The tee sign: which house, its par, the bag and the score, staked in the ground between houses. */
+.dy-tee {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  z-index: 24;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  min-width: 230px;
+  max-width: calc(100% - 40px);
+  padding: 20px 22px 14px;
+  border: 1.5px solid var(--dd-ink);
+  border-radius: 10px;
+  background: var(--dd-hazard) top / 100% 8px no-repeat, var(--dd-paper);
+  box-shadow: var(--dd-card-shadow);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.25s ease;
+  animation: dy-tee-in 0.3s cubic-bezier(0.2, 1.3, 0.4, 1);
+}
+
+.dy-tee.gone {
+  opacity: 0;
+  transform: translate(-50%, -40%);
+}
+
+@keyframes dy-tee-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -36%);
+  }
+}
+
+.dy-tee-no {
+  font-weight: 600;
+  color: var(--dd-ink-2);
+}
+
+.dy-tee b {
+  font-family: var(--head);
+  font-weight: 800;
+  font-size: 38px;
+  line-height: 0.95;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.dy-tee-row {
+  display: flex;
+  gap: 16px;
+  margin-top: 4px;
+  font-family: var(--head);
+  font-weight: 700;
+  font-size: 21px;
+  text-transform: uppercase;
+}
+
+.reduced-motion .dy-tee {
+  animation: none;
+  transition: none;
+}
+
+.dy-score {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.dy-score > b {
+  font-family: var(--head);
+  font-weight: 800;
+  font-size: 58px;
+  line-height: 0.85;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Red for under par, as on every leaderboard. */
+.dy-score > .under {
+  color: var(--dd-brick);
+}
+
+.dy-best {
+  justify-self: start;
+  width: fit-content;
+  padding: 2px 9px;
+  border-radius: 5px;
+  background: var(--dd-yellow);
+  font-family: var(--head);
+  font-weight: 700;
+  font-size: 17px;
+  text-transform: uppercase;
+}
+
+.dy-scorecard {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 16px;
+}
+
+.dy-scorecard th,
+.dy-scorecard td {
+  height: 27px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--dd-line);
+  text-align: left;
+  font-weight: 600;
+}
+
+.dy-scorecard thead th {
+  color: var(--dd-ink-2);
+  font-size: 14px;
+}
+
+.dy-scorecard tbody td:first-child {
+  width: 30px;
+  color: var(--dd-ink-2);
+}
+
+.dy-scorecard tr > :nth-last-child(-n + 2) {
+  width: 46px;
+  text-align: center;
+  font-family: var(--head);
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dy-scorecard tfoot tr > :first-child {
+  width: auto;
+  text-align: left;
+}
+
+.dy-scorecard .blank {
+  color: var(--dd-ink-2);
+}
+
+.dy-scorecard tfoot th,
+.dy-scorecard tfoot td {
+  border-top: 1.5px solid var(--dd-ink);
+  border-bottom: 0;
+  font-weight: 800;
+}
+
+.dy-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+  line-height: 1;
+}
+
+.dy-mark.ring,
+.dy-mark.box {
+  border: 1.5px solid var(--dd-ink);
+}
+
+.dy-mark.ring {
+  border-color: var(--dd-brick);
+  border-radius: 50%;
+}
+
+.dy-mark.two {
+  outline: 1.5px solid currentcolor;
+  outline-offset: 1.5px;
+}
+
+.dy-mark.ring.two {
+  outline-color: var(--dd-brick);
+}
+
+.dy-mark.out {
+  color: var(--dd-brick);
+}
+
+@media (orientation: landscape) and (max-height: 540px) {
+  .dy-tee {
+    top: 56%;
+  }
+}
+
+.dy-tee p {
+  max-width: 250px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1.5px solid var(--dd-line);
+  font-size: 15px;
+  line-height: 1.3;
+  text-align: center;
+}
+
+.dd-play-label {
+  white-space: nowrap;
+}
+
+/* The dynamite card on the narrowest phones: the bar and its count share the last row. */
+@media (max-width: 374px) {
+  .dd-play-sub {
+    font-size: 16px;
+    text-align: right;
+  }
+
+  .dy-bar {
+    grid-column: 1;
+    grid-row: 3;
+    align-self: center;
+  }
+
+  .dy-count {
+    grid-column: 2;
+    grid-row: 3;
+    justify-content: flex-end;
+  }
 }

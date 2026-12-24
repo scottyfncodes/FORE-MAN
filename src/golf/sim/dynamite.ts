@@ -60,7 +60,7 @@ export const DYNAMITE_TUNING = {
     good: 0.095,
     slice: 0.18,
     /** A tap or a click has no swipe to read: this much power. */
-    tapPower: 0.82,
+    tapPower: 0.65,
     /** Swipe speed, in screen heights per second, for the softest and the hardest swing. */
     swipeSoft: 0.7,
     swipeHard: 2.6,
@@ -305,6 +305,8 @@ export interface SwingInput {
   yaw?: number;
   /** 0..1 from the swipe's speed. Absent for a tap. */
   power?: number;
+  /** Where a clean tap goes (world yaw, degrees): the round picks it. Straight at the house without one. */
+  line?: number;
 }
 
 /** What a hit does to the stick: the line, the speed and how much it can punch through. */
@@ -370,7 +372,7 @@ export function planSwing(th: Throw, age: number, input: SwingInput, range: Rang
   const a = Math.abs(err);
   const sgn = err < 0 ? -1 : 1;
   const straight = yawToHouse(at.x, at.z, range);
-  let yaw = input.yaw === undefined ? straight : clamp(input.yaw, straight - S.maxYaw, straight + S.maxYaw);
+  let yaw = clamp(input.yaw ?? input.line ?? straight, straight - S.maxYaw, straight + S.maxYaw);
   if (grade === 'good') yaw += sgn * (input.yaw === undefined ? S.pull : S.goodStray) * ((a - S.perfect) / (S.good - S.perfect));
   else if (grade === 'sliced') yaw += sgn * lerp(S.sliceWide[0], S.sliceWide[1], (a - S.good) / (S.slice - S.good));
   const power = clamp(input.power ?? S.tapPower, 0, 1);
@@ -469,6 +471,9 @@ export function depthMult(depth: number): number {
 
 // ------------------------------------------------------------------ the round
 
+/** How often a house throws each kind, as weights. */
+export type ThrowMix = Partial<Record<Exclude<ThrowKind, 'crate'>, number>>;
+
 /** Seconds after a shot resolves before the next tell. */
 export const GAP = 1;
 
@@ -482,10 +487,11 @@ const fadeIn = (d: number, [a, b]: [number, number]): number => clamp((d - a) / 
 /**
  * Which kind to throw next. Early on, slow high going-away lobs straight at the house; then lines
  * (faster, lower), then angled launches, and last the crossing toss from the traps at the corners.
+ * A house can have a mix of its own instead, so each one throws in its own way.
  */
-export function pickKind(rng: Rng, d: number): ThrowKind {
+export function pickKind(rng: Rng, d: number, mix?: ThrowMix): ThrowKind {
   const R = T.ramp;
-  const w: Array<[ThrowKind, number]> = [
+  const w: Array<[ThrowKind, number]> = mix ? (Object.entries(mix) as Array<[ThrowKind, number]>) : [
     ['lob', Math.max(0.12, 1 - 0.85 * d)],
     ['line', 0.8 * fadeIn(d, R.line)],
     ['angled', 0.7 * fadeIn(d, R.angled)],

@@ -1,5 +1,6 @@
 import { pickStorage, type StorageLike } from '../game/save';
 import { HOUSES, type HouseDef } from './game/houses';
+import { beats, newDailyRound, newStreetRound, normalizeBest, normalizeRound, over, resultOf, type RoundBest, type RoundKind, type StreetRound } from './game/round';
 import { REWARD, SPECIALS, emptyEconomy, type Economy } from './game/rewards';
 import type { BallId } from './sim/balls';
 import { CAMPAIGN, type LevelDef } from './sim/levels';
@@ -68,6 +69,11 @@ export interface DynamiteSave {
   rounds: number;
   /** Sticks hit on the first house, ever (counted to TAUGHT_HITS): the coach lines show until the first. */
   taught: number;
+  /** Rounds under way, and the best of each kind (the daily's only for its day). Added in place: a save without them has none. */
+  street?: StreetRound;
+  best?: RoundBest;
+  daily?: StreetRound;
+  dailyBest?: RoundBest & { day: string };
 }
 
 export interface LevelRecord {
@@ -174,6 +180,15 @@ export function normalizeGolfSave(raw: unknown): GolfSave | null {
       out.dynamite.houses[h.id] = { done: q.done === true, stars: Math.max(0, Math.min(3, Math.floor(num(q.stars)))), bestIn: Math.floor(num(q.bestIn)), bestStreak: Math.floor(num(q.bestStreak)), bestChain: Math.floor(num(q.bestChain)) };
     }
     out.dynamite.current = typeof dyn.current === 'string' && HOUSES.some((h, i) => h.id === dyn.current && i <= out.dynamite.reached) ? dyn.current : (HOUSES[out.dynamite.reached] as HouseDef).id;
+    const street = normalizeRound(dyn.street);
+    if (street?.kind === 'street' && !over(street)) out.dynamite.street = street;
+    const daily = normalizeRound(dyn.daily);
+    if (daily?.kind === 'daily' && !over(daily)) out.dynamite.daily = daily;
+    const best = normalizeBest(dyn.best);
+    if (best) out.dynamite.best = best;
+    const today = normalizeBest(dyn.dailyBest);
+    const day = (dyn.dailyBest as { day?: unknown } | undefined)?.day;
+    if (today && typeof day === 'string') out.dynamite.dailyBest = { ...today, day };
   }
   return out;
 }
@@ -302,10 +317,45 @@ export class GolfStore {
     return HOUSES.reduce((n, h) => n + (this.data.dynamite.houses[h.id]?.stars ?? 0), 0);
   }
 
-  /** A round starts on a house. Returns true if it is the first dynamite round ever played. */
-  dynStart(h: HouseDef): boolean {
+  /** The round of this kind that is under way, if any. Yesterday's daily is over. */
+  roundUnderWay(kind: RoundKind, day = todayKey()): StreetRound | undefined {
+    const r = this.data.dynamite[kind];
+    return r && !over(r) && (kind === 'street' || r.day === day) ? r : undefined;
+  }
+
+  /** A fresh round on the first tee, in place of any under way. */
+  startRound(kind: RoundKind, day = todayKey(), seed = (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0): StreetRound {
+    const r = kind === 'daily' ? newDailyRound(day) : newStreetRound(seed);
+    this.data.dynamite[kind] = r;
+    this.save();
+    return r;
+  }
+
+  /** The best daily result today, if any. */
+  dailyBest(day = todayKey()): RoundBest | null {
+    const b = this.data.dynamite.dailyBest;
+    return b?.day === day ? b : null;
+  }
+
+  /** A round is over: it leaves the save, and its result is kept if it is the best. Returns true if it was. */
+  endRound(r: StreetRound): boolean {
+    const res = resultOf(r);
+    const best = r.kind === 'daily' ? this.dailyBest(r.day) : (this.data.dynamite.best ?? null);
+    const better = res.houses > 0 && beats(res, best);
+    if (better && r.kind === 'daily') this.data.dynamite.dailyBest = { ...res, day: r.day };
+    else if (better) this.data.dynamite.best = res;
+    delete this.data.dynamite[r.kind];
+    this.save();
+    return better;
+  }
+
+  /**
+   * An attempt starts on a house. Returns true if it is the first dynamite ever played. A daily
+   * round visits houses the street has not opened, so it does not move where the player is.
+   */
+  dynStart(h: HouseDef, visiting = false): boolean {
     const first = this.data.dynamite.rounds === 0;
-    this.data.dynamite.current = h.id;
+    if (!visiting) this.data.dynamite.current = h.id;
     this.data.dynamite.rounds++;
     this.save();
     return first;

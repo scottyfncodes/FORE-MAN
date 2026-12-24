@@ -420,7 +420,11 @@ describe('down the street', () => {
     }
   });
 
-  it('aiming pays: flicking at weak points beats tapping straight at the house', () => {
+  it('tapping in time can win: a clean tap finds a target, and clears every house in budget', () => {
+    for (const h of HOUSES) expect(playRound(dynamiteSetup(h, 303), tapBot, 3).win, h.id).toBe(true);
+  });
+
+  it('aiming pays: flicking at weak points beats tapping', () => {
     let aimed = 0;
     let tapped = 0;
     for (const h of [HOUSES[2]!, HOUSES[5]!])
@@ -429,7 +433,7 @@ describe('down the street', () => {
         aimed += playRound(setup, perfectBot).used;
         tapped += playRound(setup, tapBot).used;
       }
-    expect(aimed).toBeLessThan(tapped * 0.75);
+    expect(aimed).toBeLessThan(tapped);
   });
 
   it('every house has a budget above its par and 1 to 3 weak points', () => {

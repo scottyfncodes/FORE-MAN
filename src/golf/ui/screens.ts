@@ -5,6 +5,7 @@ import WORDMARK from '../../brand/wordmark.svg?raw';
 import { sheet } from '../../ui/screens/common';
 import { dynamiteDef, dynamiteJob, dynamiteYard } from '../game/dynamite';
 import { HOUSES, houseLevel, type HouseDef, roofJob } from '../game/houses';
+import { BAG, DAILY_HOUSES, bagOf, fmtPar, houseInPlay, sayPar, toPar } from '../game/round';
 import { SPECIALS } from '../game/rewards';
 import { MOODS, moodFor } from '../../foreman/render/mood';
 import { GolfRenderer, type ViewState } from '../render/scene';
@@ -35,52 +36,63 @@ function starLabel(stars: number, par: number): string {
 
 /**
  * Title: the house the player is on fills the screen, standing as every
- * attempt starts. One big button goes straight to it; the other modes sit
- * quietly under it. The front door is Dynamite Golf; Classic (the puzzle
- * street) has the same page of its own, one link away.
+ * attempt starts. The front door is Dynamite Golf: one big button tees off a
+ * round of the whole street (or picks up the one under way), with the day's
+ * round and single houses under it. Classic (the puzzle street) has the same
+ * page of its own, one link away, and its modes live there.
  */
 function titleScreen(app: App, classic: boolean): ScreenInstance {
   const store = app.golf;
-  // Once the whole street is down, the title points at the next house with a star still in it.
-  const done = classic ? store.streetDone : store.dynDone;
-  const hd = classic ? (done && store.nextForStars) || store.currentHouse : (done && store.dynNextForStars) || store.dynHouse;
-  const stars = (classic ? store.houseRec(hd.id).stars : store.data.dynamite.houses[hd.id]?.stars) ?? 0;
+  // Once the whole street is down, Classic's title points at the next house with a star still in it.
+  const done = classic && store.streetDone;
+  const round = classic ? undefined : store.roundUnderWay('street');
+  const hd = classic ? (done && store.nextForStars) || store.currentHouse : ((round && houseInPlay(round)) ?? store.dynHouse);
+  const stars = classic ? store.houseRec(hd.id).stars : 0;
   const level = houseLevel(hd);
   const canvas = h('canvas', { class: 'title-canvas', 'aria-hidden': 'true' });
   const lowPower = (navigator.hardwareConcurrency ?? 8) <= 4;
   const renderer = new GolfRenderer(canvas, new World(level.house, classic ? level.yard : dynamiteYard(hd), 7), { lowPower, reducedMotion: app.reducedMotion, mood: moodFor(hd.id) });
-  const started = classic ? store.houseRec(hd.id).shots > 0 || store.data.campaign.reached > 0 : store.data.dynamite.rounds > 0;
-  const d = dynamiteDef(hd);
-  const par = classic ? hd.par : d.par;
+  const started = classic && (store.houseRec(hd.id).shots > 0 || store.data.campaign.reached > 0);
 
   const inv = classic ? SPECIALS.filter((b) => (store.data.economy.inventory[b] ?? 0) > 0) : [];
   const play = h(
     'button',
-    { class: 'dd-play', onClick: () => (app.play('select'), app.go(classic ? 'golf' : 'dynamite', { id: hd.id })) },
-    h('span', { class: 'dd-play-label', text: started ? 'Play' : 'Start' }),
-    h('span', { class: 'dd-play-sub', text: `${classic ? `${hd.shots} shots` : `${d.throws} throws`} · par ${par}` }),
+    { class: 'dd-play', onClick: () => (app.play('select'), classic ? app.go('golf', { id: hd.id }) : app.go('dynamite', { round: 'street' })) },
+    h('span', { class: 'dd-play-label', text: classic ? (started ? 'Play' : 'Start') : round ? 'Resume' : 'Tee off' }),
+    h('span', { class: 'dd-play-sub', text: classic ? `${hd.shots} shots · par ${hd.par}` : round ? `House ${round.card.length + 1} · ${bagOf(round) - round.spent}\u00a0sticks` : `${HOUSES.length}\u00a0houses, ${BAG.street}\u00a0sticks` }),
   );
   const link = (label: string, go: () => void): HTMLElement => h('button', { class: 'dd-link', onClick: () => (app.play('tap'), go()) }, h('span', { text: label }));
-  const total = classic ? store.streetStars : store.dynStars;
+  const best = store.data.dynamite.best;
+  const daily = store.roundUnderWay('daily');
+  const dailyBest = store.dailyBest();
+  // What the round is about, or how it stands: the score under way, else the best one so far.
+  const standing = round
+    ? h('div', { class: 'dd-house-line' }, h('span', { class: 'dd-kicker', text: `House ${round.card.length + 1} of ${HOUSES.length}` }), h('b', { text: hd.name }), h('span', { class: 'dd-house-obj' }, h('span', { text: `You are ${sayPar(toPar(round))}` })))
+    : h(
+        'div',
+        { class: 'dd-house-line' },
+        h('span', { class: 'dd-kicker', text: best ? (best.houses === HOUSES.length ? 'Best round' : `Furthest: ${best.houses} house${best.houses === 1 ? '' : 's'} down`) : 'One bag of dynamite' }),
+        h('b', { text: best?.houses === HOUSES.length ? `${fmtPar(best.toPar)} for the street` : 'Drop the street' }),
+        h('span', { class: 'dd-house-obj' }, h('span', { text: 'Every house you flatten pays its par in sticks.' })),
+      );
   const panel = h(
     'section',
     { class: 'dd-title-panel' },
-    h(
+    !classic ? standing : h(
       'button',
-      { class: 'dd-house-line', 'aria-label': 'The Street', onClick: () => (app.play('tap'), app.go(classic ? 'houses' : 'dynamite-street')) },
-      h('span', { class: 'dd-kicker', text: done ? `The Street · ${total} of ${HOUSES.length * 3} stars` : `House ${hd.number} of ${HOUSES.length}` }),
+      { class: 'dd-house-line', 'aria-label': 'The Street', onClick: () => (app.play('tap'), app.go('houses')) },
+      h('span', { class: 'dd-kicker', text: done ? `The Street · ${store.streetStars} of ${HOUSES.length * 3} stars` : `House ${hd.number} of ${HOUSES.length}` }),
       h('b', { text: hd.name }),
-      h('span', { class: 'dd-house-obj' }, h('span', { text: classic ? roofJob(hd) : dynamiteJob(hd) }), starRow(stars)),
+      h('span', { class: 'dd-house-obj' }, h('span', { text: roofJob(hd) }), starRow(stars)),
     ),
     inv.length ? h('div', { class: 'dd-inv', 'aria-label': 'Special balls' }, ...inv.map((b) => h('span', { class: 'dd-inv-ball', title: BALLS[b].name }, h('span', { class: 'dd-swatch', html: ballSwatch(b, 22) }), h('b', { text: String(store.data.economy.inventory[b]) })))) : null,
     play,
     h(
       'nav',
       { class: 'dd-modes' },
-      classic ? null : link('Classic', () => app.go('classic-golf')),
-      link('Daily Demo', () => app.go('golf', { id: `daily-${todayKey()}` })),
-      link('Sandbox', () => app.go('golf', { id: 'sandbox' })),
-      link('Challenges', () => app.go('challenges')),
+      ...(classic
+        ? [link('Daily Demo', () => app.go('golf', { id: `daily-${todayKey()}` })), link('Sandbox', () => app.go('golf', { id: 'sandbox' })), link('Challenges', () => app.go('challenges'))]
+        : [link(daily ? 'Daily · resume' : dailyBest ? `Daily · ${dailyBest.houses === DAILY_HOUSES ? fmtPar(dailyBest.toPar) : `${dailyBest.houses} of ${DAILY_HOUSES}`}` : 'Daily round', () => app.go('dynamite', { round: 'daily' })), link('One house', () => app.go('dynamite-street')), link('Classic', () => app.go('classic-golf'))]),
     ),
   );
   const el = h(
@@ -162,7 +174,7 @@ export function dynamiteStreetScreen(app: App): ScreenInstance {
     'main',
     { class: 'screen dd dd-page' },
     pageHead(app, 'The Street', () => app.go('title')),
-    h('p', { class: 'dd-page-lede', text: 'Ten houses, two traps. Break the sticks in the air and bring each roof job down inside the throw budget to open the next house. Fewer throws earn more stars.' }),
+    h('p', { class: 'dd-page-lede', text: 'One house at a time, on its own budget of throws. Fewer throws earn more stars. Clearing a house here or in a round opens the next.' }),
     store.dynStars ? h('p', { class: 'dd-page-tally', text: `${store.dynStars} of ${HOUSES.length * 3} stars${store.dynDone ? ' · every house down' : ''}` }) : null,
     h('ol', { class: 'dd-rows' }, ...HOUSES.map(row)),
   );
@@ -288,8 +300,9 @@ export function golfSettingsScreen(app: App, params: Record<string, string> = {}
       'section',
       { class: 'dd-panel' },
       h('h3', { text: 'Dynamite Golf' }),
-      h('p', { text: 'The traps at the front corners throw sticks of dynamite across the house, left then right. Touch where the stick is going to be, pull back, and let go: the ball leaves the moment you do. One swing a throw. The harder the pull, the faster the ball gets there and the bigger the blast.' }),
-      h('p', { text: 'Where you break a stick is the game. At the top of its arc it is easy to hit and mostly strips tiles. Low, in front of a wall, a corner or a porch column, it takes out what carries the roof. Hits in a row light the fuse: each one adds a little reach, and from three the traps throw two at once. A miss still puts the ball through the house.' }),
+      h('p', { text: 'The launcher lobs a stick of dynamite toward the house. Its shadow runs to a ring on the lawn: swing as the two meet and the ball drives the stick into the house. One swing a throw. A tap is timing alone, and a clean one goes at the nearest weak point. A flick picks the target: its direction is the line, its speed the power, and a hard clean one goes off deepest.' }),
+      h('p', { text: 'The badges are weak points. A direct hit on one brings down everything around it. Hits in a row build the combo, and each one makes the next blast bigger. A miss, or a slice, puts it out.' }),
+      h('p', { text: `A round is ten houses on one bag of ${BAG.street} sticks. Bring a house down and it pays its par back into the bag, so finishing under par puts you a stick up. When the job is done the whole crate comes out: hit it perfect and it takes a stroke off. Your combo carries to the next house. Run out of sticks and the round ends there. The daily round is five houses, the same throws for everybody that day.` }),
     ),
     h(
       'section',
