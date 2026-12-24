@@ -5,6 +5,9 @@ const FEWEST = 7;
 /** A typical frame slower than this (ms) and the picture is costing the game its feel. */
 const SLOW = 22;
 const STEP = 0.8;
+/** Slower than this (ms) there is no graphics chip to speak of: the picture gives way as far as FLOOR. */
+const CRAWL = 90;
+const FLOOR = 0.5;
 
 const KEY = 'foreman:held-ratio';
 
@@ -30,6 +33,7 @@ export function holdRatio(ratio: number): void {
  * Holds the frame rate on phones that cannot keep up, by drawing fewer pixels. It drops the
  * resolution a step, looks again, and if that bought nothing (a phone saving battery runs at 30
  * whatever is drawn) it puts the step back and leaves the picture alone from then on.
+ * A device that crawls has no such cap on it, so there it keeps going down.
  * It goes by the middle frame of the window, so a level loading or a tab coming back is not a slow picture.
  */
 export class Governor {
@@ -57,12 +61,13 @@ export class Governor {
     const typical = this.times.sort((a, b) => a - b)[n >> 1] as number;
     this.times = [];
     this.sum = 0;
-    if (this.before && typical > this.before * 0.93) {
+    const crawling = typical > CRAWL;
+    if (this.before && !crawling && typical > this.before * 0.93) {
       this.settled = true;
       this.ratio /= STEP;
       return this.ratio;
     }
-    if (typical <= SLOW || this.ratio * STEP < this.min) {
+    if (typical <= SLOW || this.ratio * STEP < (crawling ? FLOOR : this.min)) {
       this.before = 0;
       return null;
     }

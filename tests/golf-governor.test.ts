@@ -22,13 +22,20 @@ describe('resolution governor', () => {
   it('steps down until the frame rate holds, and has a floor', () => {
     const held = run((r) => 8 + r * r * 6);
     expect(held.at(-1)).toBeCloseTo(1.28);
-    expect(Math.min(...run((r) => 40 + r * r * 20))).toBeGreaterThanOrEqual(0.95);
+    expect(Math.min(...run((r) => 40 + r * r * 10))).toBeGreaterThanOrEqual(0.95);
   });
 
   it('puts the picture back when fewer pixels buy nothing', () => {
     const capped = run(() => 33.3);
     expect(capped).toHaveLength(3);
     expect(capped.at(-1)).toBeCloseTo(2);
+  });
+
+  it('goes further down for a device that crawls, even from a ratio of one', () => {
+    const seen = run((r) => 150 + r * r * 100, 200, 1);
+    expect(seen.at(-1)).toBeCloseTo(0.512);
+    // Some of the time going elsewhere is no reason to give the pixels back.
+    expect([...seen].sort((a, b) => b - a)).toEqual(seen);
   });
 
   it('is not fooled by the odd long frame', () => {
