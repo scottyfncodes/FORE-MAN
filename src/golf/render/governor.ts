@@ -6,6 +6,26 @@ const FEWEST = 7;
 const SLOW = 22;
 const STEP = 0.8;
 
+const KEY = 'foreman:held-ratio';
+
+/** The resolution this device has been held to in this tab, or Infinity: the next screen starts there. */
+export function heldRatio(): number {
+  try {
+    return Number(sessionStorage.getItem(KEY)) || Infinity;
+  } catch {
+    return Infinity;
+  }
+}
+
+export function holdRatio(ratio: number): void {
+  try {
+    if (ratio === Infinity) sessionStorage.removeItem(KEY);
+    else sessionStorage.setItem(KEY, String(ratio));
+  } catch {
+    // Storage is off (some private modes): every screen finds its own way down.
+  }
+}
+
 /**
  * Holds the frame rate on phones that cannot keep up, by drawing fewer pixels. It drops the
  * resolution a step, looks again, and if that bought nothing (a phone saving battery runs at 30
