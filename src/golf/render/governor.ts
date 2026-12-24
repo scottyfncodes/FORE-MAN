@@ -1,6 +1,8 @@
-/** Frames looked at before each decision. */
+/** Frames looked at before each decision, or fewer once they have taken this long (ms). */
 const WINDOW = 80;
-/** Slower than this on average (ms) and the picture is costing the game its feel. */
+const LONG = 1600;
+const FEWEST = 7;
+/** A typical frame slower than this (ms) and the picture is costing the game its feel. */
 const SLOW = 22;
 const STEP = 0.8;
 
@@ -8,39 +10,43 @@ const STEP = 0.8;
  * Holds the frame rate on phones that cannot keep up, by drawing fewer pixels. It drops the
  * resolution a step, looks again, and if that bought nothing (a phone saving battery runs at 30
  * whatever is drawn) it puts the step back and leaves the picture alone from then on.
+ * It goes by the middle frame of the window, so a level loading or a tab coming back is not a slow picture.
  */
 export class Governor {
   private last = 0;
   private sum = 0;
-  private n = 0;
+  private times: number[] = [];
   private before = 0;
   private settled = false;
 
   constructor(
     private ratio: number,
-    private readonly min = 1,
+    private readonly min = 0.95,
   ) {}
 
   /** Call once a frame with the time in ms. Returns the new pixel ratio when it changes, else null. */
   tick(now: number): number | null {
     const dt = now - this.last;
+    const first = !this.last;
     this.last = now;
-    // A gap is the tab coming back or a level loading, not a slow picture.
-    if (this.settled || dt > 160 || dt <= 0) return null;
+    if (this.settled || first || dt <= 0) return null;
+    this.times.push(dt);
     this.sum += dt;
-    if (++this.n < WINDOW) return null;
-    const avg = this.sum / this.n;
-    this.sum = this.n = 0;
-    if (this.before && avg > this.before * 0.93) {
+    const n = this.times.length;
+    if (n < WINDOW && (n < FEWEST || this.sum < LONG)) return null;
+    const typical = this.times.sort((a, b) => a - b)[n >> 1] as number;
+    this.times = [];
+    this.sum = 0;
+    if (this.before && typical > this.before * 0.93) {
       this.settled = true;
       this.ratio /= STEP;
       return this.ratio;
     }
-    if (avg <= SLOW || this.ratio * STEP < this.min) {
+    if (typical <= SLOW || this.ratio * STEP < this.min) {
       this.before = 0;
       return null;
     }
-    this.before = avg;
+    this.before = typical;
     this.ratio *= STEP;
     return this.ratio;
   }
