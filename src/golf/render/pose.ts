@@ -60,3 +60,34 @@ export function dynamitePose(info: HouseInfo, range: { trapX: number; planeZ: nu
   const look = { x: pos.x * 0.25, y: pos.y + Math.tan(pitch) * dist, z: range.planeZ };
   return { pos, look, fov };
 }
+
+/** The parts of the screen the title's wordmark and panel cover, as shares of the height and the width. */
+export interface TitleInset {
+  left: number;
+  bottom: number;
+  right: number;
+}
+
+/**
+ * The title view: standing behind the golfer and looking dead level, so walls stay upright and the
+ * house towers over them. Returns the pose and where the horizon goes, in screen shares: the golfer
+ * stands on the panel's top edge, or on the bottom of the screen when the panel is at the side.
+ */
+export function titlePose(info: HouseInfo, aspect: number, inset: TitleInset): Pose & { cx: number; cy: number } {
+  const tee = info.tee;
+  const back = 7.4;
+  const eye = 1.75;
+  const pos = { x: tee.x + 0.35, y: eye, z: tee.z + back };
+  const clearW = 1 - inset.right - inset.left;
+  const clearH = 1 - inset.bottom;
+  // Everything below is per metre of depth. The house fills the clear width; its ridge stays under the wordmark.
+  const depth = pos.z;
+  const halfW = Math.max((info.W / 2 + 0.9) / depth, 0.2);
+  const feet = (eye - 0.45) / back;
+  const ridge = (info.ridgeY - eye) / depth;
+  const headroom = inset.right ? 0.06 : 0.255;
+  // Half the screen's height, in the same units.
+  const half = Math.max(halfW / clearW / aspect, (feet + ridge) / (2 * Math.max(0.2, clearH - headroom)));
+  const cy = clearH - feet / (2 * half);
+  return { pos, look: { x: pos.x - tee.x * 0.35 - 0.35, y: eye, z: 0 }, fov: (2 * Math.atan(half)) / DEG, cx: inset.left + clearW / 2, cy };
+}

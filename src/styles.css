@@ -19,8 +19,8 @@
   --steel: #8fa6b4;
   --r: 14px;
   --r-sm: 10px;
-  --head: 'Avenir Next Condensed', 'AvenirNextCondensed-DemiBold', 'Barlow Condensed', 'Roboto Condensed', 'Arial Narrow', sans-serif;
-  --body: 'Avenir Next', 'Segoe UI', Roboto, 'Helvetica Neue', system-ui, sans-serif;
+  --head: 'Barlow Condensed', 'Avenir Next Condensed', 'AvenirNextCondensed-DemiBold', 'Barlow Condensed', 'Roboto Condensed', 'Arial Narrow', sans-serif;
+  --body: 'Barlow', 'Avenir Next', 'Segoe UI', Roboto, 'Helvetica Neue', system-ui, sans-serif;
   --st: env(safe-area-inset-top, 0px);
   --sb: env(safe-area-inset-bottom, 0px);
   --sl: env(safe-area-inset-left, 0px);

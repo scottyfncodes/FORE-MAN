@@ -1,4 +1,5 @@
 import { DYNAMITE_TUNING, stickAt, type SwingInput, type Throw } from '../sim/dynamite';
+import { bagOf, holeOut, houseInPlay, roundSetup, toPar, type StreetRound } from './round';
 import { DynamiteRound, type RoundSetup, type RoundStats } from '../sim/dynamite-round';
 import { Rng } from '../sim/math';
 import { PartState } from '../sim/parts';
@@ -36,17 +37,7 @@ function aimYaw(round: DynamiteRound, th: Throw): number {
   if (spot) return toward(spot.x, spot.z);
   // Spread the work: a stretch just hit counts for less, so the next one goes somewhere new.
   const recent = aimed.get(round) ?? [];
-  let best = 0;
-  let most = -1;
-  for (let x = -r.halfW + 1.2; x <= r.halfW - 1.2; x += 0.6) {
-    let m = 0;
-    for (const p of w.parts) if (p.house && p.state === PartState.Intact && p.kind !== 'foundation' && p.kind !== 'tile' && Math.abs(p.x - x) < 1.8 && p.z < r.wallZ) m += Math.min(p.weight, 30);
-    for (const q of recent) if (Math.abs(q - x) < 1.8) m *= 0.55;
-    if (m > most) {
-      most = m;
-      best = x;
-    }
-  }
+  const best = round.fullest(recent);
   aimed.set(round, [best, ...recent].slice(0, 2));
   return toward(best, r.wallZ - r.depth * 0.5);
 }
@@ -110,6 +101,9 @@ export interface Played {
   used: number;
   stats: RoundStats;
   fireworks: boolean;
+  /** The crate was hit clean, and the combo the round ended on. */
+  crate: boolean;
+  combo: number;
   seconds: number;
 }
 
@@ -133,5 +127,22 @@ export function playRound(setup: RoundSetup, bot: Bot, botSeed = 1): Played {
       plan = null;
     }
   }
-  return { win, used: win ? used : round.thrown, stats: round.stats, fireworks: round.fireworks, seconds: round.world.time };
+  return { win, used: win ? used : round.thrown, stats: round.stats, fireworks: round.fireworks, crate: round.cleanCrate, combo: round.combo, seconds: round.world.time };
+}
+
+/** Plays a round of the street to its end: how many houses came down, and the score. */
+export function playStreet(r: StreetRound, bot: Bot, botSeed = 1): { houses: number; toPar: number; lowest: number; seconds: number } {
+  let seconds = 0;
+  let lowest = bagOf(r);
+  for (let i = 0; houseInPlay(r); i++) {
+    const p = playRound(roundSetup(r), bot, botSeed * 131 + i);
+    seconds += p.seconds;
+    if (!p.win) {
+      r.bust = true;
+      break;
+    }
+    holeOut(r, p.used, p.crate, p.combo);
+    lowest = Math.min(lowest, bagOf(r));
+  }
+  return { houses: r.card.length, toPar: toPar(r), lowest, seconds };
 }

@@ -18,6 +18,7 @@ const enum Surf {
   Plaster = 3,
   Tile = 4,
   Wood = 5,
+  Leaf = 6,
 }
 
 function surfClass(p: Part): number {
@@ -41,6 +42,8 @@ function surfClass(p: Part): number {
     case 'wood':
     case 'fence':
       return Surf.Wood;
+    case 'hedge':
+      return Surf.Leaf;
     default:
       return Surf.Plain;
   }
@@ -89,7 +92,11 @@ vSurf = aSurf;
 }
 `;
 
+/** Barrels across one roof tile: the geometry (scene.ts) and the shading above agree on it. */
+export const TILE_BARRELS = 3;
+
 const FRAG_HEAD = /* glsl */ `
+#define TILE_BARRELS ${TILE_BARRELS.toFixed(1)}
 varying vec3 vSurfPos;
 flat varying vec4 vSurf;
 varying vec2 vSurfW;
@@ -147,7 +154,10 @@ const FRAG_BODY = /* glsl */ `
       sDet *= 1.0 + (surfNoise(sO * 5.0) - 0.5) * 0.1 * sMid;
       sDet *= 1.0 - smoothstep(0.6, 0.9, surfNoise(sO * 22.0)) * 0.14 * sFine;
       float mortar = 1.0 - smoothstep(0.0, 0.032 + sPx, sEdge);
-      sDet *= mix(vec3(1.0), vec3(0.64, 0.65, 0.68), mortar);
+      sDet *= mix(vec3(1.0), vec3(0.6, 0.6, 0.63), mortar);
+      // Light along the top arris, shadow under the bottom one: each brick stands out of its joint.
+      float bev = sP.y / max(sH.y, 0.001);
+      sDet *= 1.0 + (smoothstep(0.62, 0.86, bev) * 0.12 - smoothstep(-0.6, -0.88, bev) * 0.16) * sMid * (1.0 - mortar);
       sDet *= mix(vec3(1.0), vec3(0.88, 0.86, 0.82), sDust);
     } else if (sKind < 2.5) {
       // Cast stone and concrete: mottled, lightly pitted, grubby near the ground.
@@ -161,16 +171,25 @@ const FRAG_BODY = /* glsl */ `
       sDet = vec3(1.0 + (surfNoise(sO * 2.6) - 0.5) * 0.09 * sMid);
       sDet *= 1.0 - (1.0 - smoothstep(0.0, 0.03 + sPx * 1.5, sEdge)) * 0.07;
     } else if (sKind < 4.5) {
-      // Roof tile: its own shade, a dark lower lip, pale weathered streaks down the slope.
+      // Roof tile: a row of clay barrels, dark in the valleys, its own shade, a dark lower lip, pale weathered streaks down the slope.
       float tone = 1.0 + (r1 - 0.5) * 0.2;
       float warm = (r2 - 0.5) * 0.1;
       sDet = tone * vec3(1.0 + warm, 1.0, 1.0 - warm);
       float down = vSurfW.y;
       sDet *= 1.0 - smoothstep(0.55, 1.0, down) * 0.26;
       sDet *= 1.0 + smoothstep(-0.2, -1.0, down) * 0.06;
+      float barrel = abs(sin(sP.x / max(sH.x, 0.001) * 3.14159265 * TILE_BARRELS * 0.5));
+      sDet *= mix(0.52, 1.1, smoothstep(0.0, 0.75, barrel));
       float streak = surfNoise(vec3(sO.x * 9.0, sO.z * 1.4, sSeed * 9.0));
       sDet *= 1.0 + smoothstep(0.5, 0.85, streak) * 0.11 * (1.0 - smoothstep(0.01, 0.035, sPx));
       sDet *= 1.0 - (1.0 - smoothstep(0.0, 0.02 + sPx * 1.5, sEdge)) * 0.14;
+    } else if (sKind > 5.5) {
+      // Hedge: clipped once, years ago. Dusty leaves over dark gaps.
+      float lf = surfNoise(sO * 9.0);
+      float lw = surfNoise(sO * 2.1);
+      sDet = mix(vec3(0.42, 0.44, 0.4), vec3(1.32, 1.26, 1.05), smoothstep(0.3, 0.72, lf * 0.6 + lw * 0.45));
+      sDet *= mix(vec3(1.0), vec3(1.35, 1.1, 0.8), smoothstep(0.62, 0.8, lw));
+      sDet *= 0.55 + 0.45 * smoothstep(0.0, 1.1, vSurfW.x);
     } else {
       // Wood: boards across the wide faces, fine grain along the length.
       vec3 q = surfSort(sH, sP);
@@ -205,10 +224,12 @@ export interface InteriorShade {
   uInMax: { value: THREE.Vector3 };
   /** 0 (no shade) .. 1 (full shade). */
   uInDark: { value: number };
+  /** Lamplight in the rooms: its colour, already dimmed for the hour. */
+  uInLamp: { value: THREE.Color };
 }
 
 export function interiorShade(): InteriorShade {
-  return { uInMin: { value: new THREE.Vector3(1, 1, 1) }, uInMax: { value: new THREE.Vector3(-1, -1, -1) }, uInDark: { value: 0 } };
+  return { uInMin: { value: new THREE.Vector3(1, 1, 1) }, uInMax: { value: new THREE.Vector3(-1, -1, -1) }, uInDark: { value: 0 }, uInLamp: { value: new THREE.Color(0) } };
 }
 
 const IN_VERT_HEAD = /* glsl */ `
@@ -228,6 +249,7 @@ varying vec3 vInWorld;
 uniform vec3 uInMin;
 uniform vec3 uInMax;
 uniform float uInDark;
+uniform vec3 uInLamp;
 `;
 
 // Signed distance into the room box (positive inside). The inside faces of the walls sit on its
@@ -240,6 +262,12 @@ const IN_FRAG_BODY = /* glsl */ `
   // Deeper in, darker still: the back of a room gets the least light.
   float inBack = clamp((uInMax.z - vInWorld.z) / max(0.01, uInMax.z - uInMin.z), 0.0, 1.0);
   outgoingLight *= mix(vec3(1.0), mix(vec3(0.42, 0.39, 0.36), vec3(0.24, 0.22, 0.21), inBack), inK);
+  // Lamps left on: a pool of warm light in every storey, strongest under the ceiling.
+  float inStorey = fract((vInWorld.y - uInMin.y) / 2.7);
+  outgoingLight += diffuseColor.rgb * uInLamp * smoothstep(0.0, 0.25, inDepth) * uInDark * (0.45 + 0.85 * inStorey);
+  // Under the eaves the wall is out of the sky's light.
+  float eave = smoothstep(uInMax.y - 1.0, uInMax.y + 0.05, vInWorld.y) * (1.0 - smoothstep(uInMax.y + 0.02, uInMax.y + 0.12, vInWorld.y)) * smoothstep(-0.75, -0.4, inDepth);
+  outgoingLight *= 1.0 - eave * 0.38 * uInDark * (1.0 - inK);
 }
 `;
 
@@ -264,11 +292,11 @@ export function patchSurface(mat: THREE.MeshStandardMaterial, shade?: InteriorSh
       .replace('#include <color_fragment>', `#include <color_fragment>\n${FRAG_BODY}`);
     if (shade) addInterior(shader, shade);
   };
-  mat.customProgramCacheKey = () => (shade ? 'golf-surface-3-in' : 'golf-surface-3');
+  mat.customProgramCacheKey = () => (shade ? 'golf-surface-4-in' : 'golf-surface-4');
 }
 
 /** The interior shade alone, for house materials without the procedural detail (furniture). */
 export function patchInterior(mat: THREE.Material, shade: InteriorShade): void {
   mat.onBeforeCompile = (shader) => addInterior(shader, shade);
-  mat.customProgramCacheKey = () => 'golf-interior-1';
+  mat.customProgramCacheKey = () => 'golf-interior-2';
 }

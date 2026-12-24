@@ -1,10 +1,13 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { board } from '../../foreman/render/range';
+import { weld } from '../../foreman/render/weld';
 import { ARM_Y, DYNAMITE_TUNING, REST_Y, zoneOf, type Grade, type Range, type Throw } from '../sim/dynamite';
 import { FOUNDATION_TOP } from '../sim/house';
 import { PartState } from '../sim/parts';
 import type { SimEvent, Stick, WeakKind, WeakSpot, World } from '../sim/world';
 import type { GolfRenderer } from './scene';
+import { buildPuffs, scorchTexture, type Puffs } from './smoke';
 
 /**
  * Everything Dynamite Golf adds to the picture: the launcher beside the golfer and the two traps
@@ -40,7 +43,8 @@ const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const wood = (color: number): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color, roughness: 0.95 });
 
 function box(w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number): THREE.Mesh {
-  const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+  // Edges knocked off, so every corner catches a line of light.
+  const b = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 1, Math.min(0.02, Math.min(w, h, d) * 0.25)), m);
   b.position.set(x, y, z);
   b.castShadow = true;
   b.receiveShadow = true;
@@ -76,6 +80,28 @@ function plankTexture(): THREE.CanvasTexture {
   return t;
 }
 
+/** Yellow and black, on the slant. */
+function hazardTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 28;
+  const g = c.getContext('2d') as CanvasRenderingContext2D;
+  g.fillStyle = '#f2b705';
+  g.fillRect(0, 0, 256, 28);
+  g.fillStyle = '#1b1a18';
+  for (let x = -28; x < 256; x += 32) {
+    g.beginPath();
+    g.moveTo(x, 28);
+    g.lineTo(x + 16, 28);
+    g.lineTo(x + 44, 0);
+    g.lineTo(x + 28, 0);
+    g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 /** A soft round glow: white in the middle, nothing at the rim. */
 function glowTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -87,6 +113,35 @@ function glowTexture(): THREE.CanvasTexture {
   r.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = r;
   g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+}
+
+/** The flash of a blast: a white heart, a wide soft glow and a few uneven spikes. */
+function flareTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d') as CanvasRenderingContext2D;
+  g.translate(128, 128);
+  const soft = g.createRadialGradient(0, 0, 0, 0, 0, 126);
+  soft.addColorStop(0, 'rgba(255,255,255,1)');
+  soft.addColorStop(0.2, 'rgba(255,255,255,0.85)');
+  soft.addColorStop(0.45, 'rgba(255,255,255,0.24)');
+  soft.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = soft;
+  g.fillRect(-128, -128, 256, 256);
+  for (let i = 0; i < 11; i++) {
+    const a = (i / 11) * Math.PI * 2 + ((i * 7) % 5) * 0.09;
+    const l = 70 + ((i * 37) % 56);
+    const ray = g.createRadialGradient(0, 0, 10, 0, 0, l);
+    ray.addColorStop(0, 'rgba(255,255,255,0.8)');
+    ray.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = ray;
+    g.beginPath();
+    g.moveTo(Math.cos(a) * l, Math.sin(a) * l);
+    g.lineTo(Math.cos(a + 1.57) * 9, Math.sin(a + 1.57) * 9);
+    g.lineTo(Math.cos(a - 1.57) * 9, Math.sin(a - 1.57) * 9);
+    g.fill();
+  }
   return new THREE.CanvasTexture(c);
 }
 
@@ -219,7 +274,7 @@ function buildTrap(side: -1 | 1, planks: THREE.Texture, bundle: () => THREE.Grou
   const boards = new THREE.MeshStandardMaterial({ map: planks, roughness: 0.95 });
   const dark = wood(0x4f4033);
   const tin = new THREE.MeshStandardMaterial({ color: 0x8f7767, roughness: 0.7, metalness: 0.35 });
-  const steel = new THREE.MeshStandardMaterial({ color: 0x4a4f55, roughness: 0.5, metalness: 0.6 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0x8d8f8c, roughness: 0.5, metalness: 0.45 });
   g.add(box(1.7, 1.0, 1.3, boards, 0, 0.5, 0));
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) g.add(box(0.11, 1.08, 0.11, dark, sx * 0.84, 0.54, sz * 0.64));
   g.add(box(1.84, 0.09, 1.44, dark, 0, 0.045, 0));
@@ -263,6 +318,8 @@ function buildTrap(side: -1 | 1, planks: THREE.Texture, bundle: () => THREE.Grou
   flag.add(pole, cloth);
   flag.rotation.z = side * 1.9;
   g.add(flag);
+  weld(g, [arm, flag]);
+  weld(arm, [load]);
   return { group: g, arm, flag, cloth, load, side, cock: 0, fired: -1, calling: false };
 }
 
@@ -287,16 +344,27 @@ interface Launcher {
  */
 function buildLauncher(planks: THREE.Texture, bundle: () => THREE.Group, glow: THREE.Texture): Launcher {
   const g = new THREE.Group();
-  const olive = new THREE.MeshStandardMaterial({ color: 0x5b6440, roughness: 0.62, metalness: 0.35 });
-  const steel = new THREE.MeshStandardMaterial({ color: 0x40454b, roughness: 0.45, metalness: 0.7 });
+  const olive = new THREE.MeshStandardMaterial({ color: 0x77834c, roughness: 0.5, metalness: 0.3 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0x8d8f8c, roughness: 0.5, metalness: 0.45 });
   const boards = new THREE.MeshStandardMaterial({ map: planks, roughness: 0.95 });
   // The pallet, then the box on it.
   g.add(box(0.95, 0.12, 1.0, boards, 0, 0.06, 0));
   for (const x of [-0.38, 0, 0.38]) g.add(box(0.1, 0.1, 1.0, wood(0x5c4a38), x, 0.05, 0));
   g.add(box(0.7, 0.5, 0.82, olive, 0, 0.37, 0));
-  g.add(box(0.74, 0.05, 0.86, steel, 0, 0.64, 0));
+  g.add(box(0.76, 0.06, 0.88, olive, 0, 0.64, 0));
+  // Corner straps with bolt heads, a hazard strip under the lid, a crank on the side and the cable to the battery.
+  for (const x of [-0.35, 0.35]) for (const z of [-0.41, 0.41]) g.add(box(0.07, 0.5, 0.07, steel, x, 0.37, z));
+  const hazard = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.07), new THREE.MeshStandardMaterial({ map: hazardTexture(), roughness: 0.8 }));
+  hazard.position.set(0, 0.575, 0.414);
+  g.add(hazard);
+  const crank = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.035, 18).rotateZ(Math.PI / 2), steel);
+  crank.position.set(-0.385, 0.4, 0.08);
+  crank.castShadow = true;
+  g.add(crank, box(0.03, 0.03, 0.2, steel, -0.41, 0.4, 0.16), box(0.12, 0.04, 0.04, wood(0xb23a2a), -0.46, 0.4, 0.25));
+  const cable = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(0.3, 0.2, 0.42), new THREE.Vector3(0.42, 0.06, 0.56), new THREE.Vector3(0.7, 0.03, 0.62), new THREE.Vector3(0.98, 0.1, 0.5)]), 14, 0.014, 5), new THREE.MeshStandardMaterial({ color: 0x1c1a19, roughness: 0.7 }));
+  g.add(cable, box(0.26, 0.22, 0.18, new THREE.MeshStandardMaterial({ color: 0x33383c, roughness: 0.6 }), 1.0, 0.11, 0.46), box(0.05, 0.05, 0.05, wood(0xc9371f), 0.94, 0.24, 0.46), box(0.05, 0.05, 0.05, steel, 1.06, 0.24, 0.46));
   const tnt = board('TNT', 0.5, 0.26, '#f2b705', '#1b1a18');
-  tnt.position.set(0, 0.38, 0.415);
+  tnt.position.set(0, 0.39, 0.42);
   g.add(tnt);
   // The pivot block and the arm, built along +z. It stands upright at rest, winds back toward the
   // golfer on the tell, and whips over the top toward the house.
@@ -329,8 +397,12 @@ function buildLauncher(planks: THREE.Texture, bundle: () => THREE.Group, glow: T
   halo.renderOrder = 6;
   g.add(halo);
   // A crate of spares beside it, two bundles showing over the rim.
-  const crate = box(0.5, 0.36, 0.42, wood(0xa98a5c), 0.72, 0.18, 0.18);
+  const pine = new THREE.MeshStandardMaterial({ map: planks, color: 0xffdca4, roughness: 0.95 });
+  const crate = new THREE.Group();
+  crate.position.set(0.76, 0, 0.12);
   crate.rotation.y = -0.2;
+  crate.add(box(0.54, 0.05, 0.44, pine, 0, 0.03, 0));
+  for (const y of [0.1, 0.23, 0.33]) crate.add(box(0.56, 0.1, 0.03, pine, 0, y, 0.21), box(0.56, 0.1, 0.03, pine, 0, y, -0.21), box(0.03, 0.1, 0.42, pine, -0.27, y, 0), box(0.03, 0.1, 0.42, pine, 0.27, y, 0));
   g.add(crate);
   for (const k of [0, 1]) {
     const b = bundle();
@@ -339,6 +411,8 @@ function buildLauncher(planks: THREE.Texture, bundle: () => THREE.Group, glow: T
     b.position.set(0.68 + k * 0.06, 0.4 + k * 0.03, 0.14 + k * 0.08);
     g.add(b);
   }
+  weld(g, [arm]);
+  weld(arm, [load]);
   return { group: g, arm, load, lamp, halo, cock: 0, fired: -1, tell: -1, faked: -1 };
 }
 
@@ -350,7 +424,7 @@ function buildBundle(outline: THREE.Material, red = new THREE.MeshStandardMateri
   const L = 1.12;
   const R = 0.115;
   const offs: Array<[number, number]> = [[0.12, 0], [-0.07, 0.115], [-0.07, -0.115]];
-  const stickGeo = new THREE.CylinderGeometry(R, R, L, 10);
+  const stickGeo = new THREE.CylinderGeometry(R, R, L, 16);
   stickGeo.rotateZ(Math.PI / 2);
   const capGeo = new THREE.CylinderGeometry(R * 0.82, R * 0.82, 0.03, 10);
   capGeo.rotateZ(Math.PI / 2);
@@ -453,6 +527,7 @@ export class DynamiteView {
   private planks = plankTexture();
   private glowTex = glowTexture();
   private crackTex = crackTexture();
+  private flareTex = flareTexture();
   private badges: Record<WeakKind, THREE.CanvasTexture> = { crack: weakBadge('crack'), tank: weakBadge('tank'), beam: weakBadge('beam') };
   private shadowGeo = new THREE.CircleGeometry(0.5, 24).rotateX(-Math.PI / 2);
   // Bright, additive bits: fuse sparks, embers, the starburst at contact.
@@ -466,7 +541,11 @@ export class DynamiteView {
   private gc = new Float32Array(GLOW_MAX * 3);
   private gn = 0;
   // Fire that turns to smoke: each puff cools from its own colour to soot, hangs and drifts.
-  private puffs: THREE.InstancedMesh;
+  private puffs: Puffs;
+  private pk = new Float32Array(PUFF_MAX * 2);
+  private scorches: THREE.Mesh[] = [];
+  private scorchAt = 0;
+  private scorchTex = scorchTexture();
   private pp = new Float32Array(PUFF_MAX * 3);
   private pv = new Float32Array(PUFF_MAX * 3);
   private pl = new Float32Array(PUFF_MAX);
@@ -529,33 +608,36 @@ export class DynamiteView {
 
     const glowMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
     this.glow = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), glowMat, GLOW_MAX);
-    const puffMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.78, depthWrite: false });
-    // Soft at the silhouette, like the range's dust: a cloud, not a ball.
-    puffMat.onBeforeCompile = (shader) => {
-      shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPuffN;\nvarying vec3 vPuffV;').replace('#include <project_vertex>', '#include <project_vertex>\nvPuffN = normalize(normalMatrix * mat3(instanceMatrix) * normal);\nvPuffV = -mvPosition.xyz;');
-      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vPuffN;\nvarying vec3 vPuffV;').replace('#include <opaque_fragment>', 'diffuseColor.a *= smoothstep(0.05, 0.75, abs(dot(normalize(vPuffN), normalize(vPuffV))));\n#include <opaque_fragment>');
-    };
-    this.puffs = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), puffMat, PUFF_MAX);
+    this.puffs = buildPuffs(PUFF_MAX);
+    r.fx.shareLight(this.puffs);
     const streakMat = new THREE.MeshBasicMaterial({ color: 0xfffbe6, transparent: true, opacity: 0.95, depthWrite: false });
     this.streak = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), streakMat, STREAK_MAX);
     this.arcMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthTest: false, depthWrite: false });
     this.arc = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), this.arcMat, PRED_MAX);
-    for (const m of [this.glow, this.puffs, this.streak, this.arc]) {
+    for (const m of [this.glow, this.puffs.mesh, this.streak, this.arc]) {
       m.count = 0;
       m.frustumCulled = false;
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       this.group.add(m);
     }
-    this.puffs.renderOrder = 3;
+    this.puffs.mesh.renderOrder = 3;
     this.glow.renderOrder = 4;
     this.streak.renderOrder = 4;
     this.arc.renderOrder = 9;
     for (let i = 0; i < 4; i++) {
-      const mesh = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(5, 5), new THREE.MeshBasicMaterial({ map: this.flareTex, color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
       mesh.visible = false;
       mesh.renderOrder = 5;
       this.group.add(mesh);
       this.cores.push({ mesh, t: 0, total: 1, r: 1 });
+    }
+    const burn = new THREE.MeshBasicMaterial({ map: this.scorchTex, transparent: true, depthWrite: false });
+    const flat = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+    for (let i = 0; i < 5; i++) {
+      const mesh = new THREE.Mesh(flat, burn);
+      mesh.visible = false;
+      this.group.add(mesh);
+      this.scorches.push(mesh);
     }
     // One light, always in the scene at zero, so a blast never costs a shader rebuild.
     this.light = new THREE.PointLight(0xffb060, 0, 30, 1.6);
@@ -629,12 +711,13 @@ export class DynamiteView {
     this.arcEnd.visible = false;
     this.group.add(this.arcEnd);
 
+    r.reflectSky(this.group);
     r.scene.add(this.group);
     this.load(world, range);
   }
 
   private stickView(group: THREE.Group, crate: boolean, red: THREE.MeshStandardMaterial | null): StickView {
-    const spark = new THREE.Mesh(new THREE.IcosahedronGeometry(0.16, 1), new THREE.MeshBasicMaterial({ color: 0xfff1a8, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+    const spark = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.1), new THREE.MeshBasicMaterial({ map: this.flareTex, color: 0xffd98a, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
     spark.position.set(crate ? 0.75 : 0.78, crate ? 0.85 : 0.33, 0);
     spark.renderOrder = 5;
     group.add(spark);
@@ -676,10 +759,11 @@ export class DynamiteView {
       s.id = -1;
     }
     this.gn = this.pn = this.sn = 0;
-    this.glow.count = this.puffs.count = this.streak.count = this.arc.count = 0;
+    this.glow.count = this.puffs.mesh.count = this.streak.count = this.arc.count = 0;
     this.last.clear();
     for (const c of this.cores) c.mesh.visible = false;
     for (const m of this.marks) m.g.visible = false;
+    for (const b of this.scorches) b.visible = false;
     this.light.intensity = 0;
     this.flashStick.visible = false;
     this.flashT = 0;
@@ -816,7 +900,7 @@ export class DynamiteView {
     this.gc[k * 3 + 2] = tmpC.b;
   }
 
-  private puff(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number, from: number, to: number): void {
+  private puff(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number, from: number, to: number, heat = 0): void {
     const k = this.pn < PUFF_MAX ? this.pn++ : Math.floor(Math.random() * PUFF_MAX);
     this.pp[k * 3] = x;
     this.pp[k * 3 + 1] = y;
@@ -825,6 +909,8 @@ export class DynamiteView {
     this.pv[k * 3 + 1] = vy;
     this.pv[k * 3 + 2] = vz;
     this.pl[k] = this.pt[k] = life;
+    this.pk[k * 2] = Math.random();
+    this.pk[k * 2 + 1] = heat;
     this.ps[k] = size;
     tmpC.setHex(from);
     tmpC2.setHex(to);
@@ -931,6 +1017,16 @@ export class DynamiteView {
     fx.ring(x, y, z + 0.1, 0, 0, 1, R * 1.25, 0xfff3d2, 0.42);
     fx.ring(x, y, z + 0.1, 0, 0, 1, R * 0.7, 0xffb347, 0.3);
     if (y < R) fx.ring(x, 0.06, z, 0, 1, 0, R * 1.5, 0xe9d3a8, 0.6);
+    // Low enough over open ground, it burns the grass.
+    if (y < R * 0.9 && z > 1.6) {
+      const b = this.scorches[this.scorchAt++ % this.scorches.length];
+      if (b) {
+        b.position.set(x, 0.02 + (this.scorchAt % 5) * 0.002, z);
+        b.rotation.y = Math.random() * 6;
+        b.scale.setScalar(R * 1.7);
+        b.visible = true;
+      }
+    }
     const n = Math.round((grade === 'crate' ? 44 : 22) * big * (0.6 + 0.4 * q));
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
@@ -949,8 +1045,18 @@ export class DynamiteView {
         hot ? 1.3 + Math.random() * 0.8 : 2.2 + Math.random() * 1.6,
         R * (hot ? 0.15 : 0.17) * (0.6 + Math.random() * 0.7),
         hot ? (Math.random() < 0.5 ? 0xffe08a : 0xff9a3c) : 0x6b4a36,
-        hot ? 0x3a322c : 0x26211d,
+        hot ? 0x4a4038 : 0x352d27,
+        hot ? 1 : 0,
       );
+    }
+    // Set off behind a wall, the fire comes out of it: tongues through the openings, gone in a moment.
+    if (inside) {
+      const jets = Math.round((this.reducedMotion ? 6 : 14) * big * (0.6 + 0.4 * q));
+      for (let i = 0; i < jets; i++) {
+        const side = (Math.random() - 0.5) * 2;
+        const out = 2.5 + Math.random() * 6;
+        this.puff(x + side * R * 0.35, Math.max(0.5, y + (Math.random() - 0.35) * R * 0.5), 0.5, side * 3.4 * big, 1 + Math.random() * 3, out, 0.75 + Math.random() * 0.8, R * (0.13 + Math.random() * 0.13), 0xff9a3c, 0x5a4b40, 1);
+      }
     }
     const em = Math.round(30 * big * q);
     for (let i = 0; i < em; i++) {
@@ -1088,6 +1194,8 @@ export class DynamiteView {
       }
       v.spark.visible = lit;
       v.spark.scale.setScalar((0.75 + Math.random() * 0.6) * (s.fuse >= 0 || s.driven ? 1.7 : 1));
+      // The spark faces the camera however the stick is turning.
+      v.spark.quaternion.copy(v.group.quaternion).invert().multiply(cam.quaternion);
       if (live > 0 && lit) this.trail(s, v, live);
       // The shadow: right under it, darker and tighter the lower it is.
       const air = !s.grounded;
@@ -1278,6 +1386,7 @@ export class DynamiteView {
         this.pp.copyWithin(alive * 3, i * 3, i * 3 + 3);
         this.pv.copyWithin(alive * 3, i * 3, i * 3 + 3);
         this.pc.copyWithin(alive * 6, i * 6, i * 6 + 6);
+        this.pk.copyWithin(alive * 2, i * 2, i * 2 + 2);
         this.pt[alive] = this.pt[i] as number;
         this.ps[alive] = this.ps[i] as number;
       }
@@ -1290,20 +1399,22 @@ export class DynamiteView {
       for (let ax = 0; ax < 3; ax++) this.pp[o + ax] = (this.pp[o + ax] as number) + (this.pv[o + ax] as number) * dt;
       const age = 1 - l / (this.pt[alive] as number);
       const grow = Math.min(1, age * 5) * (1 + age * 0.9);
-      const fade = Math.min(1, l / 0.9);
-      const s = (this.ps[alive] as number) * grow * fade;
-      tmpM.makeScale(s, s * 0.9, s);
+      const s = (this.ps[alive] as number) * grow;
+      tmpM.makeScale(s, s, s);
+      const heat = (this.pk[alive * 2 + 1] as number) * Math.max(0, 1 - age * 2.1);
+      this.puffs.data.set([this.pk[alive * 2] as number, age, heat, 0.85 * Math.min(1, l / 0.9)], alive * 4);
       tmpM.setPosition(this.pp[o] as number, this.pp[o + 1] as number, this.pp[o + 2] as number);
-      this.puffs.setMatrixAt(alive, tmpM);
+      this.puffs.mesh.setMatrixAt(alive, tmpM);
       const c = alive * 6;
       const k = Math.min(1, age * 3.2);
-      this.puffs.setColorAt(alive, tmpC.setRGB((this.pc[c] as number) + ((this.pc[c + 3] as number) - (this.pc[c] as number)) * k, (this.pc[c + 1] as number) + ((this.pc[c + 4] as number) - (this.pc[c + 1] as number)) * k, (this.pc[c + 2] as number) + ((this.pc[c + 5] as number) - (this.pc[c + 2] as number)) * k));
+      this.puffs.mesh.setColorAt(alive, tmpC.setRGB((this.pc[c] as number) + ((this.pc[c + 3] as number) - (this.pc[c] as number)) * k, (this.pc[c + 1] as number) + ((this.pc[c + 4] as number) - (this.pc[c + 1] as number)) * k, (this.pc[c + 2] as number) + ((this.pc[c + 5] as number) - (this.pc[c + 2] as number)) * k));
       alive++;
     }
     this.pn = alive;
-    this.puffs.count = alive;
-    this.puffs.instanceMatrix.needsUpdate = true;
-    if (this.puffs.instanceColor) this.puffs.instanceColor.needsUpdate = true;
+    this.puffs.mesh.count = alive;
+    this.puffs.mesh.instanceMatrix.needsUpdate = true;
+    this.puffs.attr.needsUpdate = true;
+    if (this.puffs.mesh.instanceColor) this.puffs.mesh.instanceColor.needsUpdate = true;
 
     for (const c of this.cores) {
       if (c.t <= 0) continue;
@@ -1313,7 +1424,8 @@ export class DynamiteView {
       if (k < 0.3) mat.color.setRGB(1, 1, 1 - k * 1.2);
       else mat.color.setRGB(1, 0.92 - (k - 0.3) * 0.75, 0.62 - (k - 0.3) * 0.85);
       mat.opacity = calm ? 0.55 * (1 - k) : 1 - k * k;
-      c.mesh.scale.setScalar(c.r * (0.35 + 0.65 * Math.sqrt(k)));
+      c.mesh.scale.setScalar(c.r * (0.45 + 0.55 * Math.sqrt(k)));
+      c.mesh.quaternion.copy(cam.quaternion);
       if (c.t <= 0) c.mesh.visible = false;
     }
     if (this.lightT > 0) {
@@ -1358,7 +1470,7 @@ export class DynamiteView {
     }
     if (v.smoke > 0) return;
     v.smoke = hot ? 0.014 : s.grounded ? 0.12 : 0.04;
-    if (hot) this.puff(s.x, s.y, s.z, 0, 0.2, 0, 0.9, 0.16, 0xffc766, 0x8a8277);
+    if (hot) this.puff(s.x, s.y, s.z, 0, 0.2, 0, 0.9, 0.16, 0xffc766, 0x8a8277, 0.9);
     else this.puff(s.x, s.y, s.z + 0.15, 0, 0.12, 0, s.crate ? 2.2 : 1.2, s.crate ? 0.2 : 0.085, 0xf4efe2, 0xcfc8ba);
   }
 
@@ -1379,6 +1491,8 @@ export class DynamiteView {
     this.planks.dispose();
     this.glowTex.dispose();
     this.crackTex.dispose();
+    this.flareTex.dispose();
+    this.scorchTex.dispose();
     for (const t of Object.values(this.badges)) t.dispose();
   }
 }

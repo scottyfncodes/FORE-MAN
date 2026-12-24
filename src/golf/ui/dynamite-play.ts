@@ -4,7 +4,9 @@ import { ICON } from '../../ui/icons';
 import { sheet } from '../../ui/screens/common';
 import { dynamiteDef, dynamiteJob, dynamiteSetup, dynamiteStars } from '../game/dynamite';
 import { HOUSES, getHouse, type HouseDef } from '../game/houses';
+import { bagOf, fmtPar, holeOut, houseInPlay, over, roundSetup, sayPar, scoreWord, spend, toPar, type StreetRound } from '../game/round';
 import { DynamiteView } from '../render/dynamite';
+import { moodFor } from '../../foreman/render/mood';
 import { GolfRenderer, type ViewState } from '../render/scene';
 import { DYNAMITE_TUNING, comboMult, swipePower, yawToHouse, zoneOf, type AimPoint, type Grade, type SwingInput, type Throw } from '../sim/dynamite';
 import { DynamiteRound, type RoundEvent } from '../sim/dynamite-round';
@@ -13,6 +15,7 @@ import { clamp } from '../sim/math';
 import type { Part } from '../sim/parts';
 import { DT, golferSpots, type SimEvent, type WeakKind } from '../sim/world';
 import { createJuice, starRow } from './hud';
+import { scorecardSheet } from './scorecard';
 
 /**
  * Dynamite Golf: the launcher beside the tee lobs a stick toward the house and the player drives a
@@ -36,6 +39,10 @@ const WEAK_WORD: Record<WeakKind, string> = { crack: 'Cracked lintel', tank: 'Ga
 const SLOW_RATE = 0.3;
 /** Seconds before the first tell: a look at the house and its weak points. */
 const LEAD = 1.2;
+/** The same in a round, with the tee sign up. */
+const TEE_LEAD = 2.4;
+/** Longest the finale is watched before a round moves on (ms). */
+const ROUND_FINALE = 4200;
 /** A touch that moves this far (px) is a flick, not a tap, and swings there and then. */
 const COMMIT = 24;
 /** Swipe speed is read over this window (s). */
@@ -45,19 +52,25 @@ const newSeed = (): number => (Date.now() ^ Math.floor(Math.random() * 0x7ffffff
 
 export function dynamitePlayScreen(app: App, params: Record<string, string>): ScreenInstance {
   const store = app.golf;
+  // A round of the street (or the day's five), one house of it at a time; or one house on its own.
+  const kind = params.round === 'street' || params.round === 'daily' ? params.round : null;
+  const run: StreetRound | null = kind ? (store.roundUnderWay(kind, params.day || undefined) ?? store.startRound(kind)) : null;
   const asked = getHouse(params.id ?? '');
-  const house: HouseDef = asked && store.dynOpen(asked.id) ? asked : store.dynHouse;
+  const house: HouseDef = run ? (houseInPlay(run) as HouseDef) : asked && store.dynOpen(asked.id) ? asked : store.dynHouse;
+  const visiting = run?.kind === 'daily';
+  /** Sticks thrown at this house before it was left and come back to. */
+  const before = run?.spent ?? 0;
   const def = dynamiteDef(house);
   const houseIx = HOUSES.indexOf(house);
   const calm = (): boolean => app.reducedMotion;
 
-  let firstEver = store.dynStart(house);
-  const build = (seed: number): DynamiteRound => new DynamiteRound(dynamiteSetup(house, seed, { firstEver, lead: LEAD }));
+  let firstEver = store.dynStart(house, visiting);
+  const build = (seed: number): DynamiteRound => run ? new DynamiteRound(roundSetup(run, { firstEver, lead: TEE_LEAD })) : new DynamiteRound(dynamiteSetup(house, seed, { firstEver, lead: LEAD }));
   let round = build(params.seed ? Number(params.seed) : newSeed());
 
   const lowPower = (navigator.hardwareConcurrency ?? 8) <= 4;
   const canvas = h('canvas', { class: 'golf-canvas', 'aria-label': 'The house, the launcher and the tee. Tap or flick as the stick comes down through the ring; a flick aims.' });
-  const renderer = new GolfRenderer(canvas, round.world, { lowPower, reducedMotion: app.reducedMotion });
+  const renderer = new GolfRenderer(canvas, round.world, { lowPower, reducedMotion: app.reducedMotion, mood: moodFor(house.id) });
   const sticks = new DynamiteView(renderer, round.world, round.range);
 
   // ------------------------------------------------------------- state
@@ -136,7 +149,19 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
   const strikeCall = h('div', { class: 'dd-strike', 'aria-live': 'polite' });
   const pops = [0, 1, 2].map(() => h('div', { class: 'dy-pop', 'aria-hidden': 'true' }));
 
-  const el = h('main', { class: 'screen golf-play dd dy' }, canvas, svg, ...pops, strikeCall, callLaunch, callL, callR, callSr, coach, top, bottom);
+  // The tee sign: which house this is, its par, and what is in the bag. Up while the golfer settles.
+  const sign = run
+    ? h(
+        'div',
+        { class: 'dy-tee', role: 'status' },
+        h('span', { class: 'dy-tee-no', text: `House ${run.card.length + 1} of ${run.houses.length}` }),
+        h('b', { text: house.name }),
+        h('span', { class: 'dy-tee-row' }, h('span', { text: `Par ${def.par}` }), h('span', { text: `${bagOf(run) - before} stick${bagOf(run) - before === 1 ? '' : 's'}` }), run.card.length ? h('span', { 'aria-label': sayPar(toPar(run)), text: fmtPar(toPar(run)) }) : null),
+        h('p', { text: def.tee }),
+      )
+    : null;
+
+  const el = h('main', { class: 'screen golf-play dd dy' }, canvas, svg, ...pops, strikeCall, callLaunch, callL, callR, callSr, coach, top, bottom, sign);
   const { shout, flash, rattle, confetti } = createJuice(el, calm);
 
   let captionTimer = 0;
@@ -153,9 +178,10 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
     titleEl.replaceChildren(
       h('span', { class: 'dd-no', text: house.number }),
       h('b', { text: house.name }),
-      crate ? h('span', { class: 'dd-down', text: 'Crate' }) : h('span', { class: `dd-down${left <= 1 ? ' last' : ''}` }, `${left} `, h('span', { class: 'dd-down-word', text: `throw${left === 1 ? '' : 's'} ` }), 'left'),
+      crate ? h('span', { class: 'dd-down', text: 'Crate' }) : h('span', { class: `dd-down${left <= 1 ? ' last' : ''}` }, `${left} `, h('span', { class: 'dd-down-word', text: `${run ? 'stick' : 'throw'}${left === 1 ? '' : 's'} ` }), 'left'),
     );
-    if (crate) objText.textContent = `Done in ${round.stats.throws}. One free swing.`;
+    if (crate) objText.textContent = run ? 'Hit it perfect: −1' : `Done in ${round.stats.throws}. Free swing.`;
+    else if (run) objText.replaceChildren(`Par ${def.par} · `, h('span', { class: 'dd-nowrap', 'aria-label': `round ${sayPar(toPar(run))}`, text: `round ${fmtPar(toPar(run))}` }));
     else objText.replaceChildren(`${dynamiteJob(house)} · `, h('span', { class: 'dd-nowrap', text: `par ${def.par}` }));
     card.classList.toggle('done', crate);
   };
@@ -520,11 +546,16 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
 
   /** The caddie: dry, unimpressed, on your side. A line now and then, never every throw. */
   let quips = houseIx + store.data.dynamite.rounds;
-  const line = (kind: 'miss' | 'chain' | 'fail' | 'three' | 'two' | 'one' | 'crate' | 'dud'): string => {
+  /** The caddie has said what this house throws like. */
+  let briefed = false;
+  const line = (kind: 'miss' | 'chain' | 'fail' | 'bust' | 'under' | 'over' | 'three' | 'two' | 'one' | 'crate' | 'dud'): string => {
     const lines = {
       miss: ['Swing when the shadow meets the ring. Not before.', 'It was right there.', 'The ring is the clock. Watch the shadow, not the stick.', 'Closer than the last one. Barely.'],
       chain: ['That is the idea.', 'Now you are just showing off.', 'I felt that one in my teeth.'],
       fail: ['Out of sticks. The house is still laughing.', 'Aim for the glow. It is there for a reason.', 'Deeper is better. Hit them clean and hard.'],
+      bust: ['Bag is empty. House is not. You see the problem.', 'We walk home from here.', 'Finish them sooner and they pay you back.'],
+      under: ['Under par. Somebody call the county.', 'That is a card you keep in your wallet.', 'I have carried for worse. Much worse.'],
+      over: ['It all came down in the end. So did I.', 'A lot of dynamite for a short street.'],
       three: ['That will play.', 'Do not let it go to your head.', 'I would have ducked. Glad you did not.'],
       two: ['Par. Nobody ever bought a round for par.', 'Down is down. Could be prettier.'],
       one: ['Ugly. It counts.', 'We do not have to tell anybody how many that took.'],
@@ -532,6 +563,13 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
       dud: ['Good eye. That one was dead.', 'No fuse, no swing. You get that one back.'],
     }[kind];
     return lines[quips++ % lines.length] as string;
+  };
+
+  /** Sticks thrown stay thrown: they are saved as they go, so leaving a house does not hand them back. */
+  const bookThrows = (): void => {
+    if (!run || round.jobDone) return;
+    spend(run, before + round.thrown);
+    store.save();
   };
 
   /** What the round decided this frame: the calls, the hits and misses, the end. */
@@ -551,6 +589,7 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
           } else app.play('fore', 0.85);
           showCall(e.launcher, e.side, e.crate);
           if (e.crate) say(line('crate'), 2400);
+          bookThrows();
           renderCard();
           break;
         case 'fake':
@@ -582,6 +621,7 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
         case 'free':
           readout('DUD', 'Throw back', 'plain', null);
           say(line('dud'), 2000);
+          bookThrows();
           renderCard();
           break;
         case 'fizzle':
@@ -626,9 +666,17 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
   // ------------------------------------------------------------- the end
 
   const onWin = (): void => {
-    const used = round.stats.throws;
+    const used = before + round.stats.throws;
     const stars = dynamiteStars(house, used);
-    const next = store.dynComplete(house, { used, stars, streak: round.stats.bestCombo, chain: round.stats.chain });
+    // The daily visits houses the street may not have opened: it leaves the street's records alone.
+    const next = visiting ? undefined : store.dynComplete(house, { used, stars, streak: round.stats.bestCombo, chain: round.stats.chain });
+    // On the card at once, so closing the game during the fireworks loses nothing.
+    let best = false;
+    if (run) {
+      holeOut(run, used, round.cleanCrate, round.combo);
+      if (over(run)) best = store.endRound(run);
+      else store.save();
+    }
     const fireworks = round.fireworks;
     endTouch();
     finale = true;
@@ -642,8 +690,9 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
     }
     finaleDone = () => {
       el.classList.add('celebrate');
-      const word = fireworks ? (stars === 3 ? 'SKY HIGH' : 'FLATTENED') : stars === 3 ? 'FLATTENED' : 'DOWN. QUIETLY.';
-      const stamp = h('div', { class: `dd-stamp${fireworks && stars >= 2 ? ' gold' : ''}`, 'aria-hidden': 'true' }, h('b', { text: word }), h('span', { text: house.name }));
+      const score = used - (round.cleanCrate ? 1 : 0) - def.par;
+      const word = run ? scoreWord(score) : fireworks ? (stars === 3 ? 'SKY HIGH' : 'FLATTENED') : stars === 3 ? 'FLATTENED' : 'DOWN. QUIETLY.';
+      const stamp = h('div', { class: `dd-stamp${(run ? score < 0 : fireworks && stars >= 2) ? ' gold' : ''}`, role: 'status' }, h('b', { text: word }), h('span', { text: run ? `${house.name} · round ${fmtPar(toPar(run))}` : house.name }));
       el.append(stamp);
       app.play('total');
       if (fireworks) {
@@ -655,9 +704,24 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
       window.setTimeout(() => {
         stamp.remove();
         el.classList.remove('celebrate');
-        showDone(next, stars);
-      }, 1700);
+        if (!run) showDone(next, stars);
+        else onward(() => (over(run) ? showCard(best) : app.go('dynamite', { round: run.kind, day: run.day })));
+      }, run ? 1500 : 1700);
     };
+  };
+
+  /** Moves the round on, unless the game is paused: then as soon as it is not. */
+  let waiting: (() => void) | null = null;
+  const onward = (go: () => void): void => {
+    if (paused) waiting = go;
+    else if (el.isConnected) go();
+  };
+
+  /** The round is over: the scorecard. */
+  const showCard = (best: boolean): void => {
+    if (!run) return;
+    modal = true;
+    scorecardSheet(app, run, { best, quote: line(run.bust ? 'bust' : toPar(run) < 0 ? 'under' : 'over'), onClose: () => (modal = false) });
   };
 
   const showDone = (next: HouseDef | undefined, stars: number): void => {
@@ -705,8 +769,19 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
   let failTimer = 0;
   const onFail = (): void => {
     endTouch();
-    store.dynFailed(house, { streak: round.stats.bestCombo, chain: round.stats.chain });
+    if (!visiting) store.dynFailed(house, { streak: round.stats.bestCombo, chain: round.stats.chain });
     app.play('fail');
+    if (run) {
+      run.bust = true;
+      const best = store.endRound(run);
+      const out = h('div', { class: 'dd-stamp dy-fail', role: 'status' }, h('b', { text: 'OUT OF STICKS' }), h('span', { text: `${house.name} is still standing` }));
+      el.append(out);
+      failTimer = window.setTimeout(() => {
+        out.remove();
+        onward(() => showCard(best));
+      }, 1900);
+      return;
+    }
     const pct = Math.round(round.world.demolition() * 100);
     const stamp = h('div', { class: 'dd-stamp dy-fail', role: 'status' }, h('b', { text: 'OUT OF THROWS' }), h('span', { text: `${pct}% of ${Math.round(def.target * 100)}% down. Going again.` }));
     el.append(stamp);
@@ -720,7 +795,7 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
   let failWaiting = false;
 
   const openPause = (): void => {
-    if (modal || paused) return;
+    if (modal || paused || (run && over(run) && !round.over)) return;
     endTouch();
     app.play('tap');
     paused = true;
@@ -747,7 +822,30 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
       s.close();
       go();
     };
-    const actions = h(
+    // Ending a round cannot be taken back: the button asks once.
+    let sure = false;
+    const end = h('button', {
+      class: 'btn ghost',
+      text: 'End the round',
+      onClick: () => {
+        if (!run || over(run)) return;
+        if (!sure) {
+          sure = true;
+          end.textContent = 'Sure? Tap again to end it';
+          return;
+        }
+        run.bust = true;
+        const best = store.endRound(run);
+        leave(() => ((held = true), showCard(best)));
+      },
+    });
+    const actions = run ? h(
+      'div',
+      { class: 'sheet-actions stack' },
+      h('button', { class: 'btn primary', text: 'Resume', onClick: () => s.close() }),
+      over(run) || round.over ? null : end,
+      h('button', { class: 'btn ghost', text: 'Home', onClick: () => leave(() => app.go('title')) }),
+    ) : h(
       'div',
       { class: 'sheet-actions stack' },
       h('button', { class: 'btn primary', text: 'Resume', onClick: () => s.close() }),
@@ -755,11 +853,14 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
       h('button', { class: 'btn ghost', text: 'The Street', onClick: () => leave(() => app.go('dynamite-street')) }),
       h('button', { class: 'btn ghost', text: 'Home', onClick: () => leave(() => app.go('title')) }),
     );
-    const body = h('div', { class: 'sheet-body dd dd-sheet' }, h('h2', { text: 'Paused' }), h('p', { class: 'dd-lede', text: `${house.number} · ${house.name}` }), toggle('Sound', 'sound'), toggle('Vibration', 'haptics'), toggle('Reduce motion', 'reducedMotion'), actions);
+    const body = h('div', { class: 'sheet-body dd dd-sheet' }, h('h2', { text: 'Paused' }), h('p', { class: 'dd-lede', text: run ? `House ${Math.min(run.houses.length, run.card.length + 1)} of ${run.houses.length} · ${sayPar(toPar(run))}. Going home keeps your place.` : `${house.number} · ${house.name}` }), toggle('Sound', 'sound'), toggle('Vibration', 'haptics'), toggle('Reduce motion', 'reducedMotion'), actions);
     const s = sheet(body, () => {
       paused = false;
       last = performance.now();
       if (failWaiting && !left) restart();
+      const go = waiting;
+      waiting = null;
+      if (go && !left) go();
     });
   };
 
@@ -770,7 +871,7 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
     failWaiting = false;
     document.querySelectorAll('.sheet-wrap').forEach((s) => s.remove());
     el.querySelectorAll('.dd-stamp').forEach((s) => s.remove());
-    firstEver = store.dynStart(house);
+    firstEver = store.dynStart(house, visiting);
     round = build(seed);
     renderer.load(round.world);
     sticks.load(round.world, round.range);
@@ -826,7 +927,7 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
     const stop = calm() ? 0 : hit.crate ? 0.12 : HIT_STOP[hit.grade];
     sticks.contact(hit.x, hit.y, hit.z, hit.grade, hit.crate, stop);
     // The word lands on the frozen frame, not after it.
-    if (hit.crate) readout('SKY HIGH', '', 'pure', onScreen(hit.x, hit.y, hit.z));
+    if (hit.crate) readout('SKY HIGH', run && round.cleanCrate ? 'One stroke off' : '', 'pure', onScreen(hit.x, hit.y, hit.z));
     else readout(GRADE_WORD[hit.grade], hit.mult > 1 ? `Combo ×${hit.mult.toFixed(1)}` : hit.grade === 'sliced' ? 'Weak and wide' : '', hit.grade === 'perfect' ? 'pure' : hit.grade, onScreen(hit.x, hit.y, hit.z), hit.err);
     renderCombo();
     const pred = round.prediction;
@@ -920,7 +1021,7 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
     } else if (round.phase !== 'telegraph') tellAt = -1;
     if (round.phase === 'gap' || round.over) sticks.setZone(null);
 
-    if (finale && finaleDone && now - finaleAt > 2400 && (round.world.settled || now - finaleAt > 9000)) {
+    if (finale && finaleDone && now - finaleAt > 2400 && (round.world.settled || now - finaleAt > (run ? ROUND_FINALE : 9000))) {
       const done = finaleDone;
       finaleDone = null;
       done();
@@ -939,6 +1040,11 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
       coach.querySelectorAll('li').forEach((li, i) => li.classList.toggle('now', i === step));
     }
     renderBar();
+    sign?.classList.toggle('gone', round.phase !== 'lead');
+    if (!briefed && !stopped) {
+      briefed = true;
+      if (!run) say(def.tee, 3200);
+    }
 
     const tee = golferSpots(round.world.info, 1)[0] as { x: number; z: number };
     const th = round.throwInPlay;
