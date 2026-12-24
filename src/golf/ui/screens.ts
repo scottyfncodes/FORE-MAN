@@ -67,7 +67,7 @@ function titleScreen(app: App, classic: boolean): ScreenInstance {
     { class: 'dd-title-panel' },
     h(
       'button',
-      { class: 'dd-house-line', 'aria-label': `The Street. ${done ? `${total} of ${HOUSES.length * 3} stars` : `House ${hd.number} of ${HOUSES.length}`}: ${hd.name}`, onClick: () => (app.play('tap'), app.go(classic ? 'houses' : 'dynamite-street')) },
+      { class: 'dd-house-line', 'aria-label': 'The Street', onClick: () => (app.play('tap'), app.go(classic ? 'houses' : 'dynamite-street')) },
       h('span', { class: 'dd-kicker', text: done ? `The Street · ${total} of ${HOUSES.length * 3} stars` : `House ${hd.number} of ${HOUSES.length}` }),
       h('b', { text: hd.name }),
       h('span', { class: 'dd-house-obj' }, h('span', { text: classic ? roofJob(hd) : dynamiteJob(hd) }), starRow(stars)),
