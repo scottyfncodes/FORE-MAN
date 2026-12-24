@@ -17,7 +17,7 @@ The front door. TEE OFF plays **a round**: the ten houses are the holes, the sti
 - **The card.** Each house is stamped BIRDIE, PAR, BOGEY and so on, and the round ends on a golf scorecard. The save keeps a round under way, sticks already thrown included, and the best one.
 - **Daily round.** Five houses on 6 sticks, the same houses and throws for everybody that day.
 - **Each house throws its own way** (`mix` in `game/dynamite.ts`): slow lobs at the cottage, flat lines at the porch house, a bent launcher at Chimney Corner, crossers at the Town House, everything on the last.
-- **One house** is the street a house at a time, each on its own budget, with stars, records and unlocks.
+- **The Street** (the page) is a house at a time, each on its own budget, with stars, records and unlocks.
 
 - **The throw.** A launcher stands a stride to the golfer's right. Before every launch its lamp blinks twice, it beeps low, low, high, and the arm winds down; then the stick goes up and away from you toward the house and comes down through a ring on the lawn. The stick casts a shadow, and the ring is sized so the shadow touches its edge at the perfect moment to swing. The camera sits a little above and behind the golfer, so the toss reads in depth.
 - **The ramp.** Slow, high lobs straight at the house first; then faster, lower line drives; then angled launches that veer to one side; and late in the street the old crossing toss from the trap houses at the corners, alternating sides. Late on there is the odd fake (the tell, a dry clunk, nothing) and the odd dud with no fuse: let a dud go and the throw is given back.

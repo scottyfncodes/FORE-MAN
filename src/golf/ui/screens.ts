@@ -92,7 +92,7 @@ function titleScreen(app: App, classic: boolean): ScreenInstance {
       { class: 'dd-modes' },
       ...(classic
         ? [link('Daily Demo', () => app.go('golf', { id: `daily-${todayKey()}` })), link('Sandbox', () => app.go('golf', { id: 'sandbox' })), link('Challenges', () => app.go('challenges'))]
-        : [link(daily ? 'Daily · resume' : dailyBest ? `Daily · ${dailyBest.houses === DAILY_HOUSES ? fmtPar(dailyBest.toPar) : `${dailyBest.houses} of ${DAILY_HOUSES}`}` : 'Daily round', () => app.go('dynamite', { round: 'daily' })), link('One house', () => app.go('dynamite-street')), link('Classic', () => app.go('classic-golf'))]),
+        : [link(daily ? 'Daily · resume' : dailyBest ? `Daily · ${dailyBest.houses === DAILY_HOUSES ? fmtPar(dailyBest.toPar) : `${dailyBest.houses} of ${DAILY_HOUSES}`}` : 'Daily round', () => app.go('dynamite', { round: 'daily' })), link('The Street', () => app.go('dynamite-street')), link('Classic', () => app.go('classic-golf'))]),
     ),
   );
   const el = h(
