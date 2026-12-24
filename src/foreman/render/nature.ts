@@ -288,7 +288,7 @@ function tint(g: THREE.BufferGeometry, f: (x: number, y: number, z: number) => T
 }
 
 /** Prickly pear: flat pads growing out of each other, with fruit along the top edges. */
-export function cactusGeometry(seed: number): THREE.BufferGeometry {
+export function cactusGeometry(seed: number, far = false): THREE.BufferGeometry {
   const rnd = seeded(seed);
   const parts: THREE.BufferGeometry[] = [];
   const m = new THREE.Matrix4();
@@ -297,7 +297,7 @@ export function cactusGeometry(seed: number): THREE.BufferGeometry {
   const c = new THREE.Color();
   const fruit = new THREE.Color(0xb83a4a);
   const pad = (x: number, y: number, z: number, r: number, ry: number, rz: number, depth: number): void => {
-    const g = new THREE.SphereGeometry(1, 10, 7);
+    const g = far ? new THREE.SphereGeometry(1, 7, 4) : new THREE.SphereGeometry(1, 10, 7);
     g.scale(r * 0.82, r, r * 0.2);
     g.translate(0, r * 0.92, 0);
     m.makeRotationFromEuler(new THREE.Euler(0, ry, rz)).setPosition(x, y, z);
@@ -308,13 +308,13 @@ export function cactusGeometry(seed: number): THREE.BufferGeometry {
     if (depth < 2)
       for (let i = 0; i < 2; i++) pad(tip.x + (i ? 1 : -1) * r * 0.4, tip.y - r * 0.3, tip.z, r * (0.68 + rnd() * 0.2), ry + (rnd() - 0.5) * 1.6, rz + (i ? -1 : 1) * (0.35 + rnd() * 0.45), depth + 1);
     else {
-      const f = new THREE.SphereGeometry(r * 0.17, 6, 5);
+      const f = far ? new THREE.SphereGeometry(r * 0.17, 4, 2) : new THREE.SphereGeometry(r * 0.17, 6, 5);
       f.translate(tip.x, tip.y, tip.z);
       parts.push(tint(f, () => fruit));
     }
   };
   for (let i = 0; i < 3; i++) pad((rnd() - 0.5) * 0.7, -0.05, (rnd() - 0.5) * 0.6, 0.26 + rnd() * 0.08, rnd() * 3, (rnd() - 0.5) * 0.7, 0);
-  return mergeGeometries(parts.map((g) => g.toNonIndexed())) as THREE.BufferGeometry;
+  return mergeGeometries(parts) as THREE.BufferGeometry;
 }
 
 /** Yucca: a ball of stiff spikes, some with last year's flower stalk. */
