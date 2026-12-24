@@ -9,6 +9,7 @@ import { TAG_LABEL, TAG_ORDER, type ShotTag, type Tier } from '../game/quality';
 import { SPECIALS, stash, type SpecialId } from '../game/rewards';
 import { ESCALATE_AFTER, EXPLAIN_NOTHING, aimFace, caddieArea, explainLine, judgeLine, lean, pointLine, pointLit, surest, type CaddieMode, type Judged } from '../game/caddie';
 import { impactView, inspectNote, inspectSteps, pickTarget, reachableWeakPointsSteps, shotAt, type AimedShot, type CaddieSpot, type InspectView } from '../game/solve';
+import { moodFor } from '../../foreman/render/mood';
 import { GolfRenderer, type CollapseView, type Inspection, type ViewState } from '../render/scene';
 import { crossing, predict, type Prediction } from '../sim/aim';
 import { BALLS, BALL_ORDER, type BallId } from '../sim/balls';
@@ -125,7 +126,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
 
   const lowPower = (navigator.hardwareConcurrency ?? 8) <= 4;
   const canvas = h('canvas', { class: 'golf-canvas', 'aria-label': 'The house and the tee. Touch where to hit, pull back for power, let go to shoot.' });
-  const renderer = new GolfRenderer(canvas, session.world, { lowPower, reducedMotion: app.reducedMotion });
+  const renderer = new GolfRenderer(canvas, session.world, { lowPower, reducedMotion: app.reducedMotion, mood: moodFor(houseDef?.id ?? '') });
 
   // What the ball is aimed at (set by touch) and how hard (set by the pull).
   const aim = { target: { x: -1.5, y: 1.5, z: 0.02 }, pull: 0.7 };

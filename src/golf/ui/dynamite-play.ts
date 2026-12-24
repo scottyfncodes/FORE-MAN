@@ -5,6 +5,7 @@ import { sheet } from '../../ui/screens/common';
 import { dynamiteDef, dynamiteJob, dynamiteSetup, dynamiteStars } from '../game/dynamite';
 import { HOUSES, getHouse, type HouseDef } from '../game/houses';
 import { DynamiteView } from '../render/dynamite';
+import { moodFor } from '../../foreman/render/mood';
 import { GolfRenderer, type ViewState } from '../render/scene';
 import { DYNAMITE_TUNING, comboMult, swipePower, yawToHouse, zoneOf, type AimPoint, type Grade, type SwingInput, type Throw } from '../sim/dynamite';
 import { DynamiteRound, type RoundEvent } from '../sim/dynamite-round';
@@ -57,7 +58,7 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
 
   const lowPower = (navigator.hardwareConcurrency ?? 8) <= 4;
   const canvas = h('canvas', { class: 'golf-canvas', 'aria-label': 'The house, the launcher and the tee. Tap or flick as the stick comes down through the ring; a flick aims.' });
-  const renderer = new GolfRenderer(canvas, round.world, { lowPower, reducedMotion: app.reducedMotion });
+  const renderer = new GolfRenderer(canvas, round.world, { lowPower, reducedMotion: app.reducedMotion, mood: moodFor(house.id) });
   const sticks = new DynamiteView(renderer, round.world, round.range);
 
   // ------------------------------------------------------------- state

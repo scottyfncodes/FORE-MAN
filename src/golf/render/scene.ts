@@ -6,12 +6,16 @@ import { DEG } from '../sim/math';
 import { PartState, type Part } from '../sim/parts';
 import type { Prediction } from '../sim/aim';
 import { golferSpots, type SimEvent, type World } from '../sim/world';
+import { MOODS, type Mood, type MoodId } from '../../foreman/render/mood';
+import { noise2 } from '../../foreman/render/noise';
 import { buildRange, type Range } from '../../foreman/render/range';
+import { reflect, skyReflections } from '../../foreman/render/sky';
 import { buildEnv, type Env } from './env';
 import { Fx } from './fx';
 import { buildBird, buildCat, buildGolfer, buildModel, buildSquirrel } from './models';
-import { aimPose, dynamitePose } from './pose';
-import { interiorShade, patchInterior, patchSurface, surfaceAttribute, type InteriorShade } from './surface';
+import { Governor } from './governor';
+import { aimPose, dynamitePose, titlePose, type TitleInset } from './pose';
+import { TILE_BARRELS, interiorShade, patchInterior, patchSurface, surfaceAttribute, type InteriorShade } from './surface';
 
 /**
  * Renders a golf demolition world with three.js. Reads the simulation, never
@@ -24,6 +28,8 @@ import { interiorShade, patchInterior, patchSurface, surfaceAttribute, type Inte
 
 export interface ViewState {
   phase: 'aim' | 'flight' | 'done' | 'intro';
+  /** The title: a level view from behind the golfer, framed in what the panel leaves clear. */
+  title?: TitleInset;
   ball: BallId;
   yaw: number;
   pitch: number;
@@ -138,6 +144,77 @@ function ballTexture(base: number, accent: number): THREE.CanvasTexture {
   return t;
 }
 
+/** One course of clay roof tile: barrels side by side, open at the lip, over a flat bed. */
+function tileGeometry(w: number, h: number, d: number): THREE.BufferGeometry {
+  const seg = TILE_BARRELS * 6;
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const idx: number[] = [];
+  const rise = 0.075;
+  const top = (i: number): [number, number, number, number] => {
+    const u = (i / seg) * TILE_BARRELS;
+    const f = u - Math.floor(Math.min(u, TILE_BARRELS - 1e-6));
+    const y = -h * 0.1 + Math.sin(f * Math.PI) * rise + h * 0.5;
+    const slope = Math.cos(f * Math.PI) * rise * Math.PI * (TILE_BARRELS / w);
+    const l = Math.hypot(slope, 1);
+    return [-w / 2 + (i / seg) * w, y, -slope / l, 1 / l];
+  };
+  for (let i = 0; i < seg; i++) {
+    const a = top(i);
+    const b = top(i + 1);
+    // Each barrel keeps a hard valley: its own normals at both ends.
+    const mid = ((i % 6) + 0.5) / 6;
+    const s = Math.cos(mid * Math.PI);
+    const na = i % 6 === 0 ? [-Math.abs(s) * 0.9, 0.45] : [a[2], a[3]];
+    const nb = i % 6 === 5 ? [Math.abs(s) * 0.9, 0.45] : [b[2], b[3]];
+    let o = pos.length / 3;
+    pos.push(a[0], a[1], -d / 2, a[0], a[1], d / 2, b[0], b[1], -d / 2, b[0], b[1], d / 2);
+    nor.push(na[0] as number, na[1] as number, 0, na[0] as number, na[1] as number, 0, nb[0] as number, nb[1] as number, 0, nb[0] as number, nb[1] as number, 0);
+    idx.push(o, o + 1, o + 2, o + 2, o + 1, o + 3);
+    // The lips, front and back, so a loose tile is not hollow.
+    for (const e of [1, -1]) {
+      o = pos.length / 3;
+      pos.push(a[0], -h / 2, (e * d) / 2, b[0], -h / 2, (e * d) / 2, a[0], a[1], (e * d) / 2, b[0], b[1], (e * d) / 2);
+      for (let k = 0; k < 4; k++) nor.push(0, 0, e);
+      if (e > 0) idx.push(o, o + 1, o + 2, o + 2, o + 1, o + 3);
+      else idx.push(o, o + 2, o + 1, o + 1, o + 2, o + 3);
+    }
+  }
+  const o = pos.length / 3;
+  pos.push(-w / 2, -h / 2, -d / 2, w / 2, -h / 2, -d / 2, -w / 2, -h / 2, d / 2, w / 2, -h / 2, d / 2);
+  for (let k = 0; k < 4; k++) nor.push(0, -1, 0);
+  idx.push(o, o + 1, o + 2, o + 2, o + 1, o + 3);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setIndex(idx);
+  return g;
+}
+
+/** A hedge the size of its box, but grown: lumpy sides, a ragged top. */
+function hedgeGeometry(w: number, h: number, d: number): THREE.BufferGeometry {
+  const at = (l: number): number => Math.max(2, Math.round(l / 0.32));
+  const g = new THREE.BoxGeometry(w, h, d, at(w), at(h), at(d));
+  const p = g.getAttribute('position');
+  const n = g.getAttribute('normal');
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i);
+    const y = p.getY(i);
+    const z = p.getZ(i);
+    const k = noise2(x * 1.3 + z * 1.7 + 30, y * 1.6 + z * 0.9 + 30) - 0.35;
+    const fine = noise2(x * 4.1 + z * 3.3 + 9, y * 4.4 + 9) - 0.5;
+    const ky = (y / h + 0.5) * (y / h + 0.5);
+    // In and out from the middle line, so the faces stay joined at the corners.
+    const out = (l: number, half: number): number => l + Math.sign(l) * (Math.abs(l) / half) ** 4 * (k * 0.34 + fine * 0.16 - ky * 0.12);
+    p.setXYZ(i, out(x, w / 2), y + ky * (k * 0.5 + fine * 0.2), out(z, d / 2));
+    n.setXYZ(i, n.getX(i), n.getY(i) + 0.25, n.getZ(i));
+  }
+  const flat = g.toNonIndexed();
+  flat.computeVertexNormals();
+  g.dispose();
+  return flat;
+}
+
 export class GolfRenderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -182,6 +259,11 @@ export class GolfRenderer {
   private inspectKey = -1;
   private sun: THREE.DirectionalLight;
   private range: Range | null = null;
+  /** What the range on screen was laid out for: a retry keeps it. */
+  private rangeKey = '';
+  private readonly mood: Mood;
+  private readonly governor: Governor;
+  private readonly env3: THREE.WebGLRenderTarget;
   private time = 0;
   private camPos = new THREE.Vector3();
   private camLook = new THREE.Vector3();
@@ -197,24 +279,28 @@ export class GolfRenderer {
   width = 1;
   height = 1;
 
-  constructor(canvas: HTMLCanvasElement, world: World, opts: { lowPower: boolean; reducedMotion: boolean }) {
+  constructor(canvas: HTMLCanvasElement, world: World, opts: { lowPower: boolean; reducedMotion: boolean; mood: MoodId }) {
     this.world = world;
     this.lowPower = opts.lowPower;
     this.reducedMotion = opts.reducedMotion;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !opts.lowPower, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, opts.lowPower ? 1.5 : 2));
+    const mood = (this.mood = MOODS[opts.mood]);
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    const ratio = Math.min(window.devicePixelRatio || 1, opts.lowPower ? 1.5 : 2);
+    this.renderer.setPixelRatio(ratio);
+    this.governor = new Governor(ratio);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.NeutralToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = mood.exposure;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1400);
-    this.scene.fog = new THREE.Fog(0xecd0aa, 150, 620);
+    this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1600);
+    this.env3 = skyReflections(this.renderer, mood);
+    this.scene.fog = new THREE.Fog(mood.haze, mood.near, mood.far);
 
-    const hemi = new THREE.HemisphereLight(0xdcecff, 0xc79a62, 1.25);
+    const hemi = new THREE.HemisphereLight(mood.fillSky, mood.fillGround, mood.fillK);
     this.scene.add(hemi);
-    this.sun = new THREE.DirectionalLight(0xffd9a3, 2.9);
-    this.sun.position.set(-22, 17, 20);
+    this.sun = new THREE.DirectionalLight(mood.sun, mood.sunK);
+    this.sun.position.set(...mood.sunAt);
     this.sun.target.position.set(0, 0, -2);
     this.sun.castShadow = true;
     const sc = this.sun.shadow.camera;
@@ -231,6 +317,9 @@ export class GolfRenderer {
 
     this.scene.add(this.fx.group);
     this.fx.quality = opts.lowPower ? 0.6 : 1;
+    const sunTone = new THREE.Color(mood.sun).multiplyScalar(0.42 * mood.sunK);
+    this.fx.light(this.sun.position.clone().normalize(), sunTone, new THREE.Color(mood.fillSky).lerp(new THREE.Color(mood.fillGround), 0.4).multiplyScalar(0.62 * mood.fillK));
+    this.shade.uInLamp.value.set(0xffb45e).multiplyScalar(mood.lamps * 1.15);
 
     // Aim guide.
     this.guideDots = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false }), 80);
@@ -271,16 +360,8 @@ export class GolfRenderer {
     }
     const shirts = [0x4f8f8a, 0xd9452b, 0x3f74b8];
     for (let i = 0; i < 3; i++) {
-      const g = buildGolfer(shirts[i] as number);
-      if (i === 0) {
-        // The pro: straw hat, faded shirt, seen better days.
-        const straw = new THREE.MeshStandardMaterial({ color: 0xd9c08a, roughness: 0.9 });
-        const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.32, 0.03, 18), straw);
-        brim.position.set(0.33 - 0.82, 1.76, 0);
-        const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.15, 0.16, 14), straw);
-        crown.position.set(0.31 - 0.82, 1.84, 0);
-        for (const o of [brim, crown]) { o.rotation.z = -0.28; o.castShadow = true; g.body.add(o); }
-      }
+      // The first is the pro: straw hat, faded shirt, seen better days.
+      const g = buildGolfer(shirts[i] as number, i === 0);
       this.scene.add(g.body);
       this.golfers.push({ ...g, t: 0, firing: false, delay: 0 });
     }
@@ -326,11 +407,21 @@ export class GolfRenderer {
       }
     });
     this.houseGroup = new THREE.Group();
-    this.env = buildEnv(world.info, this.lowPower, true);
+    this.env = buildEnv(world.info);
     // The setting: a worn-out driving range in West Texas, late in the day.
-    if (this.range) this.scene.remove(this.range.group);
-    this.range = buildRange(world.info.W, world.info.tee.z);
-    this.scene.add(this.range.group);
+    const key = `${world.info.W}|${world.info.D}|${world.info.tee.x}|${world.info.tee.z}`;
+    if (!this.range || key !== this.rangeKey) {
+      this.range?.group.traverse((o) => {
+        const m = o as THREE.Mesh;
+        m.geometry?.dispose();
+        for (const x of [m.material ?? []].flat()) x.dispose();
+      });
+      if (this.range) this.scene.remove(this.range.group);
+      this.range = buildRange(world.info, this.mood, this.lowPower);
+      this.rangeKey = key;
+      this.reflectSky(this.range.group);
+      this.scene.add(this.range.group);
+    }
     this.scene.add(this.env.group, this.houseGroup);
     this.fx.clear();
     this.flashes.clear();
@@ -358,6 +449,11 @@ export class GolfRenderer {
     }
   }
 
+  /** Metal and glass under `root` see the sky. */
+  reflectSky(root: THREE.Object3D): void {
+    reflect(root, this.env3.texture, 0.9);
+  }
+
   /** A damaged part sits a little crooked in its course: cracking before it breaks. */
   private loosen(p: Part): void {
     const i = this.inst[p.id];
@@ -378,12 +474,13 @@ export class GolfRenderer {
     const parts = this.world.parts;
     this.inst = new Array(parts.length).fill(null);
     this.models = new Array(parts.length).fill(null);
-    this.baseColor = parts.map((p) => p.color);
+    // The hedge is juniper gone dusty, not a lawn nobody could water out here.
+    this.baseColor = parts.map((p) => (p.kind === 'hedge' ? 0x6f7d45 : p.color));
     const solid = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0 });
     // Brick, tile, timber and plaster detail is worked out in the shader from each instance's own box,
     // and everything inside the rooms is shaded darker than the facade.
     patchSurface(solid, this.shade);
-    const glass = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.42 });
+    const glass = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.06, metalness: 0.35, transparent: true, opacity: 0.4 });
     const modelMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 });
     patchInterior(modelMat, this.shade);
     const groups = new Map<string, Part[]>();
@@ -415,7 +512,8 @@ export class GolfRenderer {
       const h = Math.max(0.01, p0.hy * 2 - gap);
       const d = Math.max(0.01, p0.hz * 2 - gap);
       const minDim = Math.min(w, h, d);
-      const geo = SHELL_KINDS.has(p0.kind) || p0.kind === 'tile' || p0.kind === 'column' ? new RoundedBoxGeometry(w, h, d, 2, Math.min(0.035, minDim * 0.22)) : new THREE.BoxGeometry(w, h, d);
+      const geo =
+        p0.kind === 'tile' ? tileGeometry(w, h, d) : p0.kind === 'hedge' ? hedgeGeometry(w, h, d) : SHELL_KINDS.has(p0.kind) || p0.kind === 'column' ? new RoundedBoxGeometry(w, h, d, 1, Math.min(0.035, minDim * 0.22)) : new THREE.BoxGeometry(w, h, d);
       const mat = cls === 's' ? solid : glass;
       const mesh = new THREE.InstancedMesh(geo, mat, list.length);
       mesh.castShadow = cls === 's';
@@ -426,12 +524,13 @@ export class GolfRenderer {
         tmpQ.setFromAxisAngle(X_AXIS, p.rot);
         tmpM.compose(tmpV.set(p.x, p.y, p.z), tmpQ, tmpS.set(1, 1, 1));
         mesh.setMatrixAt(i, tmpM);
-        mesh.setColorAt(i, tmpC.setHex(p.kind === 'glass' ? 0xcbe9f5 : p.color));
+        mesh.setColorAt(i, tmpC.setHex(p.kind === 'glass' ? 0xcbe9f5 : (this.baseColor[p.id] as number)));
         this.inst[p.id] = { mesh, index: i };
       });
       mesh.computeBoundingSphere();
       this.houseGroup.add(mesh);
     }
+    this.reflectSky(this.houseGroup);
   }
 
   private buildCritters(): void {
@@ -799,7 +898,7 @@ export class GolfRenderer {
       if (!s) return;
       g.body.position.set(s.x, 0, s.z);
       g.body.rotation.y = -view.yaw * DEG;
-      (g.body.children[0] as THREE.Object3D).position.x = -0.82;
+      for (const part of g.body.children) if (part !== g.swing) part.position.x = -0.82;
       g.swing.position.x = 0.24 - 0.82;
       if (aiming) {
         g.firing = false;
@@ -1080,6 +1179,10 @@ export class GolfRenderer {
    */
   private updateCamera(dt: number, view: ViewState, focus: THREE.Vector3 | null): void {
     this.dynamite = view.dynamite ?? null;
+    if (view.title) {
+      this.titleCamera(view.title);
+      return;
+    }
     const aim = this.aimPose(view.zoom);
     let pos = aim.pos.clone();
     let look = aim.look.clone();
@@ -1156,6 +1259,16 @@ export class GolfRenderer {
     }
   }
 
+  /** The title: level, from behind the golfer, breathing a little. What the panel covers is kept clear. */
+  private titleCamera(inset: TitleInset): void {
+    const p = titlePose(this.world.info, this.width / Math.max(1, this.height), inset);
+    const t = this.reducedMotion ? 0 : this.time;
+    this.camera.position.set(p.pos.x + Math.sin(t * 0.16) * 0.4, p.pos.y + Math.sin(t * 0.11 + 1) * 0.1, p.pos.z + Math.sin(t * 0.09) * 0.4);
+    this.camera.lookAt(p.look.x, this.camera.position.y, p.look.z);
+    this.camera.fov = p.fov;
+    this.camera.setViewOffset(this.width, this.height, (0.5 - p.cx) * this.width, (0.5 - p.cy) * this.height, this.width, this.height);
+  }
+
   /** A punch of the camera: a quick zoom in that eases straight back out. */
   punch(deg: number): void {
     if (!this.reducedMotion) this.kick = Math.max(this.kick, deg);
@@ -1173,10 +1286,13 @@ export class GolfRenderer {
   }
 
   render(): void {
+    const ratio = this.governor.tick(performance.now());
+    if (ratio !== null) this.renderer.setPixelRatio(ratio);
     this.renderer.render(this.scene, this.camera);
   }
 
   dispose(): void {
+    this.env3.dispose();
     this.renderer.dispose();
     // Browsers cap live WebGL contexts; give this one back now rather than when it is collected.
     this.renderer.forceContextLoss();

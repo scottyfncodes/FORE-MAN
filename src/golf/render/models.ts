@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /**
@@ -32,14 +33,16 @@ class Kit {
   }
 
   box(w: number, h: number, d: number, color: number, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0): this {
-    return this.push(new THREE.BoxGeometry(w, h, d), color, x, y, z, rx, ry, rz);
+    // Corners taken off anything big enough to show them.
+    const r = Math.min(0.03, Math.min(w, h, d) * 0.22);
+    return this.push(r > 0.006 ? new RoundedBoxGeometry(w, h, d, 1, r) : new THREE.BoxGeometry(w, h, d), color, x, y, z, rx, ry, rz);
   }
 
-  cyl(rt: number, rb: number, h: number, color: number, x = 0, y = 0, z = 0, seg = 10, rx = 0, rz = 0): this {
+  cyl(rt: number, rb: number, h: number, color: number, x = 0, y = 0, z = 0, seg = 14, rx = 0, rz = 0): this {
     return this.push(new THREE.CylinderGeometry(rt, rb, h, seg), color, x, y, z, rx, 0, rz);
   }
 
-  sphere(r: number, color: number, x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1, detail = 1): this {
+  sphere(r: number, color: number, x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1, detail = 2): this {
     const g = new THREE.IcosahedronGeometry(r, detail);
     g.scale(sx, sy, sz);
     return this.push(g, color, x, y, z);
@@ -53,10 +56,41 @@ class Kit {
     return this.push(new THREE.TorusGeometry(r, t, 6, 14), color, x, y, z, rx, ry);
   }
 
+  /** A round section swept up through a list of (x, y, z, radius x, radius z): limbs, a torso, a hat. */
+  loft(rings: Array<[number, number, number, number, number]>, color: number, seg = 16): this {
+    const pos: number[] = [];
+    const idx: number[] = [];
+    rings.forEach(([x, y, z, rx, rz], j) => {
+      for (let i = 0; i <= seg; i++) {
+        const a = (i / seg) * Math.PI * 2;
+        pos.push(x + Math.cos(a) * rx, y, z + Math.sin(a) * rz);
+        if (j && i < seg) {
+          const a0 = (j - 1) * (seg + 1) + i;
+          const b0 = j * (seg + 1) + i;
+          idx.push(a0, b0, a0 + 1, a0 + 1, b0, b0 + 1);
+        }
+      }
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    // The seam where the section closes: one normal for both sides of it.
+    const n = g.getAttribute('normal');
+    rings.forEach((_, j) => {
+      const a = j * (seg + 1);
+      const b = a + seg;
+      const v = new THREE.Vector3(n.getX(a) + n.getX(b), n.getY(a) + n.getY(b), n.getZ(a) + n.getZ(b)).normalize();
+      n.setXYZ(a, v.x, v.y, v.z);
+      n.setXYZ(b, v.x, v.y, v.z);
+    });
+    return this.push(g, color, 0, 0, 0);
+  }
+
   build(): Geo {
     const g = mergeGeometries(this.parts, false) as Geo;
     for (const p of this.parts) p.dispose();
-    g.computeVertexNormals();
     return g;
   }
 }
@@ -251,46 +285,83 @@ export function buildModel(model: string, w: number, h: number, d: number, accen
 }
 
 /** A golfer at address, facing +x (the ball is in front of their toes). Club and arms are a separate swing group. */
-export function buildGolfer(shirt: number): { body: THREE.Group; swing: THREE.Group } {
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78 });
+export function buildGolfer(shirt: number, straw = false): { body: THREE.Group; swing: THREE.Group } {
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
   const body = new THREE.Group();
   const k = new Kit();
-  const skin = 0xe8b48f;
-  const trousers = 0xd8c7a3;
-  const shoe = 0xf6f1e6;
-  const lean = -0.42;
-  // Legs, slightly flexed, feet shoulder width apart along the target line.
+  const skin = 0xd99a72;
+  const trousers = 0xcdb88e;
+  const shade = new THREE.Color(shirt).multiplyScalar(0.72).getHex();
+  // Legs a little flexed, trousers breaking over the shoes, feet shoulder width apart along the target line.
   for (const z of [-0.17, 0.17]) {
-    k.cyl(0.075, 0.065, 0.48, trousers, 0.04, 0.24, z, 8, 0, -0.08);
-    k.cyl(0.085, 0.075, 0.46, trousers, 0.02, 0.68, z, 8, 0, 0.1);
-    k.box(0.27, 0.09, 0.13, shoe, 0.07, 0.045, z);
-    k.box(0.12, 0.03, 0.13, 0x2b2f33, -0.02, 0.1, z);
+    const s = Math.sign(z);
+    k.loft([[0.03, 0.07, z, 0.082, 0.078], [0.045, 0.14, z, 0.07, 0.068], [0.075, 0.46, z * 0.96, 0.078, 0.075], [0.05, 0.62, z * 0.9, 0.09, 0.086], [0, 0.9, z * 0.62, 0.118, 0.112]], trousers, 14);
+    k.sphere(0.075, 0xf3ead8, 0.12, 0.05, z + s * 0.012, 1.45, 0.62, 0.82);
+    k.sphere(0.072, 0x5a3d2b, 0.02, 0.055, z, 1.15, 0.72, 0.86);
+    k.box(0.27, 0.025, 0.115, 0x3a2a20, 0.075, 0.013, z + s * 0.008);
   }
-  // Hips and a torso bent over the ball.
-  k.box(0.24, 0.2, 0.44, trousers, 0, 0.94, 0);
-  k.box(0.07, 0.05, 0.46, 0x3c4146, 0.0, 1.03, 0);
-  k.box(0.26, 0.56, 0.46, shirt, 0.12, 1.28, 0, 0, 0, lean);
-  k.box(0.2, 0.05, 0.22, 0xffffff, 0.27, 1.53, 0, 0, 0, lean);
-  // Head, cap and brim (looking down at the ball).
-  k.sphere(0.12, skin, 0.33, 1.66, 0);
-  k.sphere(0.125, 0x2b2f33, 0.3, 1.71, 0, 1, 0.6, 1);
-  k.sphere(0.13, shirt, 0.33, 1.73, 0, 1, 0.52, 1);
-  k.box(0.17, 0.025, 0.2, shirt, 0.47, 1.71, 0, 0, 0, -0.2);
-  const g = new THREE.Mesh(k.build(), mat);
-  g.castShadow = true;
-  body.add(g);
+  // Seat, belt, and a back that leans over the ball with a bit of a belly on it.
+  k.loft([[-0.02, 0.84, 0, 0.09, 0.13], [-0.03, 0.9, 0, 0.145, 0.2], [-0.02, 1.0, 0, 0.15, 0.2], [0.005, 1.05, 0, 0.138, 0.19]], trousers);
+  k.loft([[0.004, 1.04, 0, 0.146, 0.197], [0.014, 1.085, 0, 0.144, 0.195]], 0x4a2f20);
+  k.box(0.02, 0.045, 0.06, 0xd9b44a, 0.155, 1.063, 0);
+  k.loft([[0.01, 1.07, 0, 0.152, 0.2], [0.035, 1.16, 0, 0.158, 0.205], [0.09, 1.28, 0, 0.152, 0.215], [0.15, 1.4, 0, 0.14, 0.228], [0.2, 1.49, 0, 0.115, 0.205], [0.235, 1.55, 0, 0.075, 0.12], [0.25, 1.575, 0, 0.055, 0.062]], shirt, 20);
+  // Braces crossing down the back, a collar, a rag in the back pocket.
+  for (const z of [-0.09, 0.09]) k.loft([[-0.135, 1.08, z, 0.012, 0.02], [-0.118, 1.18, z * 0.85, 0.012, 0.02], [-0.058, 1.3, z * 0.55, 0.012, 0.02], [0.012, 1.41, z * 0.72, 0.012, 0.02], [0.092, 1.5, z * 1.05, 0.012, 0.02]], 0x5a3324, 8);
+  k.torus(0.068, 0.02, shade, 0.25, 1.565, 0, Math.PI / 2 - 0.0, 0);
+  k.box(0.02, 0.13, 0.08, 0xc9402b, -0.17, 0.92, -0.1, 0, 0, 0.12);
+  // Neck, head, jaw, nose, ears, grey at the sides.
+  k.loft([[0.24, 1.54, 0, 0.05, 0.052], [0.29, 1.63, 0, 0.05, 0.052]], skin, 12);
+  k.sphere(0.115, skin, 0.325, 1.68, 0, 1.02, 1.1, 0.92);
+  k.sphere(0.072, skin, 0.372, 1.615, 0, 1, 0.8, 0.95);
+  k.sphere(0.026, 0xcf8a64, 0.445, 1.655, 0, 1.2, 1, 0.9);
+  for (const z of [-0.105, 0.105]) {
+    k.sphere(0.028, skin, 0.31, 1.67, z, 0.8, 1.2, 0.5);
+    k.sphere(0.05, 0xb9b1a4, 0.27, 1.675, z * 0.82, 1, 1.1, 0.5);
+    k.sphere(0.011, 0x2b2420, 0.42, 1.69, z * 0.4);
+  }
+  k.sphere(0.04, 0xc9c2b6, 0.425, 1.628, 0, 0.7, 0.35, 1.3);
+  k.sphere(0.09, 0xb9b1a4, 0.265, 1.665, 0, 0.8, 0.9, 1);
+  const lid = new Kit();
+  if (straw) {
+    // Straw hat: a wide brim that has been sat on, a creased crown, a dark band.
+    const S = 0xdcbf80;
+    lid.loft([[0, 0.0, 0, 0.12, 0.12], [0, -0.012, 0, 0.2, 0.2], [0, 0.0, 0, 0.29, 0.275], [0, 0.03, 0, 0.335, 0.3], [0, 0.036, 0, 0.332, 0.298], [0, 0.012, 0, 0.285, 0.27], [0, 0.006, 0, 0.2, 0.2], [0, 0.02, 0, 0.135, 0.128], [0, 0.12, 0, 0.122, 0.112], [0, 0.155, 0, 0.1, 0.088], [0, 0.145, 0, 0.05, 0.03], [0, 0.14, 0, 0.001, 0.001]], S, 26);
+    lid.loft([[0, 0.018, 0, 0.139, 0.132], [0, 0.058, 0, 0.134, 0.126]], 0x6a3024, 26);
+  } else {
+    lid.sphere(0.128, shirt, 0, 0.0, 0, 1.02, 0.72, 0.96);
+    lid.box(0.17, 0.02, 0.18, shade, 0.17, 0.0, 0, 0, 0, -0.12);
+    lid.sphere(0.018, shade, 0, 0.09, 0);
+  }
+  const hat = lid.build();
+  hat.rotateZ(-0.24);
+  hat.translate(0.315, 1.755, 0);
+  for (const geo of [k.build(), hat]) {
+    const m = new THREE.Mesh(geo, mat);
+    m.castShadow = m.receiveShadow = true;
+    body.add(m);
+  }
   // Arms and club hang from the shoulders and swing as one.
   const swing = new THREE.Group();
   swing.position.set(0.24, 1.44, 0);
   const a = new Kit();
-  a.cyl(0.05, 0.045, 0.5, shirt, 0.07, -0.22, -0.1, 8, 0.12, 0.26);
-  a.cyl(0.05, 0.045, 0.5, shirt, 0.07, -0.22, 0.1, 8, -0.12, 0.26);
-  a.sphere(0.055, 0xffffff, 0.14, -0.5, 0);
-  a.cyl(0.012, 0.012, 1.02, 0x3c4146, 0.27, -1.0, 0, 6, 0, 0.26);
-  a.box(0.17, 0.06, 0.09, 0xb8c0c6, 0.4, -1.48, 0.02);
+  for (const z of [-1, 1]) {
+    a.loft([[0.015, 0.03, z * 0.19, 0.03, 0.03], [0.0, 0.0, z * 0.19, 0.068, 0.062], [0.03, -0.12, z * 0.165, 0.066, 0.06], [0.055, -0.2, z * 0.14, 0.068, 0.062]].map((r) => r as [number, number, number, number, number]).reverse(), shirt, 12);
+    a.loft([[0.14, -0.49, z * 0.025, 0.03, 0.028], [0.1, -0.36, z * 0.078, 0.038, 0.036], [0.055, -0.19, z * 0.138, 0.044, 0.042]], skin, 12);
+  }
+  a.sphere(0.048, 0xf7f2e6, 0.145, -0.5, -0.022, 1, 1.15, 0.95);
+  a.sphere(0.045, skin, 0.158, -0.545, 0.022, 1, 1.1, 0.95);
+  a.cyl(0.017, 0.014, 0.3, 0x26211e, 0.165, -0.585, 0, 8, 0, 0.26);
+  a.cyl(0.009, 0.007, 0.82, 0xc7ccd0, 0.31, -1.115, 0, 8, 0, 0.26);
   const am = new THREE.Mesh(a.build(), mat);
-  am.castShadow = true;
-  swing.add(am);
+  // The driver: a persimmon head with a steel sole, square to the ball.
+  const h = new Kit();
+  h.sphere(0.075, 0x6d2a1c, 0.455, -1.462, 0.0, 1.25, 0.62, 0.95);
+  h.box(0.1, 0.012, 0.09, 0xd7b65a, 0.455, -1.505, 0);
+  const hm = new THREE.Mesh(h.build(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.1 }));
+  for (const m of [am, hm]) {
+    m.castShadow = true;
+    swing.add(m);
+  }
   body.add(swing);
   return { body, swing };
 }

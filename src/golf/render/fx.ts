@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { DebrisKind } from '../sim/materials';
+import { buildPuffs, shockTexture, type Puffs } from './smoke';
 
 /**
  * Cosmetic effects driven by simulation events: fragments, dust, ball
@@ -28,6 +29,20 @@ const FRAG_COLORS: Record<FragKind, number[]> = {
   paper: [0xc9291c, 0xe2452f, 0xa81f15, 0xf0dfc0],
 };
 
+/** How a fragment is cut: lumps of brick, splinters of wood, flat shards of tile, glass and paper. */
+const CUT: Record<FragKind, [number, number, number]> = {
+  brick: [1.1, 0.75, 0.85],
+  dust: [0.8, 0.7, 0.8],
+  ceramic: [1, 0.35, 0.8],
+  metal: [1.2, 0.3, 0.7],
+  glass: [1.2, 0.12, 0.9],
+  tile: [1.3, 0.28, 0.9],
+  wood: [2.4, 0.34, 0.45],
+  leaf: [1.1, 0.1, 0.6],
+  fabric: [1.2, 0.12, 1],
+  paper: [1.3, 0.08, 0.9],
+};
+
 export class Fx {
   readonly group = new THREE.Group();
   private frags: THREE.InstancedMesh;
@@ -37,12 +52,16 @@ export class Fx {
   private fw = new Float32Array(FRAG_MAX * 3);
   private fs = new Float32Array(FRAG_MAX);
   private fl = new Float32Array(FRAG_MAX);
+  private fc = new Float32Array(FRAG_MAX * 3);
   private fn = 0;
-  private dust: THREE.InstancedMesh;
+  private dust: Puffs;
+  private dk = new Float32Array(DUST_MAX);
   private dp = new Float32Array(DUST_MAX * 3);
   private dv = new Float32Array(DUST_MAX * 3);
   private ds = new Float32Array(DUST_MAX);
   private dl = new Float32Array(DUST_MAX);
+  private dt = new Float32Array(DUST_MAX);
+  private dc = new Float32Array(DUST_MAX * 3);
   private dmax = new Float32Array(DUST_MAX);
   private dn = 0;
   private trail: THREE.InstancedMesh;
@@ -63,31 +82,22 @@ export class Fx {
 
   constructor() {
     const fragMat = new THREE.MeshStandardMaterial({ roughness: 0.85 });
-    this.frags = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), fragMat, FRAG_MAX);
+    this.frags = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.62, 0), fragMat, FRAG_MAX);
     this.frags.count = 0;
     this.frags.frustumCulled = false;
     this.frags.castShadow = true;
     this.frags.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    const dustMat = new THREE.MeshStandardMaterial({ color: 0xe6dccb, roughness: 1, transparent: true, opacity: 0.7, depthWrite: false });
-    // A puff thins out toward its silhouette, so up close (the collapse camera) it reads as a soft
-    // cloud rather than a hard-edged polygon.
-    dustMat.onBeforeCompile = (shader) => {
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <opaque_fragment>',
-        'diffuseColor.a *= smoothstep(0.08, 0.8, abs(dot(normalize(normal), normalize(vViewPosition))));\n#include <opaque_fragment>',
-      );
-    };
-    this.dust = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), dustMat, DUST_MAX);
-    this.dust.count = 0;
-    this.dust.frustumCulled = false;
-    this.dust.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.dust = buildPuffs(DUST_MAX);
+    this.dust.mesh.renderOrder = 3;
     const trailMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, depthWrite: false });
     this.trail = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), trailMat, TRAIL_MAX);
     this.trail.count = 0;
     this.trail.frustumCulled = false;
-    this.group.add(this.frags, this.dust, this.trail);
+    this.group.add(this.frags, this.dust.mesh, this.trail);
+    const shock = shockTexture();
+    const shockGeo = new THREE.PlaneGeometry(2.3, 2.3);
     for (let i = 0; i < RING_MAX; i++) {
-      const mesh = new THREE.Mesh(new THREE.TorusGeometry(1, 0.05, 6, 28), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false }));
+      const mesh = new THREE.Mesh(shockGeo, new THREE.MeshBasicMaterial({ map: shock, color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
       mesh.visible = false;
       this.group.add(mesh);
       this.rings.push({ mesh, life: 0, total: 1, grow: 1 });
@@ -105,7 +115,7 @@ export class Fx {
     this.dn = 0;
     this.tn = 0;
     this.frags.count = 0;
-    this.dust.count = 0;
+    this.dust.mesh.count = 0;
     this.trail.count = 0;
     for (const r of this.rings) r.mesh.visible = false;
     for (const b of this.bars) b.mesh.visible = false;
@@ -145,13 +155,15 @@ export class Fx {
       this.fw[k * 3 + 2] = (Math.random() - 0.5) * 16;
       this.fs[k] = size * (0.5 + Math.random() * 0.9) * (kind === 'glass' ? 0.7 : 1);
       this.fl[k] = 1.6 + Math.random() * 1.6;
+      this.fc.set(CUT[kind], k * 3);
       const c = i === 0 && tint !== undefined ? tint : (cols[Math.floor(Math.random() * cols.length)] as number);
       this.frags.setColorAt(k, this.c.setHex(c));
     }
     if (this.frags.instanceColor) this.frags.instanceColor.needsUpdate = true;
   }
 
-  puff(x: number, y: number, z: number, n: number, size: number, rise = 0.6): void {
+  /** Dust off whatever broke, in the colour of the lot unless told otherwise. */
+  puff(x: number, y: number, z: number, n: number, size: number, rise = 0.6, color = 0xd9c3a0): void {
     n = Math.max(1, Math.round(n * this.quality));
     for (let i = 0; i < n; i++) {
       let k = this.dn;
@@ -165,7 +177,10 @@ export class Fx {
       this.dv[k * 3 + 2] = (Math.random() - 0.5) * 1.2;
       this.dmax[k] = size * (0.5 + Math.random() * 0.6);
       this.ds[k] = (this.dmax[k] as number) * 0.3;
-      this.dl[k] = 1.2 + Math.random() * 1.4;
+      this.dl[k] = this.dt[k] = 1.2 + Math.random() * 1.4;
+      this.dk[k] = Math.random();
+      this.c.setHex(color).multiplyScalar(0.88 + Math.random() * 0.24);
+      this.dc.set([this.c.r, this.c.g, this.c.b], k * 3);
     }
   }
 
@@ -200,6 +215,21 @@ export class Fx {
     b.life = 0.9;
   }
 
+  /** Smoke and dust are lit by the same sun as everything else. */
+  light(dir: THREE.Vector3, sun: THREE.Color, shade: THREE.Color): void {
+    this.dust.sun.value.copy(dir);
+    this.dust.sunColor.value.copy(sun);
+    this.dust.shadeColor.value.copy(shade);
+  }
+
+  /** Another pool of smoke in the same air: it takes its light from here from now on. */
+  shareLight(p: Puffs): void {
+    const u = (p.mesh.material as THREE.ShaderMaterial).uniforms;
+    u.uSun = this.dust.sun;
+    u.uSunColor = this.dust.sunColor;
+    u.uShadeColor = this.dust.shadeColor;
+  }
+
   update(dt: number): void {
     const m = this.m;
     // Fragments: gravity, bounce on the ground, fade by shrinking.
@@ -214,6 +244,7 @@ export class Fx {
           this.fv[j * 3 + a] = this.fv[i * 3 + a] as number;
           this.fr[j * 3 + a] = this.fr[i * 3 + a] as number;
           this.fw[j * 3 + a] = this.fw[i * 3 + a] as number;
+          this.fc[j * 3 + a] = this.fc[i * 3 + a] as number;
         }
         this.fs[j] = this.fs[i] as number;
         if (this.frags.instanceColor) {
@@ -236,7 +267,7 @@ export class Fx {
       const s = (this.fs[j] as number) * Math.min(1, l / 0.5);
       this.e.set(this.fr[j * 3] as number, this.fr[j * 3 + 1] as number, this.fr[j * 3 + 2] as number);
       this.q.setFromEuler(this.e);
-      m.compose(this.v.set(this.fp[j * 3] as number, this.fp[j * 3 + 1] as number, this.fp[j * 3 + 2] as number), this.q, this.s.set(s, s * 0.6, s * 0.8));
+      m.compose(this.v.set(this.fp[j * 3] as number, this.fp[j * 3 + 1] as number, this.fp[j * 3 + 2] as number), this.q, this.s.set(s * (this.fc[j * 3] as number), s * (this.fc[j * 3 + 1] as number), s * (this.fc[j * 3 + 2] as number)));
       this.frags.setMatrixAt(j, m);
       alive++;
     }
@@ -255,23 +286,31 @@ export class Fx {
         for (let a = 0; a < 3; a++) {
           this.dp[j * 3 + a] = this.dp[i * 3 + a] as number;
           this.dv[j * 3 + a] = this.dv[i * 3 + a] as number;
+          this.dc[j * 3 + a] = this.dc[i * 3 + a] as number;
         }
         this.ds[j] = this.ds[i] as number;
         this.dmax[j] = this.dmax[i] as number;
+        this.dt[j] = this.dt[i] as number;
+        this.dk[j] = this.dk[i] as number;
       }
       this.dl[j] = l;
       for (let a = 0; a < 3; a++) this.dp[j * 3 + a] = (this.dp[j * 3 + a] as number) + (this.dv[j * 3 + a] as number) * dt;
       this.dv[j * 3 + 1] = (this.dv[j * 3 + 1] as number) * (1 - dt * 0.8);
       this.ds[j] = Math.min(this.dmax[j] as number, (this.ds[j] as number) + dt * (this.dmax[j] as number) * 1.8);
-      const s = (this.ds[j] as number) * Math.min(1, l / 0.6);
-      m.makeScale(s, s * 0.8, s);
+      const age = 1 - l / (this.dt[j] as number);
+      const s = (this.ds[j] as number) * (1 + age * 0.5);
+      m.makeScale(s, s, s);
       m.setPosition(this.dp[j * 3] as number, this.dp[j * 3 + 1] as number, this.dp[j * 3 + 2] as number);
-      this.dust.setMatrixAt(j, m);
+      this.dust.mesh.setMatrixAt(j, m);
+      this.dust.mesh.setColorAt(j, this.c.setRGB(this.dc[j * 3] as number, this.dc[j * 3 + 1] as number, this.dc[j * 3 + 2] as number));
+      this.dust.data.set([this.dk[j] as number, age, 0, 0.72 * Math.min(1, l / 0.8)], j * 4);
       alive++;
     }
     this.dn = alive;
-    this.dust.count = alive;
-    this.dust.instanceMatrix.needsUpdate = true;
+    this.dust.mesh.count = alive;
+    this.dust.mesh.instanceMatrix.needsUpdate = true;
+    this.dust.attr.needsUpdate = true;
+    if (this.dust.mesh.instanceColor) this.dust.mesh.instanceColor.needsUpdate = true;
 
     // Trails.
     alive = 0;
@@ -298,7 +337,7 @@ export class Fx {
       if (r.life <= 0) continue;
       r.life -= dt;
       const t = 1 - r.life / r.total;
-      const s = r.grow * (0.3 + t);
+      const s = r.grow * (0.3 + 1.0 * (1 - (1 - t) * (1 - t)));
       r.mesh.scale.set(s, s, s);
       (r.mesh.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - t);
       if (r.life <= 0) r.mesh.visible = false;
