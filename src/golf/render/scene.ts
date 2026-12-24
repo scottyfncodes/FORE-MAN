@@ -215,6 +215,9 @@ function hedgeGeometry(w: number, h: number, d: number): THREE.BufferGeometry {
   return flat;
 }
 
+/** The resolution this device has been held to so far: the next screen starts there. */
+let heldRatio = Infinity;
+
 export class GolfRenderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -285,7 +288,7 @@ export class GolfRenderer {
     this.reducedMotion = opts.reducedMotion;
     const mood = (this.mood = MOODS[opts.mood]);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    const ratio = Math.min(window.devicePixelRatio || 1, opts.lowPower ? 1.5 : 2);
+    const ratio = Math.min(window.devicePixelRatio || 1, opts.lowPower ? 1.5 : 2, heldRatio);
     this.renderer.setPixelRatio(ratio);
     this.governor = new Governor(ratio);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -1287,7 +1290,7 @@ export class GolfRenderer {
 
   render(): void {
     const ratio = this.governor.tick(performance.now());
-    if (ratio !== null) this.renderer.setPixelRatio(ratio);
+    if (ratio !== null) this.renderer.setPixelRatio((heldRatio = ratio));
     this.renderer.render(this.scene, this.camera);
   }
 
