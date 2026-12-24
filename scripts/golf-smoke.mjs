@@ -144,14 +144,16 @@ async function main() {
   await page.waitForTimeout(500);
   await snap(page, 'houses');
 
-  // The other modes open.
+  // The other modes open, from Classic's title.
   await page.goto(BASE, { waitUntil: 'networkidle' });
   await page.waitForTimeout(1200);
+  await page.evaluate(() => window.__demoDay.go('classic-golf'));
   await page.getByRole('button', { name: 'Daily Demo' }).click();
   await page.waitForTimeout(1500);
   await snap(page, 'daily');
   await page.goto(BASE, { waitUntil: 'networkidle' });
   await page.waitForTimeout(1200);
+  await page.evaluate(() => window.__demoDay.go('classic-golf'));
   await page.getByRole('button', { name: 'Sandbox' }).click();
   await page.waitForTimeout(1500);
   await page.evaluate(() => window.__golf.selectBall('blast'));
@@ -161,6 +163,7 @@ async function main() {
   await snap(page, 'sandbox-charge');
   await page.goto(BASE, { waitUntil: 'networkidle' });
   await page.waitForTimeout(1200);
+  await page.evaluate(() => window.__demoDay.go('classic-golf'));
   await page.getByRole('button', { name: 'Challenges' }).click();
   await page.waitForTimeout(500);
   await snap(page, 'challenges');
