@@ -65,8 +65,10 @@ if (again.shots !== 0 || again.strain !== 0) fail('Again did not put the house b
 // The shot out of the book is the shot that went in it.
 await page.getByRole('radio', { name: /^Drill/ }).tap();
 await page.getByRole('button', { name: /^Read/ }).tap();
-await page.waitForTimeout(200);
-const chip = await page.locator('.dm-chip').first().boundingBox();
+// Out of the read the gas tags go and the chalk comes up, on the next frame drawn.
+const chalk = page.locator('.dm-chip:not(.gas)').first();
+await chalk.waitFor({ timeout: 30_000 });
+const chip = await chalk.boundingBox();
 if (!chip) fail('no chalk on the wall');
 else {
   await page.touchscreen.tap(chip.x + chip.width / 2, chip.y + chip.height / 2);
