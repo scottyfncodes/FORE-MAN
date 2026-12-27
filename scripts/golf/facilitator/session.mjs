@@ -341,6 +341,8 @@ export async function runFacilitatorSession(driver, { base, sheetMarkdown, log =
     // ---- 9: the plain address in a fresh tab
     await driver.open(url(''), { fresh: true });
     await wait(() => !!document.querySelector('.dd-title'), [], 'the title screen');
+    // The front door is the courses; Classic, whose houses these are, is on the practice ground.
+    await driver.js(() => window.__demoDay.go('classic-golf'));
     const open9 = await housesOpen();
     check(9, 'without ?playtest, a fresh tab opens only house 1', open9 === '01', open9);
     await driver.screenshot('houses-normal');
