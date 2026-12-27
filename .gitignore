@@ -10,3 +10,5 @@ tests/*.local.test.ts
 dist-preview
 scripts/.*.tmp.mjs
 facilitator-report/
+scripts/fracture/target
+scripts/fracture/Cargo.lock

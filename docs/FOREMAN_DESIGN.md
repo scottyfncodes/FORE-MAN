@@ -35,6 +35,11 @@ What changed in the house game:
 - **Look.** Procedural surfaces on the existing instanced parts (`render/surface.ts`): brick
   with tonal variation and a mortar recess, tiles with a lip and weathering, timber grain.
   No extra draw calls. The setting is the West Texas range.
+- **Broken faces.** When a piece goes, it and whatever it was built against show the inside of
+  the material past a ragged edge (`render/fracture.ts`): fresh clay, stony concrete, chalky
+  plaster, splintered pine. Render only; the simulation is untouched. The 42 KB texture is baked
+  offline by `scripts/fracture` with MapSynth (MPL-2.0), which is not shipped. Before and after:
+  `docs/fracture-pass/before-after.jpg`.
 - **Sound.** Thirteen cues rebuilt as layered synthesis (club strike, material impacts,
   masonry, glass, timber, strain, collapse, gas), plus wind on the range.
 - **Caddie.** A line after every shot and on every result.
