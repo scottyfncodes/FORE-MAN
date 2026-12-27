@@ -40,6 +40,10 @@ What changed in the house game:
   plaster, splintered pine. Render only; the simulation is untouched. The 42 KB texture is baked
   offline by `scripts/fracture` with MapSynth (MPL-2.0), which is not shipped. Before and after:
   `docs/fracture-pass/before-after.jpg`.
+- **Tight walls.** Bricks keep their gap and rounded edges at the face of the wall and swell into
+  each other halfway through it (`wallBox` in `render/chamfer.ts`), so an opened room is dark at
+  the back instead of pricked with daylight. Drawn only: the pieces the simulation knows are the
+  same size as ever.
 - **Sound.** Thirteen cues rebuilt as layered synthesis (club strike, material impacts,
   masonry, glass, timber, strain, collapse, gas), plus wind on the range.
 - **Caddie.** A line after every shot and on every result.

@@ -10,7 +10,7 @@ import { noise2 } from '../../foreman/render/noise';
 import { buildRange, type Range } from '../../foreman/render/range';
 import { reflect, skyReflections } from '../../foreman/render/sky';
 import { SHADOW } from '../../foreman/render/shadow';
-import { chamferBox } from './chamfer';
+import { chamferBox, wallBox } from './chamfer';
 import { buildEnv, type Env } from './env';
 import { Breaks, loadFracture } from './fracture';
 import { Fx } from './fx';
@@ -114,6 +114,8 @@ interface Inst {
 }
 
 const SHELL_KINDS = new Set(['brick', 'foundation', 'partition', 'lintel']);
+/** The axis a piece of wall is laid through: the way you would look to see the other side of it. */
+const through = (p: Part): number => (p.wall === 'left' || p.wall === 'right' || p.kind === 'partition' ? 0 : 2);
 const tmpM = new THREE.Matrix4();
 const tmpQ = new THREE.Quaternion();
 const tmpV = new THREE.Vector3();
@@ -510,7 +512,7 @@ export class GolfRenderer {
         }
       }
       const cls = p.kind === 'glass' ? 'g' : 's';
-      const k = `${cls}|${p.hx.toFixed(3)}|${p.hy.toFixed(3)}|${p.hz.toFixed(3)}|${SHELL_KINDS.has(p.kind) ? 1 : 0}`;
+      const k = `${cls}|${p.hx.toFixed(3)}|${p.hy.toFixed(3)}|${p.hz.toFixed(3)}|${SHELL_KINDS.has(p.kind) ? through(p) : ''}`;
       let list = groups.get(k);
       if (!list) groups.set(k, (list = []));
       list.push(p);
@@ -518,13 +520,15 @@ export class GolfRenderer {
     for (const [k, list] of groups) {
       const [cls] = k.split('|');
       const p0 = list[0] as Part;
-      const gap = SHELL_KINDS.has(p0.kind) ? 0.012 : p0.kind === 'tile' ? 0.004 : 0;
-      const w = Math.max(0.01, p0.hx * 2 - gap);
+      const shell = SHELL_KINDS.has(p0.kind);
+      const gap = shell ? 0.012 : p0.kind === 'tile' ? 0.004 : 0;
+      // Roof sections stand 2 cm apart, so that each can fall on its own: drawn up to one another.
+      const w = Math.max(0.01, p0.hx * 2 - gap + (p0.kind === 'deck' && p0.rot !== 0 ? 0.022 : 0));
       const h = Math.max(0.01, p0.hy * 2 - gap);
       const d = Math.max(0.01, p0.hz * 2 - gap);
-      const minDim = Math.min(w, h, d);
+      const bevel = Math.min(0.035, Math.min(w, h, d) * 0.22);
       const geo =
-        p0.kind === 'tile' ? tileGeometry(w, h, d) : p0.kind === 'hedge' ? hedgeGeometry(w, h, d) : SHELL_KINDS.has(p0.kind) || p0.kind === 'column' ? chamferBox(w, h, d, Math.min(0.035, minDim * 0.22)) : new THREE.BoxGeometry(w, h, d);
+        p0.kind === 'tile' ? tileGeometry(w, h, d) : p0.kind === 'hedge' ? hedgeGeometry(w, h, d) : shell ? wallBox(w, h, d, bevel, through(p0), gap / 2 + 0.008) : p0.kind === 'column' ? chamferBox(w, h, d, bevel) : new THREE.BoxGeometry(w, h, d);
       const mat = cls === 's' ? solid : glass;
       const mesh = new THREE.InstancedMesh(geo, mat, list.length);
       mesh.castShadow = cls === 's';

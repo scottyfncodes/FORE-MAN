@@ -74,29 +74,26 @@ export function surfaceAttribute(list: Part[]): THREE.InstancedBufferAttribute {
 }
 
 /** Which faces are broken, and the corners knocked off them: shared by the picture and its shadow. */
+const BREAK_BITS = /* glsl */ `
+vec3 breakP(float b) { return mod(floor(vec3(b, b / 4.0, b / 16.0)), 2.0); }
+vec3 breakN(float b) { return mod(floor(vec3(b / 2.0, b / 8.0, b / 32.0)), 2.0); }
+`;
 const JAG_HEAD = /* glsl */ `
 attribute float aBreak;
-flat varying vec3 vBreakP;
-flat varying vec3 vBreakN;
-`;
+${BREAK_BITS}`;
 const JAG_BODY = /* glsl */ `
-{
-  vBreakP = mod(floor(vec3(aBreak, aBreak / 4.0, aBreak / 16.0)), 2.0);
-  vBreakN = mod(floor(vec3(aBreak / 2.0, aBreak / 8.0, aBreak / 32.0)), 2.0);
-  if (aBreak > 0.5) {
-    // Every corner of a broken face stands a different way in. The bevel's vertices at one corner move as one.
-    vec3 js = sign(position);
-    vec3 jr = fract(sin(vec3(dot(js, vec3(2.7, 5.1, 9.3)), dot(js, vec3(8.3, 3.7, 1.9)), dot(js, vec3(4.1, 9.7, 6.1))) + aSurf.w * 91.7) * 43758.5453);
-    vec3 jon = mix(vBreakN, vBreakP, step(0.0, js));
-    transformed -= js * jon * jr * min(aSurf.xyz * 0.6, vec3(0.17));
-  }
+if (aBreak > 0.5) {
+  // Every corner of a broken face stands a different way in. The bevel's vertices at one corner move as one.
+  vec3 js = sign(position);
+  vec3 jr = fract(sin(vec3(dot(js, vec3(2.7, 5.1, 9.3)), dot(js, vec3(8.3, 3.7, 1.9)), dot(js, vec3(4.1, 9.7, 6.1))) + aSurf.w * 91.7) * 43758.5453);
+  vec3 jon = mix(breakN(aBreak), breakP(aBreak), step(0.0, js));
+  transformed -= js * jon * jr * min(aSurf.xyz * 0.6, vec3(0.17));
 }
 `;
 
 const VERT_HEAD = /* glsl */ `
 attribute vec4 aSurf;
-flat varying vec3 vAxisX;
-flat varying vec3 vAxisY;
+flat varying float vBreak;
 varying vec3 vSurfPos;
 flat varying vec4 vSurf;
 varying vec2 vSurfW;
@@ -105,6 +102,7 @@ varying vec2 vSurfW;
 const VERT_BODY = /* glsl */ `
 vSurfPos = position;
 vSurf = aSurf;
+vBreak = aBreak;
 {
   #ifdef USE_INSTANCING
     mat4 surfM = modelMatrix * instanceMatrix;
@@ -112,9 +110,6 @@ vSurf = aSurf;
     mat4 surfM = modelMatrix;
   #endif
   // World height (dust low on the wall) and how far down the slope a roof tile fragment sits.
-  mat3 surfV = mat3(viewMatrix) * mat3(surfM);
-  vAxisX = surfV[0];
-  vAxisY = surfV[1];
   vSurfW = vec2((surfM * vec4(position, 1.0)).y, -sign(surfM[2].y) * position.z / max(aSurf.z, 0.001));
 }
 `;
@@ -126,10 +121,8 @@ const FRAG_HEAD = /* glsl */ `
 #define TILE_BARRELS ${TILE_BARRELS.toFixed(1)}
 uniform highp sampler2DArray uFracture;
 uniform float uDrawing;
-flat varying vec3 vBreakP;
-flat varying vec3 vBreakN;
-flat varying vec3 vAxisX;
-flat varying vec3 vAxisY;
+flat varying float vBreak;
+${BREAK_BITS}
 varying vec3 vSurfPos;
 flat varying vec4 vSurf;
 varying vec2 vSurfW;
@@ -163,7 +156,7 @@ vec3 surfSort(vec3 h, vec3 v) {
 `;
 
 const FRAG_BODY = /* glsl */ `
-// Relief of a broken face, in the part's own space: tilts the normal further down.
+// Relief of a broken face, as seen by the camera: tilts the normal further down.
 vec3 surfBump = vec3(0.0);
 {
   float sKind = floor(vSurf.w + 0.001);
@@ -247,16 +240,20 @@ vec3 surfBump = vec3(0.0);
       sDet *= 1.0 + (g - 0.5) * 0.14 * sFine;
       sDet *= 1.0 + (surfFade(vec3(q.x * 0.9, q.y * 9.0, q.z * 9.0) + sSeed * 5.0, sMid) - 0.5) * 0.07 * sMid;
     }
-    if (vBreakP.x + vBreakP.y + vBreakP.z + vBreakN.x + vBreakN.y + vBreakN.z > 0.5) {
+    vec3 sVx = dFdx(vViewPosition);
+    vec3 sVy = dFdy(vViewPosition);
+    if (vBreak > 0.5) {
       // Something was torn off this piece: past a ragged line back from each broken face it shows its inside.
-      vec3 bD = min(mix(vec3(9.0), sH - sP, vBreakP), mix(vec3(9.0), sH + sP, vBreakN));
+      vec3 bD = min(mix(vec3(9.0), sH - sP, breakP(vBreak)), mix(vec3(9.0), sH + sP, breakN(vBreak)));
       float bNear = min(bD.x, min(bD.y, bD.z));
       if (bNear < 0.24) {
         float bLayer = sKind < 1.5 ? 0.0 : sKind < 2.5 ? 1.0 : sKind < 3.5 ? 2.0 : 3.0;
         bool bX = sD.x < sD.y && sD.x < sD.z;
         bool bY = !bX && sD.y < sD.z;
-        #define FACE(v) ((bX ? v.zy : bY ? v.xz : v.xy) / 1.2)
-        vec4 bT = textureGrad(uFracture, vec3(FACE(sP) + vec2(r1, r2), bLayer), FACE(sDx), FACE(sDy));
+        #define FACE(v) (bX ? v.zy : bY ? v.xz : v.xy)
+        vec2 bFx = FACE(sDx);
+        vec2 bFy = FACE(sDy);
+        vec4 bT = textureGrad(uFracture, vec3(FACE(sP) / 1.2 + vec2(r1, r2), bLayer), bFx / 1.2, bFy / 1.2);
         // How far in it goes: up to most of the way through a brick's height, less where the break is shallow.
         float bReach = 0.014 + min(0.17, 0.9 * min(sH.x, min(sH.y, sH.z))) * smoothstep(0.28, 0.8, bT.w * 0.72 + r3 * 0.28);
         float bK = 1.0 - smoothstep(-0.008 - sPx * 0.5, 0.008 + sPx * 0.5, bNear - bReach);
@@ -272,7 +269,9 @@ vec3 surfBump = vec3(0.0);
         float bLip = bK * (1.0 - smoothstep(0.0, 0.03 + sPx, bReach - bNear)) * step(0.02, bNear);
         sDet = mix(sDet, bFresh * (1.0 - 0.42 * bLip), bK);
         vec2 bS = (bT.xy - 0.502) * (sKind > 1.5 && sKind < 2.5 ? 0.8 : 2.8) * bK;
-        surfBump = bX ? vec3(0.0, bS.y, bS.x) : bY ? vec3(bS.x, 0.0, bS.y) : vec3(bS, 0.0);
+        // The same step along the face, turned from the part's own space to the camera's.
+        float bDet = bFx.x * bFy.y - bFx.y * bFy.x;
+        if (abs(bDet) > 1e-12) surfBump = (sVx * (bS.y * bFy.x - bS.x * bFy.y) + sVy * (bS.x * bFx.y - bS.y * bFx.x)) / bDet;
       }
     }
     diffuseColor.rgb *= sDet;
@@ -281,7 +280,7 @@ vec3 surfBump = vec3(0.0);
 `;
 
 const FRAG_NORMAL = /* glsl */ `
-normal = normalize(normal + vAxisX * surfBump.x + vAxisY * surfBump.y + cross(vAxisX, vAxisY) * surfBump.z);
+normal = normalize(normal + surfBump);
 `;
 
 /**
@@ -369,7 +368,7 @@ export function patchSurface(mat: THREE.MeshStandardMaterial, drawing: { value: 
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${FRAG_NORMAL}`);
     if (shade) addInterior(shader, shade);
   };
-  mat.customProgramCacheKey = () => (shade ? 'golf-surface-6-in' : 'golf-surface-6');
+  mat.customProgramCacheKey = () => (shade ? 'golf-surface-7-in' : 'golf-surface-7');
 }
 
 /** The shadow of the same pieces, with the same corners gone: without it a broken face stands in the shade of what it lost. */
@@ -380,7 +379,7 @@ export function surfaceShadow(): THREE.MeshDepthMaterial {
       .replace('#include <common>', `#include <common>\nattribute vec4 aSurf;\n${JAG_HEAD}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${JAG_BODY}`);
   };
-  mat.customProgramCacheKey = () => 'golf-surface-shadow-1';
+  mat.customProgramCacheKey = () => 'golf-surface-shadow-2';
   return mat;
 }
 
