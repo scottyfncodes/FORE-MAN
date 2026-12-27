@@ -177,6 +177,8 @@ let leanVerdict = '';
   page.on('pageerror', (e) => errors.push(String(e)));
   const houses = async (query) => {
     await page.goto(`${BASE}${query}`, { waitUntil: 'networkidle' });
+    // A ?playtest page opens on Classic's title; without it Classic is one link from the front door.
+    if (!query) await page.getByRole('button', { name: 'Classic', exact: true }).tap();
     await page.getByRole('button', { name: 'The Street' }).tap();
     await page.waitForSelector('.dd-rows');
     const rows = await page.locator('.dd-rows button').evaluateAll((b) => b.map((x) => (x.disabled ? '-' : x.querySelector('.dd-row-no').textContent)));
