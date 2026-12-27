@@ -70,7 +70,10 @@ export type Cue =
   | 'fullPull'
   | 'tell'
   | 'clunk'
-  | 'sweet';
+  | 'sweet'
+  | 'crackRun'
+  | 'cup'
+  | 'gallery';
 
 /** Flavour for cues that vary: a charge type or a material. */
 export type Variant = 'small' | 'heavy' | 'directional' | 'shaped' | 'wood' | 'brick' | 'concrete' | 'steel';
@@ -479,6 +482,40 @@ export class AudioEngine {
         this.blip(2637, 0.6, 0.045, 0.03, 'sine');
         this.sub(70, 0.22, 0.34);
         this.sweepNoise(0.22, 0.05, 3000, 9000, 0.25);
+        break;
+      case 'crackRun':
+        // A crack running up a wall: a hard snap, then a string of them, quicker and higher as it goes.
+        this.hit(0.03, 0.5, 2600, 'bandpass', 0, 1.1);
+        this.sub(70, 0.3, 0.3);
+        for (let i = 0; i < 7; i++) this.hit(0.016, 0.34 - i * 0.03, 1700 + i * 420, 'bandpass', 0.05 + 0.3 * (1 - Math.pow(1 - (i + 1) / 8, 1.5)), 2.4);
+        this.grains(0.5, 0.2, 'bandpass', 1200, 3600, 3, 0.08);
+        break;
+      case 'cup':
+        // The ball finding the bottom of the cup: one hollow plastic knock, then it rattles round and stops.
+        {
+          const knock = (at: number, v: number, f: number): void => {
+            this.hit(0.02, 0.3 * v, f * 2.4, 'bandpass', at, 3);
+            this.tone(f, 0.09, 0.3 * v, at, 'sine', f * 0.86);
+            this.tone(f * 2.31, 0.05, 0.11 * v, at, 'triangle');
+          };
+          knock(0, 1, 420);
+          knock(0.11, 0.62, 470);
+          knock(0.185, 0.42, 455);
+          knock(0.235, 0.27, 490);
+          knock(0.27, 0.16, 480);
+        }
+        break;
+      case 'gallery':
+        // A small gallery, clapping: a handful of pairs of hands, none of them together. Strength is how many and how long.
+        {
+          const hands = Math.round(4 + s * 7);
+          const long = 0.9 + s * 1.3;
+          for (let i = 0; i < hands; i++) {
+            const pace = 0.17 + Math.random() * 0.07;
+            const pitch = 900 + Math.random() * 1100;
+            for (let t = Math.random() * 0.25; t < long; t += pace * jit(0.12)) this.hit(0.022, 0.07 * (1 - (t / long) * 0.75), pitch, 'bandpass', t, 1.3);
+          }
+        }
         break;
       case 'ping':
         // Superball off a hard surface: a bright rising ping.

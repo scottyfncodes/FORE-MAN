@@ -1,4 +1,4 @@
-/* Demolition Golf smoke test: a headless iPhone plays the front door with real touches. Drags the
+/* House in One smoke test: a headless iPhone plays it, off the Practice page, with real touches. Drags the
  * mark, pulls and lets go, calls a pull off, reads the house, starts it again, plays a shot out of
  * the book, then brings the house down in one and goes on to the next. Requires `pnpm preview`. */
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -37,6 +37,9 @@ const lawn = [W * 0.5, H * 0.7];
 
 await page.goto(BASE, { waitUntil: 'networkidle' });
 await page.waitForSelector('.dd-play');
+await page.getByRole('button', { name: 'Practice' }).tap();
+await page.getByRole('button', { name: /^House in One/ }).tap();
+await page.waitForSelector('.dd-title .dd-play');
 await page.locator('.dd-play').tap();
 await page.waitForSelector('.dm-clubs');
 await page.waitForTimeout(800);
@@ -94,8 +97,11 @@ await page.getByRole('button', { name: 'All houses' }).tap();
 await page.waitForSelector('.dd-rows');
 await snap('houses');
 if ((await page.locator('.dd-row:not(.locked)').count()) !== 2) fail('two houses should be open');
+// Houses to its title to the Practice page, where the other games are.
 await page.getByRole('button', { name: 'Back' }).tap();
-await page.getByRole('button', { name: 'Dynamite Golf' }).tap();
+await page.waitForSelector('.dd-title');
+await page.getByRole('button', { name: 'Back' }).tap();
+await page.getByRole('button', { name: /^Dynamite Golf/ }).tap();
 await page.waitForFunction(() => /Tee off/.test(document.querySelector('.dd-play')?.textContent ?? ''));
 if (errors.length) fail(`page errors: ${errors.join('; ')}`);
 await browser.close();

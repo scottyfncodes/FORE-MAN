@@ -1,4 +1,6 @@
 import { pickStorage, type StorageLike } from '../game/save';
+import { cardHole, limitOf, newRound, normalizeGolfRound, roundOver, strokesOf, type GolfRound, type RoundId } from './game/course';
+import { COURSES, HOLES, getHole, type CourseId, type HoleDef } from './game/holes';
 import { HOUSES, type HouseDef } from './game/houses';
 import { beats, newDailyRound, newStreetRound, normalizeBest, normalizeRound, over, resultOf, type RoundBest, type RoundKind, type StreetRound } from './game/round';
 import { REWARD, SPECIALS, emptyEconomy, type Economy } from './game/rewards';
@@ -21,7 +23,11 @@ import { CLUBS, type ClubId } from './sim/shot';
  * open houses. Nothing of the Classic campaign is read or changed by it; a v2 save loads with
  * everything it had and a fresh dynamite section.
  *
- * The placed game (demolition) keeps its own section the same way, added in place: a save without
+ * The courses (demolition golf, the front door) keep their own section: rounds under way, the best
+ * card on each course, and the best score on each hole. Added in place: a save without it starts it
+ * fresh, and nothing older is touched.
+ *
+ * House in One, the placed game (demolition), keeps its own section the same way, added in place: a save without
  * one starts it fresh, and nothing else is read or changed by it.
  */
 
@@ -81,6 +87,26 @@ export interface DynamiteSave {
   dailyBest?: RoundBest & { day: string };
 }
 
+/** The best round on a course, with its card. */
+export interface CourseBest {
+  strokes: number;
+  card: number[];
+}
+
+export interface GolfSection {
+  /** Rounds under way, one a course at most. Yesterday's daily is over. */
+  rounds: Partial<Record<RoundId, GolfRound>>;
+  best: Partial<Record<CourseId, CourseBest>>;
+  /** The best daily, kept for its day only. */
+  daily: (CourseBest & { day: string }) | null;
+  /** Fewest strokes a hole has gone down in. */
+  holes: Record<string, number>;
+  /** Holes in one, ever. */
+  aces: number;
+  /** The round last played, where the title picks up. */
+  last: RoundId;
+}
+
 export interface DemolitionRecord {
   /** Fewest shots it has come down in (0 = still up). */
   best: number;
@@ -122,10 +148,11 @@ export interface GolfSave {
   economy: Economy;
   dynamite: DynamiteSave;
   demolition: DemolitionSave;
+  golf: GolfSection;
 }
 
 export function defaultGolfSave(): GolfSave {
-  return { version: GOLF_SAVE_VERSION, levels: {}, daily: {}, coached: false, campaign: { current: (HOUSES[0] as HouseDef).id, reached: 0, houses: {} }, economy: emptyEconomy(), dynamite: { current: (HOUSES[0] as HouseDef).id, reached: 0, houses: {}, rounds: 0, taught: 0 }, demolition: { current: (HOUSES[0] as HouseDef).id, reached: 0, houses: {}, coached: 0 } };
+  return { version: GOLF_SAVE_VERSION, levels: {}, daily: {}, coached: false, campaign: { current: (HOUSES[0] as HouseDef).id, reached: 0, houses: {} }, economy: emptyEconomy(), dynamite: { current: (HOUSES[0] as HouseDef).id, reached: 0, houses: {}, rounds: 0, taught: 0 }, demolition: { current: (HOUSES[0] as HouseDef).id, reached: 0, houses: {}, coached: 0 }, golf: { rounds: {}, best: {}, daily: null, holes: {}, aces: 0, last: 'short' } };
 }
 
 export function emptyHouseRecord(): HouseRecord {
@@ -246,6 +273,42 @@ export function normalizeGolfSave(raw: unknown): GolfSave | null {
     }
     d.current = typeof dem.current === 'string' && HOUSES.some((h, i) => h.id === dem.current && i <= d.reached) ? dem.current : (HOUSES[d.reached] as HouseDef).id;
   }
+  out.golf = normalizeGolfSection(o.golf);
+  return out;
+}
+
+/** The best card on a list of holes, read from a save: one score a hole, or it is dropped. */
+function normalizeCard(v: unknown, holes: readonly string[]): CourseBest | null {
+  const card = v && typeof v === 'object' ? (v as Record<string, unknown>).card : null;
+  if (!Array.isArray(card) || card.length !== holes.length) return null;
+  const clean = card.map((n, i) => Math.max(1, Math.min(limitOf(getHole(holes[i] as string) as HoleDef), Math.floor(num(n)))));
+  return { strokes: clean.reduce((a, b) => a + b, 0), card: clean };
+}
+
+function normalizeGolfSection(raw: unknown): GolfSection {
+  const out = defaultGolfSave().golf;
+  if (!raw || typeof raw !== 'object') return out;
+  const o = raw as Record<string, unknown>;
+  const part = (k: string): Record<string, unknown> => (o[k] && typeof o[k] === 'object' ? (o[k] as Record<string, unknown>) : {});
+  for (const id of [...COURSES.map((c) => c.id), 'daily'] as RoundId[]) {
+    const r = normalizeGolfRound(part('rounds')[id]);
+    if (r && r.id === id && !roundOver(r)) out.rounds[id] = r;
+  }
+  for (const c of COURSES) {
+    const b = normalizeCard(part('best')[c.id], c.holes.map((h) => h.id));
+    if (b) out.best[c.id] = b;
+  }
+  const day = part('daily').day;
+  if (typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    const b = normalizeCard(o.daily, newRound('daily', day).holes);
+    if (b) out.daily = { ...b, day };
+  }
+  for (const h of HOLES) {
+    const n = Math.floor(num(part('holes')[h.id]));
+    if (n > 0) out.holes[h.id] = Math.min(limitOf(h), n);
+  }
+  out.aces = Math.floor(num(o.aces));
+  if (o.last === 'daily' || COURSES.some((c) => c.id === o.last)) out.last = o.last as RoundId;
   return out;
 }
 
@@ -311,6 +374,72 @@ export class GolfStore {
   reset(): void {
     this.data = defaultGolfSave();
     this.save();
+  }
+
+  // ------------------------------------------------------------- courses
+
+  /** The round of this kind under way, if any. Yesterday's daily is over. */
+  golfRound(id: RoundId, day = todayKey()): GolfRound | undefined {
+    const r = this.data.golf.rounds[id];
+    return r && !roundOver(r) && (id !== 'daily' || r.day === day) ? r : undefined;
+  }
+
+  /** A fresh round on the first tee, in place of any under way. */
+  teeOff(id: RoundId, day = todayKey()): GolfRound {
+    const r = newRound(id, id === 'daily' ? day : '');
+    this.data.golf.rounds[id] = r;
+    this.data.golf.last = id;
+    this.save();
+    return r;
+  }
+
+  /**
+   * What the front door offers: the round last played if it is still going, else the first course
+   * with no card in the book yet, else the last one played.
+   */
+  golfNext(): RoundId {
+    const last = this.data.golf.last;
+    if (this.golfRound(last)) return last;
+    const fresh = COURSES.find((c) => !this.data.golf.best[c.id]);
+    return fresh?.id ?? (last === 'daily' ? 'street' : last);
+  }
+
+  golfDaily(day = todayKey()): CourseBest | null {
+    const b = this.data.golf.daily;
+    return b?.day === day ? b : null;
+  }
+
+  /** The best round on a course (or today's best daily). */
+  golfBest(id: RoundId): CourseBest | null {
+    return id === 'daily' ? this.golfDaily() : (this.data.golf.best[id] ?? null);
+  }
+
+  /** The house is down in this many strokes. Returns whether it beats what this hole has gone down in before, and that score (0: never). */
+  holedOut(h: HoleDef, strokes: number): { best: boolean; before: number } {
+    const g = this.data.golf;
+    const before = g.holes[h.id] ?? 0;
+    const best = !before || strokes < before;
+    if (best) g.holes[h.id] = strokes;
+    if (strokes === 1) g.aces++;
+    this.save();
+    return { best, before };
+  }
+
+  /** The hole goes on the round's card. When it was the last, the round leaves the save and its card is kept if it is the best: returns that. */
+  cardGolf(r: GolfRound, strokes: number, up: boolean): { over: boolean; best: boolean; before: CourseBest | null } {
+    cardHole(r, strokes, up);
+    const over = roundOver(r);
+    const before = r.id === 'daily' ? this.golfDaily(r.day) : (this.data.golf.best[r.id] ?? null);
+    let best = false;
+    if (over) {
+      const card: CourseBest = { strokes: strokesOf(r), card: r.card.map((s) => s.strokes) };
+      best = !before || card.strokes < before.strokes;
+      if (best && r.id === 'daily') this.data.golf.daily = { ...card, day: r.day };
+      else if (best) this.data.golf.best[r.id as CourseId] = card;
+      delete this.data.golf.rounds[r.id];
+    }
+    this.save();
+    return { over, best, before };
   }
 
   // ------------------------------------------------------------ campaign

@@ -7,6 +7,9 @@ const BASE = process.env.SMOKE_URL ?? 'http://localhost:4173/FORE-MAN/';
 const fail = (m) => { console.error(`FAIL: ${m}`); process.exitCode = 1; };
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 
+/** Longest wait for a shot to play out. It is some 270 drawn frames on a big house, and a slow CI runner has needed over three minutes for them. */
+const SETTLE = 480_000;
+
 async function open(house) {
   const ctx = await browser.newContext({ ...devices['iPhone 13'], deviceScaleFactor: 1 });
   const page = await ctx.newPage();
@@ -14,7 +17,7 @@ async function open(house) {
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.addInitScript((id) => localStorage.setItem('demo-day:golf', JSON.stringify({ version: 3, levels: {}, daily: {}, coached: true, campaign: { current: id, reached: 9, houses: {} } })), house);
   await page.goto(BASE, { waitUntil: 'networkidle' });
-  // The front door is Demolition Golf now: this run is about Classic.
+  // The front door is the courses: this run is about Classic, on the practice ground.
   await page.evaluate(() => window.__demoDay.go('classic-golf'));
   await page.locator('.dd-play').tap();
   await page.waitForFunction(() => window.__golf);
@@ -93,9 +96,9 @@ async function open(house) {
   const whiff = async () => {
     // A shot is taken once the camera is home; then only until the shot is over, so the caddie's
     // after-shot line is still up when it is read.
-    await g.page.waitForFunction(() => (window.__golf.session.phase === 'aim' && (window.__golf.session.completed || window.__golf.session.failed || window.__golf.show.atTee)), null, { timeout: 180_000 });
+    await g.page.waitForFunction(() => (window.__golf.session.phase === 'aim' && (window.__golf.session.completed || window.__golf.session.failed || window.__golf.show.atTee)), null, { timeout: SETTLE });
     await g.page.evaluate(() => { window.__golf.aimAt(0, 0.12, 5, 0.15); window.__golf.fire(); });
-    await g.page.waitForFunction(() => window.__golf.session.phase === 'aim', null, { timeout: 180_000 });
+    await g.page.waitForFunction(() => window.__golf.session.phase === 'aim', null, { timeout: SETTLE });
   };
   await whiff();
   if ((await g.page.evaluate(() => window.__golf.caddie.stuck)) !== 1) fail('one whiff: not counted');
@@ -123,7 +126,7 @@ async function open(house) {
 {
   const g = await open('h8');
   await g.page.evaluate(() => { window.__golf.aimAt(-6.6214, 0.7128, -0.02, 0.9); window.__golf.fire(); });
-  await g.page.waitForFunction(() => (window.__golf.session.phase === 'aim' && (window.__golf.session.completed || window.__golf.session.failed || window.__golf.show.atTee)), null, { timeout: 180_000 });
+  await g.page.waitForFunction(() => (window.__golf.session.phase === 'aim' && (window.__golf.session.completed || window.__golf.session.failed || window.__golf.show.atTee)), null, { timeout: SETTLE });
   await g.page.waitForFunction(() => window.__golf.caddie.ready, null, { timeout: 120_000 });
   await g.page.waitForTimeout(2500);
   /** Where a world point is on the screen. */

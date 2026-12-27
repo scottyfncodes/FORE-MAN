@@ -3,7 +3,27 @@
 The game was called FOREMAN until December 2026, when it became FORE MAN. Where these notes
 say FOREMAN they describe that time, and the file keeps its old name so links to it hold.
 
-## Where the game is now
+## Demolition golf (late December 2026)
+
+The front door is golf now: a hole is a house, a swing is a stroke, the hole is over when the
+whole house is down. Dynamite Golf and Classic moved to the practice ground as they were.
+
+- **Why the whole house.** "How much roof" needed explaining on every house. "Is it down" does
+  not, and it makes strokes the only number that matters.
+- **Why a tipping point (40% standing).** Chasing the last brick is the worst part of any
+  demolition game. Past the tipping point the rest lets go, so a hole ends on its biggest moment.
+- **Why bracing.** With support alone, a wall standing on the ground stays up whatever happens
+  round it, and a house came down only by being chipped away. Reading walls as panels held by their
+  corners gives the player something to plan: which wall, which corner, in what order. It is worked
+  out from part states only, so the forecast, the caddie and the simulation cannot disagree.
+- **What strength does.** Raising `strength` can make a house easier: heavier loads snap things
+  sooner once a wall goes. `brace` is the dial that makes a hole harder or easier; each hole has its own.
+- **Why the putting line.** A percentage bar says how far; a ball rolling to a cup says what for.
+  The threshold is the cup, so it never needs a number.
+- **Par** is the average of a skilled bot (`scripts/golf/golfers.ts`). It has not been checked
+  against a group of real players yet.
+
+## Where the game was before the courses
 
 The game is the golf shot knocking down brick houses (`src/golf`). An experiment that
 replaced the houses with bare structures and a load solver (`src/foreman`, "Frame Jobs")

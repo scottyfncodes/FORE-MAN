@@ -35,7 +35,7 @@ async function open(query) {
   }, [OWN_SAVE, JSON.stringify({ version: 3, levels: {}, daily: {}, coached: true, campaign: { current: 'h6', reached: 9, houses: {} } })]);
   await page.goto(`${BASE}${query}`, { waitUntil: 'networkidle' });
   const start = async () => {
-    // The front door is Demolition Golf now: this run is about Classic (a ?playtest page opens there anyway).
+    // The front door is the courses: this run is about Classic, on the practice ground (a ?playtest page opens there anyway).
     await page.evaluate(() => window.__demoDay.go('classic-golf'));
     await page.locator('.dd-play').tap();
     await page.waitForFunction(() => window.__golf && window.__golf.caddie.ready, null, { timeout: 120_000 });
@@ -52,7 +52,7 @@ async function open(query) {
   };
   const shoot = async () => {
     await page.evaluate(() => window.__golf.fire());
-    await page.waitForFunction(() => (window.__golf.session.phase === 'aim' && (window.__golf.session.completed || window.__golf.session.failed || window.__golf.show.atTee)), null, { timeout: 180_000 });
+    await page.waitForFunction(() => (window.__golf.session.phase === 'aim' && (window.__golf.session.completed || window.__golf.session.failed || window.__golf.show.atTee)), null, { timeout: 480_000 });
   };
   const storage = () => page.evaluate(() => {
     const all = (s) => Object.fromEntries(Array.from({ length: s.length }, (_, i) => [s.key(i), s.getItem(s.key(i))]));
@@ -177,8 +177,8 @@ let leanVerdict = '';
   page.on('pageerror', (e) => errors.push(String(e)));
   const houses = async (query) => {
     await page.goto(`${BASE}${query}`, { waitUntil: 'networkidle' });
-    // A ?playtest page opens on Classic's title; without it Classic is one link from the front door.
-    if (!query) await page.getByRole('button', { name: 'Classic', exact: true }).tap();
+    // Without ?playtest the front door is the courses, and Classic is on the practice ground.
+    if (!query) await page.evaluate(() => window.__demoDay.go('classic-golf'));
     await page.getByRole('button', { name: 'The Street' }).tap();
     await page.waitForSelector('.dd-rows');
     const rows = await page.locator('.dd-rows button').evaluateAll((b) => b.map((x) => (x.disabled ? '-' : x.querySelector('.dd-row-no').textContent)));

@@ -1,0 +1,23 @@
+{
+  "s1": [{"ball":"standard","yaw":-8.961310047887103,"pitch":11.835130372525327,"power":1,"strike":0},{"ball":"standard","yaw":9.648045316098157,"pitch":13.252348127190544,"power":1,"strike":0}],
+  "s2": [{"ball":"standard","yaw":-8.961310047887103,"pitch":11.835130372525327,"power":1,"strike":0}],
+  "s3": [{"ball":"standard","yaw":-8.961310047887103,"pitch":11.835130372525327,"power":1,"strike":0},{"ball":"standard","yaw":9.648045316098157,"pitch":9.55537836620124,"power":1,"strike":0}],
+  "t1": [{"ball":"standard","yaw":-8.961310047887103,"pitch":11.835130372525327,"power":1,"strike":0},{"ball":"standard","yaw":-3.148096099562758,"pitch":9.506766355803393,"power":1,"strike":0}],
+  "t2": [{"ball":"standard","yaw":-0.22036729612316186,"pitch":11.761832390997824,"power":1,"strike":0},{"ball":"standard","yaw":-4.617711972493939,"pitch":11.781011336323445,"power":1,"strike":0}],
+  "t3": [{"ball":"standard","yaw":-8.961310047887103,"pitch":11.835130372525327,"power":1,"strike":0},{"ball":"standard","yaw":12.094757077012101,"pitch":9.79392627606967,"power":1,"strike":0}],
+  "t4": [{"ball":"standard","yaw":0.4695652257534237,"pitch":11.762047411276853,"power":1,"strike":0}],
+  "t5": [{"ball":"standard","yaw":11.771940518154967,"pitch":13.375225573623993,"power":1,"strike":0},{"ball":"standard","yaw":-11.52359724042656,"pitch":13.962097809265742,"power":1,"strike":0}],
+  "t6": [{"ball":"standard","yaw":7.13073435809836,"pitch":12.712880876053987,"power":1,"strike":0}],
+  "t7": [{"ball":"standard","yaw":-9.031491678706224,"pitch":10.727449751396762,"power":1,"strike":0},{"ball":"standard","yaw":13.637348299858582,"pitch":9.85909125385615,"power":1,"strike":0}],
+  "t8": [{"ball":"standard","yaw":-2.254268057792216,"pitch":13.973395142754725,"power":1,"strike":0},{"ball":"standard","yaw":-11.697206139197267,"pitch":14.069069921305072,"power":1,"strike":0}],
+  "t9": [{"ball":"standard","yaw":15.010406783116968,"pitch":11.894911514661999,"power":1,"strike":0}],
+  "b1": [{"ball":"standard","yaw":-13.351987883506363,"pitch":13.063545094536948,"power":1,"strike":0},{"ball":"standard","yaw":11.974463315558607,"pitch":9.559063848556889,"power":1,"strike":0}],
+  "b2": [{"ball":"standard","yaw":4.232969924419129,"pitch":13.249106200051301,"power":1,"strike":0}],
+  "b3": [{"ball":"standard","yaw":-14.823007485989805,"pitch":13.411828824326676,"power":1,"strike":0}],
+  "b4": [{"ball":"standard","yaw":-5.0576030245574275,"pitch":12.51893173722192,"power":1,"strike":0},{"ball":"standard","yaw":11.92491301477902,"pitch":9.910705236374724,"power":1,"strike":0}],
+  "b5": [{"ball":"standard","yaw":-16.727312618944982,"pitch":14.023881156977495,"power":1,"strike":0},{"ball":"standard","yaw":12.107090629748196,"pitch":13.93045757435857,"power":1,"strike":0}],
+  "b6": [{"ball":"standard","yaw":0.34597929792420135,"pitch":11.817085038012465,"power":1,"strike":0},{"ball":"standard","yaw":17.910538321490378,"pitch":10.989164256624917,"power":1,"strike":0},{"ball":"standard","yaw":18.186155314138194,"pitch":13.865365077947445,"power":1,"strike":0}],
+  "b7": [{"ball":"standard","yaw":5.536983617546798,"pitch":14.751955943577286,"power":1,"strike":0},{"ball":"standard","yaw":-6.887209626738935,"pitch":14.785641235181629,"power":1,"strike":0}],
+  "b8": [{"ball":"standard","yaw":8.254000791221557,"pitch":10.50206682486214,"power":1,"strike":0},{"ball":"standard","yaw":8.196864543150957,"pitch":13.582704472864407,"power":1,"strike":0}],
+  "b9": [{"ball":"standard","yaw":1.522045904848615,"pitch":11.875198899667794,"power":1,"strike":0},{"ball":"standard","yaw":16.43142714228562,"pitch":12.562962917670575,"power":1,"strike":0}]
+}

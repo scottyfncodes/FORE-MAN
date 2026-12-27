@@ -47,7 +47,7 @@ async function main() {
   await page.waitForTimeout(2500);
   await snap(page, 'title');
 
-  // The front door is Demolition Golf now: this run is about Classic.
+  // The front door is the courses: this run is about Classic, on the practice ground.
   await page.evaluate(() => window.__demoDay.go('classic-golf'));
   await page.locator('.dd-play').click();
   await page.waitForSelector('.golf-play');
@@ -126,7 +126,7 @@ async function main() {
   await page.reload({ waitUntil: 'networkidle' });
   await page.waitForTimeout(2000);
   await snap(page, 'title-after');
-  // The front door is Demolition Golf now: this run is about Classic.
+  // The front door is the courses: this run is about Classic, on the practice ground.
   await page.evaluate(() => window.__demoDay.go('classic-golf'));
   await page.locator('.dd-play').click();
   await page.waitForTimeout(1500);

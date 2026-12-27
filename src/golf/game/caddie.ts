@@ -1,5 +1,5 @@
 import { PartState } from '../sim/parts';
-import type { World } from '../sim/world';
+import { isStructure, type World } from '../sim/world';
 import type { CaddieSpot, InspectView } from './solve';
 
 /**
@@ -277,4 +277,57 @@ export function leanWords(l: Lean): string {
   const across = !l.across ? '' : sideWall ? (l.across < 0 ? 'nearer the front' : 'further back') : l.across < 0 ? 'further left' : 'further right';
   if (!side && !across) return 'You are close.';
   return `Try ${[side, across].filter(Boolean).join(', and ')}.`;
+}
+
+// ------------------------------------------------------------------ golf holes
+
+/** Share of what is still standing (by weight) that a full shot at the spot is forecast to bring down. */
+export function takes(world: World, spot: CaddieSpot): number {
+  const f = world.cachedForecast(spot.patch) ?? world.forecast(spot.patch);
+  const weigh = (ids: Iterable<number>): number => {
+    let n = 0;
+    for (const id of ids) if (isStructure(world.parts[id]!)) n += world.parts[id]!.weight;
+    return n;
+  };
+  const up = weigh(world.parts.filter((p) => p.state === PartState.Intact).map((p) => p.id));
+  return up > 0 ? weigh(new Set([...spot.patch, ...f.parts])) / up : 0;
+}
+
+/** What is weak about a spot: the thing the shot is really aimed at. */
+export type Weakness = 'gas' | 'crack' | 'corner' | 'wall';
+
+export function weakness(world: World, spot: CaddieSpot): Weakness {
+  const hit = [spot.struck, ...spot.patch].map((id) => world.parts[id]!);
+  if (hit.some((p) => p.volatile)) return 'gas';
+  if (hit.some((p) => p.fault !== undefined && p.state === PartState.Intact)) return 'crack';
+  return caddieArea(world, spot).corner ? 'corner' : 'wall';
+}
+
+const WHY: Record<Weakness, string> = {
+  gas: 'There is a full bottle there, and it takes whatever is next to it.',
+  crack: 'There is a crack there. Break it anywhere and the whole line goes.',
+  corner: 'Two walls hold each other up at that corner. Take it and neither has a friend.',
+  wall: 'That stretch is holding up more than its share.',
+};
+
+/** Which way to allow for the wind, in a few words, or nothing in still air. */
+export function windAdvice(wind: { x: number; z: number }): string {
+  if (Math.abs(wind.x) < 0.5) return '';
+  return `Aim ${wind.x > 0 ? 'left' : 'right'} of it and let the wind bring it back.`;
+}
+
+/**
+ * The caddie on a golf hole, asked for and never volunteered. On the Short Course the spot is lit
+ * and he says how much could go with it; past it he says where to look, why, and what the wind is
+ * doing, and the shot is the player's to find.
+ */
+export function holeLine(world: World, spot: CaddieSpot | undefined, points: boolean): string {
+  if (!spot) return 'Nothing in particular is asking for it. Hit something low and see what moves.';
+  const why = WHY[weakness(world, spot)];
+  if (points) {
+    const share = takes(world, spot);
+    const much = share > 0.7 ? 'That could be the lot.' : share > 0.4 ? 'Half the house could go with it.' : share > 0.2 ? 'A good piece of the house goes with it.' : 'It opens her up for the next one.';
+    return `Hit the yellow. ${why} ${much}`;
+  }
+  return [`Look ${areaWords(caddieArea(world, spot))}.`, why, windAdvice(world.wind)].filter(Boolean).join(' ');
 }

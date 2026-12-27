@@ -91,6 +91,8 @@ export interface Part {
   room?: string;
   /** Goes off when it breaks or lands hard: blast radius in metres (gas bottles). */
   volatile?: number;
+  /** The crack line it lies on (HouseSpec.faults), if any: break one piece of a line and the whole line unzips. */
+  fault?: number;
   /** Points when broken or knocked loose (from the material unless set). */
   points: number;
   /** Supports pick these up during building (filled by the builder). */

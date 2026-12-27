@@ -1,7 +1,7 @@
 {
   "name": "FORE MAN",
   "short_name": "FORE MAN",
-  "description": "Demolition Golf: pick the spot, pull back, and bring the whole house down in as few shots as you can.",
+  "description": "Demolition golf: every house is a hole, every swing is a stroke, and it is over when the whole house is down.",
   "id": "demo-day",
   "start_url": "./",
   "scope": "./",

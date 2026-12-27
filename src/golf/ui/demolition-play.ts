@@ -708,7 +708,7 @@ export function demolitionPlayScreen(app: App, params: Record<string, string>): 
         h('button', { class: 'btn primary', text: 'Resume', onClick: () => s.close() }),
         h('button', { class: 'btn ghost', text: 'Start this house again', onClick: () => leave(restart) }),
         h('button', { class: 'btn ghost', text: 'All houses', onClick: () => leave(() => app.go('demolition-houses')) }),
-        h('button', { class: 'btn ghost', text: 'Home', onClick: () => leave(() => app.go('title')) }),
+        h('button', { class: 'btn ghost', text: 'Home', onClick: () => leave(() => app.go('house-in-one')) }),
       ),
     );
     const s = sheet(body, () => {

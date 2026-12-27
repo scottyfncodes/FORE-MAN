@@ -3,11 +3,13 @@ import { h } from '../../ui/dom';
 import { ICON } from '../../ui/icons';
 import { sheet } from '../../ui/screens/common';
 import { isCancel, pullFrom } from '../game/controls';
+import { holeInPlay, roundToPar, scoreName, untouched, type GolfRound, type RoundId } from '../game/course';
+import { TIPPING, courseOf, getCourse, getHole, holeLevel, type HoleDef } from '../game/holes';
 import { HOUSES, getHouse, hiddenBalls, houseLevel, houseStars, roofJob, teaches, type HouseDef } from '../game/houses';
 import { TEMPO, pulseAt, strikeAt } from '../game/tempo';
 import { TAG_LABEL, TAG_ORDER, type ShotTag, type Tier } from '../game/quality';
 import { SPECIALS, stash, type SpecialId } from '../game/rewards';
-import { ESCALATE_AFTER, EXPLAIN_NOTHING, aimFace, caddieArea, explainLine, judgeLine, lean, pointLine, pointLit, surest, type CaddieMode, type Judged } from '../game/caddie';
+import { ESCALATE_AFTER, EXPLAIN_NOTHING, aimFace, caddieArea, explainLine, holeLine, judgeLine, lean, pointLine, pointLit, surest, type CaddieMode, type Judged } from '../game/caddie';
 import { impactView, inspectNote, inspectSteps, pickTarget, reachableWeakPointsSteps, shotAt, type AimedShot, type CaddieSpot, type InspectView } from '../game/solve';
 import { moodFor } from '../../foreman/render/mood';
 import { GolfRenderer, type CollapseView, type Inspection, type ViewState } from '../render/scene';
@@ -19,18 +21,21 @@ import { PartState, type Part } from '../sim/parts';
 import { SCORING, Session, type ShotReport } from '../sim/session';
 import { STRIKE, strikeEffect } from '../sim/strike';
 import { DT, World, isRoofSection, type ShotMods, type SimEvent } from '../sim/world';
+import { fmtPar, sayPar } from '../game/round';
+import { bigScore, golfCard, said } from './card';
+import { createPutt, puttLine, rollOf, teeSign, type Putt } from './hole-hud';
 import { createJuice, starRow } from './hud';
 import { GICON, ballSwatch } from './icons';
 import { at, playtestFlags, playtestLog, summarize, type HouseSummary } from './playtest';
 
 /**
- * The play screen for every mode: a campaign house (PLAY), the Daily Demo,
- * the sandbox and the challenges. Press anywhere and pull back to aim and
+ * The play screen for every mode: a hole of golf (a round, or a hole on its
+ * own), a Classic house, the Daily Demo, the sandbox and the challenges. Press anywhere and pull back to aim and
  * set power; let go to shoot. Everything that changes the game goes through
  * Session; this file reads it, draws the HUD and plays the feedback.
  */
 
-type Kind = 'house' | 'daily' | 'sandbox' | 'challenge';
+type Kind = 'hole' | 'house' | 'daily' | 'sandbox' | 'challenge';
 
 const POWERUP_ORDER: PowerUpId[] = ['drive', 'ricochet', 'precision', 'golfers'];
 /** Most sounds started in one frame: a collapse should rumble, not machine-gun. */
@@ -95,12 +100,20 @@ const fmt = (n: number): string => Math.round(n).toLocaleString('en-US');
 export function golfPlayScreen(app: App, params: Record<string, string>): ScreenInstance {
   const store = app.golf;
   const econ = store.data.economy;
+  // Golf: the hole a round is on, or one hole by itself.
+  const roundId: RoundId | null = params.course === 'daily' || getCourse(params.course ?? '') ? (params.course as RoundId) : null;
+  const round: GolfRound | null = roundId ? (store.golfRound(roundId) ?? store.teeOff(roundId)) : null;
+  const hole: HoleDef | undefined = round ? holeInPlay(round) : getHole(params.hole ?? '');
+  const course = hole ? courseOf(hole.id) : undefined;
+  const holeNo = !hole ? 0 : round ? round.card.length + 1 : course!.holes.indexOf(hole) + 1;
   const asked = getHouse(params.id ?? '');
   // A house that is not open yet sends the player to the one they are on.
-  const houseDef: HouseDef | undefined = asked ? (store.houseOpen(asked.id) ? asked : store.currentHouse) : params.id ? undefined : store.currentHouse;
-  const id = houseDef?.id ?? params.id ?? 'sandbox';
-  const kind: Kind = houseDef ? 'house' : id.startsWith('daily-') ? 'daily' : id === 'sandbox' ? 'sandbox' : 'challenge';
-  const level = houseDef ? houseLevel(houseDef) : levelFor(id);
+  const houseDef: HouseDef | undefined = hole ? undefined : asked ? (store.houseOpen(asked.id) ? asked : store.currentHouse) : params.id ? undefined : store.currentHouse;
+  const id = hole?.id ?? houseDef?.id ?? params.id ?? 'sandbox';
+  const kind: Kind = hole ? 'hole' : houseDef ? 'house' : id.startsWith('daily-') ? 'daily' : id === 'sandbox' ? 'sandbox' : 'challenge';
+  const level = hole ? holeLevel(hole) : houseDef ? houseLevel(houseDef) : levelFor(id);
+  /** A house with one job and one goal (a hole, a Classic house): no score tags, the structure is the story. */
+  const job = kind === 'house' || kind === 'hole';
   const houseRec = houseDef ? store.houseRec(houseDef.id) : null;
   if (houseDef) store.enterHouse(houseDef);
   /**
@@ -108,9 +121,17 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
    * caddie that counts. Past them the guide shows only the first stretch, Inspect shows only the
    * load, and nobody says how much will fall. Other modes keep the full guide.
    */
-  const teach = !houseDef || teaches(houseDef);
+  const teach = course ? course.teach : !houseDef || teaches(houseDef);
 
   const build = (): Session => {
+    if (hole) {
+      // A round picks the house up as it was left, with the strokes already on it.
+      const world = new World(level.house, level.yard, 7);
+      if (round?.damage) world.restore(round.damage);
+      const s = new Session(level, 7, { world, fastResolve: true });
+      s.shotsUsed = round?.strokes ?? 0;
+      return s;
+    }
     if (houseDef) {
       // Every attempt starts on a fresh house: it is a puzzle, not a renovation.
       const world = new World(level.house, level.yard, 7);
@@ -120,13 +141,13 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     return new Session(level, 7, { fastResolve: true });
   };
   let session = build();
-  if (kind !== 'house') store.started(level);
+  if (!job) store.started(level);
   /** Bricks hiding a special ball (same bricks every visit). */
   const hidden = houseDef ? hiddenBalls(houseDef, session.world.parts) : new Map<number, SpecialId>();
 
   const lowPower = (navigator.hardwareConcurrency ?? 8) <= 4;
   const canvas = h('canvas', { class: 'golf-canvas', 'aria-label': 'The house and the tee. Touch where to hit, pull back for power, let go to shoot.' });
-  const renderer = new GolfRenderer(canvas, session.world, { lowPower, reducedMotion: app.reducedMotion, mood: moodFor(houseDef?.id ?? '') });
+  const renderer = new GolfRenderer(canvas, session.world, { lowPower, reducedMotion: app.reducedMotion, mood: hole ? hole.mood : moodFor(houseDef?.id ?? '') });
 
   // What the ball is aimed at (set by touch) and how hard (set by the pull).
   const aim = { target: { x: -1.5, y: 1.5, z: 0.02 }, pull: 0.7 };
@@ -156,7 +177,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   /** The caddie's spot: lit only when the player asks, until the next shot (only where the caddie points). */
   let weak: number[] = [];
   /** How much the caddie gives away here: the house sets it (points, explains, or judges); elsewhere it points. */
-  const caddieMode: CaddieMode = houseDef?.caddie ?? 'point';
+  const caddieMode: CaddieMode = course?.caddie ?? houseDef?.caddie ?? 'point';
   /** The caddie's search of the house as it stands (see searchedFor), done in the background once it is still, so an answer is ready when asked. */
   let caddieFound: { rev: number; mods: ShotMods; spots: CaddieSpot[] } | null = null;
   let caddieSearch: { rev: number; mods: ShotMods; job: Generator<void, CaddieSpot[], void> } | null = null;
@@ -222,6 +243,12 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   let finale = false;
   let finaleAt = 0;
   let finaleDone: (() => void) | null = null;
+  /** The putt running at the cup while the house comes down (golf). */
+  let putt: Putt | null = null;
+  /** The screen has gone: what was still to be said about the hole goes unsaid. */
+  let left = false;
+  /** What was left standing after each stroke played on this visit to the hole. */
+  let lies: number[] = [];
 
   // ---------------------------------------------------------------- HUD
 
@@ -254,8 +281,10 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   const objBar = h('div', { class: 'dd-obj-bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100' }, objFill);
   /** A house's roof, one segment per section: dark when down, outlined when the job needs it. */
   const roofBar = h('div', { class: 'dd-roof-bar', role: 'progressbar', 'aria-valuemin': '0' });
+  /** A hole's progress: a ball on its way to the cup. */
+  const line = puttLine();
   const hint = h('p', { class: 'dd-hint' });
-  const card = h('div', { class: 'dd-card' }, titleEl, h('div', { class: 'dd-obj' }, objText, objCount), kind === 'house' ? roofBar : objBar, hint);
+  const card = h('div', { class: 'dd-card' }, titleEl, h('div', { class: 'dd-obj' }, objText, objCount), kind === 'hole' ? line.el : kind === 'house' ? roofBar : objBar, hint);
   const top = h('header', { class: 'dd-top' }, pauseBtn, card, tools);
 
   // The inspection key: what the colours mean, and what could fall from the spot being aimed at.
@@ -277,13 +306,13 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
 
   // Hidden balls: a slot each, filled in as they are found. What they are stays a surprise.
   const finds = h('div', { class: `dd-finds${kind === 'house' ? '' : ' hidden'}`, role: 'status' });
-  const scoreEl = h('div', { class: `dd-score${kind === 'house' || kind === 'sandbox' ? ' hidden' : ''}` });
+  const scoreEl = h('div', { class: `dd-score${job || kind === 'sandbox' ? ' hidden' : ''}` });
   const tray = h('div', { class: 'dd-tray', role: 'radiogroup', 'aria-label': 'Ball' });
   const puRow = h('div', { class: 'dd-powerups' });
   const caption = h('p', { class: 'dd-caption', 'aria-live': 'polite' });
   // Screen readers and switch controls have no thumb to pull: this shoots at the current aim.
   const fireBtn = h('button', { class: 'dd-sr', text: 'Shoot', onClick: () => fire() });
-  const bottom = h('div', { class: 'dd-bottom' }, caption, legend, finds, scoreEl, h('div', { class: 'dd-tray-row' }, tray, puRow), fireBtn);
+  const bottom = h('div', { class: 'dd-bottom' }, caption, legend, finds, scoreEl, hole ? null : h('div', { class: 'dd-tray-row' }, tray, puRow), fireBtn);
 
   const headline = h('div', { class: 'dd-headline', 'aria-live': 'polite' });
   // The chain counter: climbs while a collapse spreads, one piece at a time.
@@ -552,6 +581,12 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     caddieAsked = null;
     perf.askToAnswer = performance.now() - askedAt;
     caddieBtn.classList.remove('on');
+    if (hole) {
+      if (caddieMode === 'point' && best) weak = pointLit(w, best);
+      say(holeLine(w, best, caddieMode === 'point'), 6500);
+      caddieBtn.classList.toggle('on', weak.length > 0);
+      return;
+    }
     if (caddieMode === 'judge') {
       // Not a shot it would keep: which way the best spot lies from where the ball would cross the
       // face aimed at (a direction, never a place). Not from the thumb: in a wind they are not the same.
@@ -659,6 +694,18 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   const renderCard = (): void => {
     const share = session.world.destruction() * 100;
     const d = share > 0 && share < 10 ? share.toFixed(1) : String(Math.floor(share));
+    if (hole) {
+      const up = session.world.standing();
+      const n = Math.min(session.shotsUsed + (session.phase === 'aim' && !session.completed ? 1 : 0), level.shots);
+      const last = !session.completed && session.shotsUsed >= level.shots - 1;
+      titleEl.replaceChildren(h('span', { class: 'dd-no', text: String(holeNo) }), h('b', { text: hole.name }), h('span', { class: 'dd-down', text: `Par ${hole.par}` }));
+      const thru = round?.card.length && !last && !session.completed && !session.failed ? h('span', { class: 'gh-thru', 'aria-label': `${sayPar(roundToPar(round))} for the round` }, fmtPar(roundToPar(round))) : null;
+      objText.replaceChildren(h('b', { class: `gh-stroke${last ? ' last' : ''}`, text: last ? 'Last stroke' : `Stroke ${Math.max(1, n)}` }), ...(thru ? [thru] : []));
+      objCount.replaceChildren(...(session.completed ? ['Down'] : [`${Math.ceil(up * 100)}%`, h('span', { class: 'gh-standing', text: ' standing' })]));
+      line.roll(up);
+      card.classList.toggle('done', session.completed);
+      return;
+    }
     if (kind === 'house' && houseDef) {
       const left = session.shotsLeft;
       titleEl.replaceChildren(h('span', { class: 'dd-no', text: houseDef.number }), h('b', { text: houseDef.name }), h('span', { class: `dd-down${left <= 1 ? ' last' : ''}` }, `${left} `, h('span', { class: 'dd-down-word', text: `shot${left === 1 ? '' : 's'} ` }), 'left'));
@@ -736,7 +783,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
 
   let drag: { id: number; y0: number; x0: number; armed: boolean } | null = null;
   const blocked = (): boolean =>
-    modal || paused || resultShown || finale || session.phase !== 'aim' || session.shotsLeft <= 0 || (kind === 'house' && (session.completed || session.failed)) || !!collapseView || !renderer.atTee();
+    modal || paused || resultShown || finale || session.phase !== 'aim' || session.shotsLeft <= 0 || (job && (session.completed || session.failed)) || !!collapseView || !renderer.atTee();
 
   /** What is under a screen point (see pickTarget: an opening means the opening). */
   const pick = (sx: number, sy: number): { x: number; y: number; z: number } | null => pickTarget(session.world, renderer.ray(sx, sy));
@@ -973,9 +1020,14 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     caption.classList.remove('show');
     hypeAt = 0;
     booms = 0;
-    if (kind === 'house') {
+    timbers = 0;
+    if (hole && round) {
+      round.strokes = Math.min(session.shotsUsed, level.shots - 1);
+      store.save();
+    }
+    if (job) {
       const last = session.shotsLeft === 0;
-      if (last) { shout('LAST BALL', 'cool'); app.play('heartbeat', 1); }
+      if (last) { shout(hole ? 'LAST STROKE' : 'LAST BALL', 'cool'); app.play('heartbeat', 1); }
       else if (shot.power >= 0.97) rattle();
     }
     keyAim = false;
@@ -1044,6 +1096,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   const HYPE = [25, 60, 120, 200, 320, 480];
   let hypeAt = 0;
   let booms = 0;
+  let timbers = 0;
   let roofShouted = 0;
   const hype = (chain: number): void => {
     while (hypeAt < HYPE.length && chain >= (HYPE[hypeAt] as number)) {
@@ -1233,6 +1286,24 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
             renderer.fx.shake = Math.min(1, renderer.fx.shake + 0.35);
           }
           break;
+        case 'fault':
+          play('crackRun', 1);
+          app.buzz([10, 20, 10, 20, 30]);
+          rattle();
+          if (!calm()) slowmo = Math.max(slowmo, 0.35);
+          break;
+        case 'lean':
+          play('creak', 1);
+          if (!calm()) slowmo = Math.max(slowmo, 0.3);
+          break;
+        case 'topple':
+          play('topple');
+          play('rumble', Math.min(1, e.count / 90));
+          app.buzz([30, 40, 50]);
+          // One word for the first wall of a stroke; the ones it takes with it speak for themselves.
+          if (!finale && e.count > 30 && ++timbers === 1) shout('TIMBER', 'hot');
+          rattle(true);
+          break;
         case 'exit':
           play('bonus');
           break;
@@ -1244,8 +1315,235 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
 
   let roofBefore = 0;
   let shotQuips = 0;
+
+  // --------------------------------------------------------------- a hole
+
+  /** Off the course: to the course's own page, or the front door for the daily round. */
+  const leaveTo = (): void => (roundId === 'daily' ? app.go('title') : app.go('course', { id: course!.id }));
+
+  /** A stroke has come to rest with the house still up: it is marked on the line, kept, and the caddie has a word. */
+  const onStroke = (): void => {
+    if (!hole || session.completed) return;
+    const w = session.world;
+    const before = lies[lies.length - 1] ?? holeStart;
+    const up = w.standing();
+    lies.push(up);
+    line.mark(up);
+    persist();
+    houseVersion++;
+    renderAll();
+    if (session.failed || session.shotsLeft <= 0) return;
+    const took = before - up;
+    const near = rollOf(up) > 0.85;
+    const pick = (lines: string[]): string => lines[shotQuips++ % lines.length] as string;
+    const seq = shotSeq;
+    const rested = performance.now();
+    window.setTimeout(() => {
+      // Not over the top of the caddie, if they have been asked in the meantime.
+      if (seq !== shotSeq || finale || session.completed || askedAt > rested) return;
+      say(
+        near ? pick(['She is leaning on nothing. Finish it.', 'One good push.'])
+          : took > 0.3 ? pick(['That is how you open a house.', 'Now that is a drive.'])
+          : took > 0.12 ? pick(['Solid. Look what it left hanging.', 'She felt that one.'])
+          : took > 0.03 ? pick(['Some brick. Not enough brick.', 'It is a hole. We wanted the wall.'])
+          : pick(['Nothing leaned on that.', 'You hit the part that does not matter.', 'Find what is holding it up.']),
+        3200,
+      );
+    }, 1100);
+  };
+  let holeStart = session.world.standing();
+
+  /** How the putt is running: with the house as it comes down, and never quicker than a ball rolls. */
+  const rollPutt = (now: number): void => {
+    if (!putt || !finaleDone) return;
+    const fallen = 1 - session.world.standing() / (TIPPING / 100);
+    const k = Math.min(1, Math.max(0, (now - finaleAt - 250) / 2300));
+    putt.roll(Math.min(1 - (1 - k) * (1 - k), 0.35 + 0.65 * Math.max(0, fallen)));
+  };
+
+  /**
+   * Holed out. The house has passed the point of no return, so the rest of it goes, on a wide
+   * camera, with a ball running at the cup across the foot of the screen. When the last of it is
+   * down the ball drops, and only then is the score called. The score is on the card before any of
+   * that, so walking away early never costs it. With reduced motion the house still comes down,
+   * seen from the tee, and the ball is simply in the cup.
+   */
+  const onHoled = (): void => {
+    if (!hole) return;
+    const strokes = session.shotsUsed;
+    lies.push(0);
+    const mine = store.holedOut(hole, strokes);
+    const carded = round ? store.cardGolf(round, strokes, false) : null;
+    finale = true;
+    finaleAt = performance.now();
+    collapseView = null;
+    line.roll(TIPPING / 100);
+    line.sink();
+    caption.classList.remove('show');
+    strikeCall.classList.remove('show');
+    window.setTimeout(() => {
+      if (!finale || left) return;
+      session.world.letGo();
+      app.play('rumble', 1);
+      app.buzz([30, 60, 30, 60, 40]);
+      if (!calm()) {
+        slowmo = Math.max(slowmo, 0.6);
+        renderer.fx.shake = Math.min(1, renderer.fx.shake + 0.4);
+      }
+    }, 350);
+    putt = createPutt(el, calm());
+    const d = strokes - hole.par;
+    const word = scoreName(strokes, hole.par);
+    finaleDone = () => {
+      putt?.drop();
+      app.play('cup');
+      app.buzz([14, 50, 10, 30, 8]);
+      window.setTimeout(() => {
+        if (left) return;
+        el.classList.add('celebrate');
+        const stamp = h('div', { class: `dd-stamp gh-stamp${strokes === 1 || d < 0 ? ' gold' : d === 0 ? ' even' : ''}`, 'aria-hidden': 'true' }, h('b', { text: word }), h('span', { text: strokes === 1 ? hole.name : `${strokes} strokes · par ${hole.par}` }));
+        // Long names get smaller letters, never a cut-off word.
+        stamp.style.setProperty('--fs', `${Math.round(Math.min(92, ((el.clientWidth || window.innerWidth) * 0.8) / (word.length * 0.5)))}px`);
+        el.append(stamp);
+        app.play(strokes === 1 || d < 0 ? 'houseDown' : d === 0 ? 'total' : 'bonus');
+        if (d <= 0 || strokes === 1) app.play('gallery', strokes === 1 || d <= -2 ? 1.2 : d < 0 ? 0.8 : 0.35);
+        if (strokes === 1) {
+          confetti(110);
+          window.setTimeout(() => (app.play('newBest'), confetti(70)), 900);
+        } else if (d < 0) confetti(d <= -2 ? 90 : 50);
+        if (strokes === 1 || d < 0) flash('rgba(255,214,102,0.5)');
+        window.setTimeout(() => {
+          stamp.remove();
+          showHoled(strokes, false, mine, carded);
+        }, strokes === 1 ? 3000 : d < 0 ? 2300 : 1900);
+      }, 380);
+    };
+    renderAll();
+  };
+
+  /** Double par and the house is still up: the ball goes in the pocket, the score goes on the card, and the round walks on. */
+  const onPickUp = (): void => {
+    if (!hole) return;
+    const strokes = session.shotsUsed;
+    const carded = round ? store.cardGolf(round, strokes, true) : null;
+    renderAll();
+    window.setTimeout(() => {
+      if (left) return;
+      app.play('fail');
+      showHoled(strokes, true, null, carded);
+    }, 900);
+  };
+
+  const holeQuote = (strokes: number, up: boolean): string => {
+    const d = strokes - (hole as HoleDef).par;
+    const lines = up
+      ? ['Pick it up. The house wins this one.', 'Put it in your pocket. We never saw a thing.']
+      : strokes === 1
+        ? ['One. I am going to need to sit down.']
+        : d <= -2
+          ? ['I would frame that, if there was a wall left.', 'They will be telling the next house about that.']
+          : d === -1
+            ? ['That will play.', 'I would not have hit it there. Glad you did.']
+            : d === 0
+              ? ['Par. Nobody ever bought a round for par.', 'Down in regulation. Could be prettier.']
+              : d === 1
+                ? ['One too many. The first one, if you ask me.', 'It was going to fall. You were just slow to ask.']
+                : ['Ugly. It counts.', 'We do not have to tell anybody how many that took.'];
+    return lines[(strokes + holeNo) % lines.length] as string;
+  };
+
+  /** What each stroke brought down, as the marks on a line: the read of the hole, after the fact. */
+  const strokeLog = (strokes: number, up: boolean): HTMLElement | null => {
+    if (lies.length !== strokes || lies[lies.length - 1] === holeStart) return null;
+    let from = holeStart;
+    const most = Math.max(0.01, ...lies.map((l, i) => (lies[i - 1] ?? holeStart) - l));
+    const list = h(
+      'ol',
+      { class: 'gh-log', 'aria-label': 'What each stroke brought down' },
+      ...lies.map((l, i) => {
+        const last = i === lies.length - 1 && !up;
+        const took = Math.round((from - l) * 100);
+        from = l;
+        const li = h('li', { 'aria-label': `Stroke ${i + 1}: ${last ? 'the rest' : `${took} percent`}` }, h('i', {}), h('span', { text: last ? `${took}%` : took ? `${took}%` : '0' }));
+        li.style.setProperty('--h', String(Math.max(0.03, took / 100 / most)));
+        if (last) li.classList.add('down');
+        return li;
+      }),
+    );
+    return h('div', {}, h('p', { class: 'dd-kicker gh-log-head', 'aria-hidden': 'true', text: strokes === 1 ? 'What it took down' : 'What each stroke took down' }), list);
+  };
+
+  /** The hole is over: what it was, how it went, where the round stands, and the next tee. */
+  const showHoled = (strokes: number, up: boolean, mine: { best: boolean; before: number } | null, carded: ReturnType<typeof store.cardGolf> | null): void => {
+    if (!hole || left) return;
+    modal = true;
+    const word = said(scoreName(strokes, hole.par, up));
+    const record = mine?.best
+      ? mine.before ? `Your best here, by ${mine.before - strokes === 1 ? 'a stroke' : `${mine.before - strokes} strokes`}` : null
+      : mine?.before ? `Your best here is ${mine.before}` : null;
+    const pure = session.pureShots;
+    const facts = [`${strokes} stroke${strokes === 1 ? '' : 's'}, par ${hole.par}`, lies.length === strokes && pure ? (pure === strokes ? (strokes === 1 ? 'struck pure' : 'all pure') : `${pure} pure`) : ''].filter(Boolean).join(', ');
+    const next = round && carded && !carded.over ? (holeInPlay(round) as HoleDef) : null;
+    const actions = h('div', { class: 'sheet-actions stack' });
+    if (round && next) actions.append(h('button', { class: 'btn primary lg', onClick: () => (s.close(), app.go('golf', { course: round.id })) }, h('span', { text: 'Next hole' }), h('small', { text: `${round.card.length + 1} · ${next.name} · par ${next.par}` })));
+    else if (round && carded) actions.append(h('button', { class: 'btn primary lg', onClick: () => (s.close(), showRound(carded)) }, h('span', { text: 'Sign the card' })));
+    else {
+      actions.append(h('button', { class: 'btn primary lg', text: up || strokes > hole.par ? 'Try it again' : 'Play it again', onClick: () => (s.close(), restart()) }));
+      actions.append(h('button', { class: 'btn ghost', text: course!.name, onClick: () => (s.close(), leaveTo()) }));
+    }
+    const body = h(
+      'div',
+      { class: 'sheet-body dd dd-sheet gh-done' },
+      h('p', { class: 'dd-kicker', text: `${round ? `Hole ${holeNo} of ${round.holes.length}` : course!.name} · ${hole.name}` }),
+      h('div', { class: 'dy-score' }, h('h2', { text: word }), round ? h('div', { class: 'gh-round' }, bigScore(roundToPar(round)), h('small', { text: carded?.over ? 'Round' : `Thru ${round.card.length}` })) : null),
+      record ? h('p', { class: mine?.best ? 'dy-best' : 'dd-note', text: record }) : null,
+      h('p', { class: 'dd-quote', text: holeQuote(strokes, up) }),
+      strokeLog(strokes, up),
+      h('p', { class: 'dd-lede', text: up ? `Double par and still ${Math.ceil(session.world.standing() * 100)}% standing. You card ${strokes}.` : `${facts}.` }),
+      actions,
+    );
+    const s = sheet(body, () => {
+      modal = false;
+      renderAll();
+    }, false);
+  };
+
+  /** The round is over: the card, signed. */
+  const showRound = (carded: { best: boolean; before: { strokes: number } | null }): void => {
+    if (!round) return;
+    modal = true;
+    const total = roundToPar(round);
+    const daily = round.id === 'daily';
+    app.play(carded.best && carded.before ? 'newBest' : 'total');
+    if (total <= 0) {
+      app.play('gallery', total < 0 ? 1.2 : 0.6);
+      confetti(total < 0 ? 90 : 40);
+    }
+    const quote = total <= -3 ? 'I have seen crews with cranes do worse. Do not tell the crane.' : total < 0 ? 'Under par, and not a house left standing. That is a good day out.' : total === 0 ? 'Level. The course and you can both hold your heads up.' : total <= round.holes.length ? 'There are shots out there you left standing. You know which ones.' : 'You got round. The houses got some of their dignity.';
+    const s = sheet(
+      h(
+        'div',
+        { class: 'sheet-body dd dd-sheet dy-round-done' },
+        h('p', { class: 'dd-kicker', text: daily ? 'Daily round' : 'Round over' }),
+        h('div', { class: 'dy-score' }, h('h2', { text: daily ? 'All three down' : course!.name }), bigScore(total)),
+        carded.best ? h('p', { class: 'dy-best', text: daily ? 'Your best today' : carded.before ? 'Course record. Yours.' : 'First card in the book' }) : carded.before ? h('p', { class: 'dd-note', text: `${daily ? 'Your best today' : 'Your best round here'} is ${carded.before.strokes}.` }) : null,
+        h('p', { class: 'dd-quote', text: quote }),
+        golfCard(round),
+        h(
+          'div',
+          { class: 'sheet-actions' },
+          h('button', { class: 'btn primary lg', text: 'Play again', onClick: () => (s.close(), store.teeOff(round.id), app.go('golf', { course: round.id })) }),
+          h('button', { class: 'btn ghost', text: daily ? 'Home' : 'Courses', onClick: () => (s.close(), app.go(daily ? 'title' : 'courses')) }),
+        ),
+      ),
+      () => (modal = false),
+      false,
+    );
+  };
+
   const onShot = (r: ShotReport): void => {
     const q = r.quality;
+    if (hole) return onStroke();
     // After a house shot the caddie is the one voice, and the line is about the roof.
     if (kind !== 'house') {
       if (q.headline) showHeadline(q.headline, '');
@@ -1304,6 +1602,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
    * the tee, without slow motion or shake.
    */
   const onComplete = (): void => {
+    if (hole) return onHoled();
     if (!houseDef) return;
     ptEnd('end', { cleared: true });
     const stars = houseStars(houseDef, session.shotsUsed, session.allPure);
@@ -1456,6 +1755,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   };
 
   const onFail = (): void => {
+    if (hole) return onPickUp();
     if (!houseDef) return;
     ptEnd('end', { cleared: false });
     const { down, total } = session.world.roofSections();
@@ -1594,17 +1894,20 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       return h('div', { class: 'setting-row' }, h('b', { text }), btn);
     };
     const actions = h('div', { class: 'sheet-actions stack' }, h('button', { class: 'btn primary', text: 'Resume', onClick: () => s.close() }));
-    if (kind === 'house') {
+    if (hole) {
+      if (!round) actions.append(h('button', { class: 'btn ghost', text: 'Start this hole again', onClick: () => (s.close(), restart()) }));
+      actions.append(h('button', { class: 'btn ghost', text: course!.name, onClick: () => (s.close(), leaveTo()) }));
+    } else if (kind === 'house') {
       actions.append(h('button', { class: 'btn ghost', text: 'The Street', onClick: () => (s.close(), app.go('houses')) }));
       actions.append(h('button', { class: 'btn ghost', text: 'Start this house again', onClick: () => (s.close(), restart()) }));
     } else {
       actions.append(h('button', { class: 'btn ghost', text: kind === 'sandbox' ? 'Rebuild the house' : 'Restart', onClick: () => (s.close(), restart()) }));
       if (kind === 'challenge') actions.append(h('button', { class: 'btn ghost', text: 'Challenges', onClick: () => (s.close(), app.go('challenges')) }));
     }
-    actions.append(h('button', { class: 'btn ghost', text: 'Home', onClick: () => (s.close(), app.go('classic-golf')) }));
+    actions.append(h('button', { class: 'btn ghost', text: 'Home', onClick: () => (s.close(), app.go(hole ? 'title' : 'classic-golf')) }));
     // ?playtest only: the scores and the record, on screen. Never a file (playtest.ts).
     if (ptLog) actions.append(h('button', { class: 'btn ghost', text: `Playtest summary (${ptLog.entries.length})`, onClick: () => (s.close(), showPlaytest()) }));
-    const body = h('div', { class: 'sheet-body dd dd-sheet' }, h('h2', { text: 'Paused' }), h('p', { class: 'dd-lede', text: houseDef ? `${houseDef.number} · ${houseDef.name}` : level.title }), toggle('Sound', 'sound'), toggle('Vibration', 'haptics'), toggle('Reduce motion', 'reducedMotion'), actions);
+    const body = h('div', { class: 'sheet-body dd dd-sheet' }, h('h2', { text: 'Paused' }), h('p', { class: 'dd-lede', text: hole ? `Hole ${holeNo} · ${hole.name} · par ${hole.par}` : houseDef ? `${houseDef.number} · ${houseDef.name}` : level.title }), round ? golfCard(round) : null, toggle('Sound', 'sound'), toggle('Vibration', 'haptics'), toggle('Reduce motion', 'reducedMotion'), actions);
     const s = sheet(body, () => {
       paused = false;
     });
@@ -1684,7 +1987,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     document.querySelectorAll('.sheet-wrap').forEach((s) => s.remove());
     ptEnd('leave');
     session = build();
-    if (kind !== 'house') store.started(level);
+    if (!job) store.started(level);
     wire();
     renderer.load(session.world);
     pins = pinsFor(session);
@@ -1698,6 +2001,11 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     roofBefore = 0;
     stuck = 0;
     landed.clear();
+    line.reset();
+    lies = [];
+    putt?.remove();
+    putt = null;
+    el.classList.remove('celebrate');
     finale = false;
     finaleDone = null;
     collapseView = null;
@@ -1729,6 +2037,10 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
 
   /** Writes the progress (each attempt starts on a fresh house, so there is no damage to keep). */
   const persist = (): void => {
+    if (hole && round && holeInPlay(round) === hole && !session.completed && !session.failed) {
+      if (session.phase === 'aim') round.damage = session.world.damage();
+      store.save();
+    }
     if (houseDef) store.save();
   };
   const onHide = (): void => {
@@ -1793,7 +2105,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       }
       if (q) {
         // In the houses the roof is the story: shot tags stay off screen (score modes show them).
-        if (q.headline && kind !== 'house') showHeadline(q.headline);
+        if (q.headline && !job) showHeadline(q.headline);
         if (q.tier > liveTier) reactTo(q.tier, q.headline);
         liveTier = Math.max(liveTier, q.tier) as Tier;
       }
@@ -1816,6 +2128,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     // While the camera is in on a collapse, the counters step aside so the roof can be seen.
     el.classList.toggle('cam', !!collapseView || (finale && !calm()));
     // The finale ends when the house has finished coming down (or after a long while regardless).
+    if (putt) rollPutt(now);
     if (finale && finaleDone && now - finaleAt > 2200 && (session.world.settled || now - finaleAt > 9000)) {
       const done = finaleDone;
       finaleDone = null;
@@ -1876,13 +2189,19 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
   ptStart();
   renderAll();
   if (kind === 'challenge') openIntro();
+  if (hole) {
+    hint.textContent = hole.hint;
+    line.roll(session.world.standing());
+    if (round && !untouched(round) && round.strokes) line.mark(session.world.standing());
+    teeSign(el, round ? `Hole ${holeNo} of ${round.holes.length}` : course!.name, hole.name, hole.par);
+  }
   if (houseDef) {
     const caddieNote = houseDef.caddie === 'explain' ? ' The caddie only says where to look now.' : houseDef.caddie === 'judge' ? ' The caddie only judges your shot now: tap the spot you would hit, then ask.' : '';
     hint.textContent = `${houseDef.hint} Red gas bottles set each other off, and ${hidden.size} special balls hide in its bricks.${caddieNote}`;
     renderFinds();
   } else if (kind === 'daily') hint.textContent = level.blurb;
   else if (kind === 'sandbox') hint.textContent = 'Every special ball, unlimited. Pause to put the house back up.';
-  if (!store.data.coached && kind === 'house') coach.classList.remove('hidden');
+  if (!store.data.coached && job) coach.classList.remove('hidden');
   raf = requestAnimationFrame(frame);
 
   // ?perf: the timings above, in a corner, labelled with how the page was opened.
@@ -1934,7 +2253,7 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     },
     /** Where the presentation is: the collapse camera, the finale, the sections the bar has counted. */
     get show() {
-      return { collapse: collapseView, finale, landed: landed.size, atTee: renderer.atTee() };
+      return { putt: !!putt, collapse: collapseView, finale, landed: landed.size, atTee: renderer.atTee() };
     },
     perf,
     /** Points the shot at a world point with the real controls (tests and the smoke run). */
@@ -1947,6 +2266,9 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
       return shotAt(session.world, ball, aim.target, pull, session.mods()).reach;
     },
     hidden,
+    /** Golf: the round under way and the hole on screen. */
+    round,
+    hole,
     /** The ?playtest record, or null. */
     get playtest() {
       return ptLog;
@@ -1961,6 +2283,9 @@ export function golfPlayScreen(app: App, params: Record<string, string>): Screen
     el,
     destroy: () => {
       ptEnd('leave');
+      // Walking off with the ball in the air: the stroke is played out, so what it did is kept with it.
+      if (round && session.phase === 'flight') for (let i = 0; i < 2400 && session.phase === 'flight'; i++) session.step();
+      left = true;
       persist();
       window.clearInterval(perfTimer);
       window.clearInterval(windTimer);

@@ -2,15 +2,32 @@
 
 # FORE MAN: Demolition Golf
 
-A brick house stands where the 150 marker should be, and the job is all of it. Pick the spot, pull back, let go. Par is three or four. Somewhere in the wall is the shot that does it in one.
+Golf, where every hole is a house. One ball, every swing is a stroke, and the hole is over when the whole house is down. A worn-out driving range in West Texas, a pro in a straw hat, a caddie who has seen it all, and brick houses standing where the 150 marker should be.
 
 **Play it:** https://scottyfncodes.github.io/FORE-MAN/
 
 Add it to your iPhone Home Screen (Share → Add to Home Screen) for full-screen play. Progress is saved on the device.
 
-## Demolition Golf
+## The golf
 
-The front door. Nothing is timed and nothing is random: the same shot on the same house always does the same thing, so a shot found once can be played again and one that nearly worked can be made to.
+- **A hole is a house.** Bring it down in as few strokes as you can. Damage stays between strokes. Once 60% of the structure has gone the rest lets go by itself, and the ball drops in the cup as the last of it lands. The card shows it as a putting line: a ball rolling to the cup, with a mark where it lay after each stroke.
+- **Scores are golf's.** Hole in one, eagle, birdie, par, bogey and so on, ringed and boxed on a scorecard. At double par you pick up, card it and walk to the next tee.
+- **Where you hit is the game.** Cracks run up the walls, and breaking one anywhere takes the whole line. Gas bottles set each other off, and a red sign on the wall marks each one indoors. Walls hold each other up at the corners: a wall that loses its corners leans, goes over in one piece and takes a brace off its neighbours, so the right two strokes bring down what the wrong six will not.
+- **Three courses, all open.** The Short Course (three small houses, the caddie points, the guide shows the whole flight), The Street (nine, afternoon to sunset, wind from the fourth) and Boomtown (nine more, bigger and meaner). The daily round is three houses, the same for everybody that day. Any hole can be played on its own.
+- **It is all kept.** Rounds save as you go, in the middle of a hole too, with the house as you left it. The best card on each course, the best score on each hole and today's best daily are kept on the device.
+- **The caddie is optional.** Ask (C) and on the Short Course a spot lights up; on the other courses you are told where to look, why, and what the wind is doing. Inspect (X) shows the load on every part. Neither costs a stroke.
+
+**Par is measured, not guessed.** `pnpm course` plays every hole with bots that use the real swing: a skilled one (a good but imperfect read, 18 cm of aim error, 60 ms of timing error), a casual one and one that hits any brick it likes. Par is the skilled bot's average over 24 rounds, rounded, and never under 3. A line under par is recorded for every hole in `tests/golf-course.json` and replayed by the tests, so there is always a birdie to find. It is a bot's idea of skill: real players may move a par or two.
+
+The holes, their cracks, bottles, wind and par are in `src/golf/game/holes.ts`.
+
+## The practice ground
+
+What the courses grew out of, one link from the title: a free range (every ball, nothing counted), the trick shots, and the three other games below.
+
+### House in One
+
+The ten houses again, and the job is all of each. Nothing is timed and nothing is random: the same shot on the same house always does the same thing, so a shot found once can be played again and one that nearly worked can be made to.
 
 - **Aim.** Drag on the house and the mark moves with the thumb, not under it: slowly for fine work, quickly to cross the wall. A tap puts it straight there.
 - **Pull.** Pull back on the lawn. How far is the power (soft drops in steep and stops early, hard flies flat and goes deep) and which side is the bend, up to 48 degrees off straight. Push back up to call it off. The last pull stays as a ghost to match or better.
@@ -22,9 +39,9 @@ The front door. Nothing is timed and nothing is random: the same shot on the sam
 
 What each club does is in `SHOT_TUNING` (`src/golf/sim/shot.ts`); par, brickwork and how hard each house holds on are in `src/golf/game/demolition.ts`.
 
-## Dynamite Golf
+### Dynamite Golf
 
-One link from the title. A launcher beside the tee lobs sticks of dynamite toward the house like clay pigeons, and you drive a golf ball into them in the air to send them through the windows. TEE OFF plays **a round**: the ten houses are the holes, the sticks are the strokes.
+A launcher beside the tee lobs sticks of dynamite toward a house and you drive a golf ball into them in the air. TEE OFF plays a round of ten houses on one bag of sticks.
 
 - **One bag for the street.** You start with 8 sticks. Every house that comes down pays its par back, so the bag is always 8 less your score to par: a birdie is a stick up, a bogey a stick down. An empty bag with the house still standing ends the round there.
 - **It carries.** The combo goes with you from house to house. When a job is done the whole crate comes out, and a PERFECT hit takes a stroke off.
@@ -43,11 +60,9 @@ One link from the title. A launcher beside the tee lobs sticks of dynamite towar
 
 Every number that decides how it plays (launcher, toss shapes, timing windows, the sweet spot, blasts, depth bonus, weak points, combo and the ramp) is in `DYNAMITE_TUNING` at the top of `src/golf/sim/dynamite.ts`. Throws come from a seeded generator, so a round is deterministic for a seed and a set of swings; every attempt gets a new seed. `pnpm dynamite` plays the bots down the street (perfect, a careful human with a 60 ms timing error, a tapper, a sloppy first-timer and one that never hits) and prints the table the budgets and pars are tuned against. `node scripts/golf/dynamite-look.mjs` plays a round on an iPad with real touch flicks and saves screenshots of every beat.
 
-## Classic
+### Classic
 
-The shot-budget puzzle street, as it was: one link from the title, next to Daily Demo, Sandbox and Challenges.
-
-### How it plays
+The shot-budget puzzle street: ten houses, and only the roof has to come down. The swing, the wind, Inspect and the chain reactions are the ones the courses use.
 
 - **Touch the spot, pull back, let go on the beat.** The pull sets power. While you hold it, a pulse closes in on the power ring once a beat (1.1 s). Let go while it sits in the yellow band and the strike is **PURE**: the ball flies to your spot and hits a little harder. Let go early and it hooks left; late and it slices right, by as much as you missed. Half a beat off misses the brick you aimed at by metres. Nothing is random: the same pull, timing and wind always give the same shot.
 - **Wind.** The first three houses are calm. From house 4 a flag on the range and the readout under Caddie show which way it blows and how hard (up to about 13 mph on the last house). The aim does not allow for it: you aim off.
@@ -61,20 +76,16 @@ The shot-budget puzzle street, as it was: one link from the title, next to Daily
 - **Ask the caddie** (C) and the help fades as the street goes on. On the first two houses the caddie lights the spot the roof depends on most. On houses 3 to 5 it only says where to look and why. From house 6 it judges the shot you have lined up, and when it would not keep that shot it says which way the better one lies ("Try higher, and further left."), never where, and never how much will fall. In a wind the lean is read from where the ball would really cross the wall, not from your thumb. On houses 3 to 5, two shots in a row with no roof down send you to the spot whose roof comes down from the structure alone, not from a gamble on the gas. Nothing is lit unless you ask, and asking never costs a star.
 - **Special balls are hidden in the bricks.** Break the right brick and a Power, Superball, Multiball, Heavy or Charge ball pops into your bag.
 
-### Modes
-
-- **Play**: ten houses, each bigger than the last, from a one-storey cottage to a three-storey house 14 m wide. Each has a roof job, a shot budget and a par.
-- **Daily Demo**, **Sandbox**, **Challenges**: as before.
-
 ## How it is built
 
-- **Demolition Golf**: `sim/shot.ts` is the clubs and the flight that meets the mark, `sim/world.ts` flies it and breaks things, `sim/stability.ts` works out what each leg is carrying, and `sim/attempt.ts` keeps the rules. `render/shot-guide.ts` draws where the shot goes and `ui/demolition-play.ts` is the screen.
+- **Demolition golf**: `game/holes.ts` is the courses; `game/course.ts` is a round (card, strokes, damage) as plain data; `sim/panels.ts` is the bracing between walls, `Fault` in `sim/house.ts` the cracks, and `World.damage()`/`restore()` puts a half-knocked-down house in the save and back; `ui/play.ts` is the hole, `ui/hole-hud.ts` the putting line and the putt, `ui/card.ts` the scorecard, `ui/clubhouse.ts` the title, courses and practice ground; `render/cracks.ts` draws the cracks and `render/signs.ts` the bottle signs.
+- **House in One**: `sim/shot.ts` is the clubs and the flight that meets the mark, `sim/world.ts` flies it and breaks things, `sim/stability.ts` works out what each leg is carrying, and `sim/attempt.ts` keeps the rules. `render/shot-guide.ts` draws where the shot goes and `ui/demolition-play.ts` is the screen.
 - **Dynamite Golf**: the throws, grades and charges are pure functions in `sim/dynamite.ts`; `sim/dynamite-round.ts` runs a round (calls, the one swing and its steering, aim at weak points, combo, budget, the crate); `game/round.ts` is the round (bag, card, daily) as plain data; `ui/scorecard.ts` draws the card; `game/dynamite.ts` holds each house's budget, par and mix and `game/dynamite-bots.ts` the bots; `render/dynamite.ts` draws the launcher, traps, sticks and their shadows, the contact ring, the predicted arc, the weak points and the blasts; `ui/dynamite-play.ts` is the screen. The Charge ball, the gas bottles and the sticks share one blast function in `world.ts`.
 - **Game layer** (`src/golf/game/`): pull-back controls, the strike's tempo (`tempo.ts`), shot quality, the reward economy and the campaign houses with their goals, budgets, par and wind.
 - **Simulation** (`src/golf/sim/`): deterministic and fixed-step (120 Hz). `house.ts` lays out the house brick by brick with openings, lintels, floors, partitions, stairs, roof decks and tiles, chimney, porch, furniture and garden, and links what rests on what. `world.ts` flies the balls (wind, and a mishit's hook or slice from `strike.ts`), resolves damage (including the campaign's ball punch), solves support and load, drops loose parts as tumbling debris, and lets the house go for the finale.
 - **Rendering** (`src/golf/render/`): three.js, instanced parts, pooled effects. The setting comes from `src/foreman/render/range.ts`: `nature.ts` grows the ground and plants, `sky.ts` paints the sky and what metal and glass reflect, and `mood.ts` holds the five lights, from clear afternoon on the first house to dusk on the last. `fracture.ts` keeps track of which faces a break has laid bare and gives them a broken look: ragged corners and a small texture of torn brick, concrete, plaster and wood, baked offline by `scripts/fracture`. `weld.ts` joins still props into single draws, and `governor.ts` lowers the resolution on phones that cannot hold the frame rate.
 - **Type**: Barlow Condensed for headings and Barlow for text, the wordmark's own family; Saira Stencil One on the painted signs. All self-hosted (SIL Open Font License).
-- **Save**: `demo-day:golf` (version 3): Classic's stars, best shots, finds and the bag, a separate `dynamite` section (stars, best throws, best streak and chain per house) and a `demolition` section (fewest shots, clubs it has gone in one with, best first shots). Version 2 saves migrate with their progress untouched. Every attempt starts on a standing house, so house damage is not saved; old per-house damage keys are cleared on load.
+- **Save**: `demo-day:golf` (version 3): the courses' rounds, best cards and hole bests in `golf`, Classic's stars, best shots, finds and the bag, a separate `dynamite` section (stars, best throws, best streak and chain per house) and a `demolition` section (House in One: fewest shots, clubs it has gone in one with, best first shots). Version 2 saves migrate with their progress untouched. Only a round of golf keeps a house's damage; every attempt at a Classic house starts on a standing one.
 - Procedural Web Audio sound. PWA manifest and service worker.
 
 ## Brand
@@ -94,6 +105,7 @@ pnpm test         # vitest: physics, structure, controls, rewards, saves, every 
 pnpm typecheck    # tsc --noEmit
 pnpm build        # production build to dist/
 pnpm check        # all three
+pnpm course       # every hole with four golfers: the best line a machine finds, a skilled bot (sets par), a casual one and a blind one
 pnpm par          # a greedy bot plays every house for its roof, aiming off for the wind and striking pure, and records its line (sets par)
 pnpm dynamite     # Dynamite Golf: four bots down the street (sets the throw budgets and pars)
 pnpm round        # the bots play whole rounds of the street and the daily (sets the bag)

@@ -1,8 +1,9 @@
 import { BALLS, type BallDef, type BallId } from './balls';
 import { CHAIN_FUSE, CRATE_CHARGE, CRATE_REACH, DRIVEN_R, DYNAMITE_TUNING, MISS_SPEED, STICK_REACH, chargeFor, depthMult, depthOf, stickAt, type Charge, type Grade, type Shot as StickShot, type StickPose, type Throw } from './dynamite';
-import { FOUNDATION_TOP, STOREY_H, buildLevel, type HouseInfo, type HouseSpec, type YardSpec } from './house';
+import { FAULT_HP, FOUNDATION_TOP, STOREY_H, buildLevel, type HouseInfo, type HouseSpec, type YardSpec } from './house';
 import { MATERIALS } from './materials';
 import { DEG, Rng, clamp } from './math';
+import { buildPanels, unbraced, type Panel, type PanelSide } from './panels';
 import { PartState, partBox, type Box, type Part } from './parts';
 import { SHOT_TUNING, cutCost, flightTo, isNew, punchCost, reachOf, type ClubId, type Swing } from './shot';
 import { strikeEffect } from './strike';
@@ -40,6 +41,11 @@ export type SimEvent =
   | { t: 'launch'; ball: number; x: number; y: number; z: number; golfer: number }
   | { t: 'hit'; ball: number; part: number; x: number; y: number; z: number; speed: number; broke: boolean; seam: number }
   | { t: 'ground'; ball: number; x: number; y: number; z: number; speed: number; paved: boolean }
+  /** A crack line has started to run (golf holes). */
+  | { t: 'fault'; fault: number; x: number; y: number; z: number }
+  /** A wall with too little left holding it has started to lean, and then gone over (golf holes). */
+  | { t: 'lean'; side: PanelSide; x: number; y: number; z: number }
+  | { t: 'topple'; side: PanelSide; count: number; x: number; y: number; z: number }
   | { t: 'break'; part: number; cause: 'ball' | 'blast' | 'debris' | 'overload' | 'land'; ball: number; x: number; y: number; z: number }
   | { t: 'knock'; part: number; ball: number; x: number; y: number; z: number }
   | { t: 'release'; part: number }
@@ -66,6 +72,14 @@ export type SimEvent =
   | { t: 'leaves'; part: number; ball: number; x: number; y: number; z: number }
   | { t: 'retire'; ball: number; reason: RetireReason; x: number; y: number; z: number }
   | { t: 'seam'; ball: number; a: number; b: number; x: number; y: number; z: number };
+
+/** Damage to a house, by part (World.damage). */
+export interface HouseDamage {
+  /** Parts no longer standing. */
+  gone: number[];
+  /** Parts still standing with some of their strength lost: id and hp left. */
+  worn: Array<[number, number]>;
+}
 
 export interface Shot {
   ball: BallId;
@@ -414,6 +428,9 @@ export class World {
   private debrisIndex = new Map<number, Debris>();
   /** Total weight of house parts, for the destruction percentage. */
   readonly houseWeight: number;
+  /** The walls as panels that brace each other (golf holes; empty elsewhere), and when each leaning one goes over. */
+  readonly panels: readonly Panel[];
+  readonly leaning = new Map<number, number>();
   /** Parts sorted so everything comes after what it rests on. */
   private readonly supportOrder: number[];
 
@@ -432,6 +449,7 @@ export class World {
     for (const p of parts) this.insert(p);
     this.houseWeight = parts.reduce((s, p) => s + (p.house ? scoreWeight(p) : 0), 0);
     this.supportOrder = supportOrder(parts);
+    this.panels = info.brace > 0 ? buildPanels(parts, info) : [];
     this.solve(false);
   }
 
@@ -600,7 +618,7 @@ export class World {
 
   /** Nothing is moving and nothing is about to give way. */
   get settled(): boolean {
-    return this.activeBalls === 0 && this.activeDebris === 0 && this.pending.size === 0 && this.fuses.size === 0 && this.condemned.size === 0 && !this.dirty && (this.sticks.length === 0 || this.activeSticks === 0) && !this.slugs.some((s) => s.alive);
+    return this.activeBalls === 0 && this.activeDebris === 0 && this.pending.size === 0 && this.fuses.size === 0 && this.condemned.size === 0 && this.leaning.size === 0 && !this.dirty && (this.sticks.length === 0 || this.activeSticks === 0) && !this.slugs.some((s) => s.alive);
   }
 
   // -------------------------------------------------------------- stepping
@@ -630,7 +648,15 @@ export class World {
       if (this.time >= at) {
         this.condemned.delete(id);
         const p = this.parts[id] as Part;
-        if (p.state === PartState.Intact) this.breakPart(p, 'overload', 0);
+        if (p.state !== PartState.Intact) continue;
+        if (p.kind === 'door' || p.kind === 'frame') this.keelOver(p);
+        else this.breakPart(p, 'overload', 0);
+      }
+    }
+    for (const [id, at] of this.leaning) {
+      if (this.time >= at) {
+        this.leaning.delete(id);
+        this.topple(this.panels[id] as Panel);
       }
     }
     if (this.dirty) this.solve(true);
@@ -648,7 +674,44 @@ export class World {
     // Front first, then back through the house; across each wall from the middle out.
     cut.sort((a, b) => b.z - a.z || Math.abs(a.x) - Math.abs(b.x) || a.id - b.id);
     cut.forEach((p, i) => this.condemned.set(p.id, this.time + 0.05 + (i / Math.max(1, cut.length)) * seconds));
+    // The front door has never held anything up and has not noticed. A beat after the rest it goes too, flat on its face, frame and all.
+    const door = this.parts.find((p) => p.house && p.kind === 'door' && p.state === PartState.Intact);
+    if (door) for (const p of this.parts) if (p === door || (p.kind === 'frame' && p.state === PartState.Intact && Math.abs(p.x - door.x) < door.hx + 0.2 && Math.abs(p.z - door.z) < 0.3)) this.condemned.set(p.id, this.time + seconds + DOOR_WAITS);
     return cut.length;
+  }
+
+  /** The front door falls outward about its sill. */
+  private keelOver(p: Part): void {
+    const d = this.release(p);
+    const h = Math.max(0, p.y - FOUNDATION_TOP);
+    d.wx = DOOR_SPIN;
+    d.vz = DOOR_SPIN * h;
+  }
+
+  /** What has been done to the house, small enough to keep in a save. Rubble is not kept: it has been carted off by the time anybody comes back. */
+  damage(): HouseDamage {
+    const gone: number[] = [];
+    const worn: HouseDamage['worn'] = [];
+    for (const p of this.parts) {
+      if (p.state !== PartState.Intact) gone.push(p.id);
+      else if (p.hp < (p.fault === undefined ? p.hp0 : p.hp0 * FAULT_HP)) worn.push([p.id, Math.max(0.01, Math.floor(p.hp * 100 + 1e-6) / 100)]);
+    }
+    return { gone, worn };
+  }
+
+  /** Puts a freshly built house back the way it was left. */
+  restore(d: HouseDamage): void {
+    for (const id of d.gone) {
+      const p = this.parts[id];
+      if (!p) continue;
+      p.state = PartState.Gone;
+      if (p.fault !== undefined) this.running.add(p.fault);
+    }
+    for (const [id, hp] of d.worn) {
+      const p = this.parts[id];
+      if (p) p.hp = Math.min(p.hp, Math.max(0.01, hp));
+    }
+    this.solve(false);
   }
 
   /**
@@ -683,6 +746,8 @@ export class World {
     }
     this.pending.clear();
     this.condemned.clear();
+    for (const id of this.leaning.keys()) this.topple(this.panels[id] as Panel);
+    this.leaning.clear();
     // Dynamite still in the air: what is lit or driven goes off, the rest is a dud.
     for (const s of this.sticks) if (s.alive) s.fuse >= 0 || s.driven ? this.setOff(s) : (s.alive = false);
     // Lit bottles go off now; one can light another, so keep going until none are left.
@@ -1540,6 +1605,31 @@ export class World {
     this.events.push({ t: 'break', part: p.id, cause, ball, x, y, z });
     this.wake(p.id);
     this.ignite(p);
+    if (p.fault !== undefined && !this.running.has(p.fault)) this.unzip(p);
+  }
+
+  /** Crack lines that have started to run. */
+  readonly running = new Set<number>();
+  /** The bricks on each crack line, worked out once. */
+  private faultParts = new Map<number, number[]>();
+  private onFault(f: number): number[] {
+    let ids = this.faultParts.get(f);
+    if (!ids) this.faultParts.set(f, (ids = this.parts.filter((p) => p.fault === f).map((p) => p.id)));
+    return ids;
+  }
+
+  /** A brick on a crack line went: the crack runs, and the rest of the line goes after it, nearest first. */
+  private unzip(p: Part): void {
+    const f = p.fault as number;
+    this.running.add(f);
+    this.events.push({ t: 'fault', fault: f, x: p.x, y: p.y, z: p.z });
+    for (const id of this.onFault(f)) {
+      const q = this.parts[id] as Part;
+      if (q.state !== PartState.Intact) continue;
+      const at = this.time + 0.06 + Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z) / FAULT_SPEED;
+      const was = this.condemned.get(id);
+      if (was === undefined || at < was) this.condemned.set(id, at);
+    }
   }
 
   /** A gas bottle that breaks goes off a beat later, so a run of them ripples. */
@@ -1622,6 +1712,7 @@ export class World {
     });
 
     if (!releaseFalls) return;
+    if (this.panels.length) this.checkBracing();
     const fallen: Part[] = [];
     for (let i = 0; i < N; i++) {
       const p = P[i] as Part;
@@ -1667,6 +1758,75 @@ export class World {
       const n = fallen.length;
       this.events.push({ t: 'collapse', count: n, x: sx / n, y: sy / n, z: sz / n, roof, floor });
     }
+  }
+
+  /** Walls with too little left holding them start to lean: each creaks, and goes over a moment later. */
+  private checkBracing(): void {
+    let k = 0;
+    for (const p of unbraced(this.panels, this.parts, this.info.brace)) {
+      if (this.leaning.has(p.id)) continue;
+      this.leaning.set(p.id, this.time + LEAN_S + k++ * 0.18);
+      const c = this.middle(p);
+      this.events.push({ t: 'lean', side: p.side, ...c });
+    }
+  }
+
+  private middle(p: Panel): { x: number; y: number; z: number } {
+    let n = 0;
+    let x = 0;
+    let y = 0;
+    let z = 0;
+    for (const i of p.parts) {
+      const q = this.parts[i] as Part;
+      if (q.state !== PartState.Intact) continue;
+      n++;
+      x += q.x;
+      y += q.y;
+      z += q.z;
+    }
+    return n ? { x: x / n, y: y / n, z: z / n } : { x: 0, y: 0, z: 0 };
+  }
+
+  /** The way a wall goes over: outside walls outward, partitions whichever way the house is open, the chimney back over the roof. */
+  fallsToward(p: Panel): [number, number] {
+    const x = (this.parts[p.parts[0] as number] as Part).x;
+    const out: Record<PanelSide, [number, number]> = { front: [0, 1], back: [0, -1], left: [-1, 0], right: [1, 0], inside: [x < 0 ? -1 : 1, 0], chimney: [-1, 0] };
+    return out[p.side];
+  }
+
+  /** How far over a leaning wall is now (radians), for drawing it. */
+  leanOf(id: number): number {
+    const at = this.leaning.get(id);
+    if (at === undefined) return 0;
+    const k = Math.max(0, Math.min(1, 1 - (at - this.time) / LEAN_S));
+    return LEAN_RAD * k * k;
+  }
+
+  /**
+   * A wall goes over: every brick still in it comes loose together, turning about the foot of the
+   * wall, so it falls flat like a wall and not like a heap.
+   */
+  private topple(p: Panel): void {
+    const c = this.middle(p);
+    const [nx, nz] = this.fallsToward(p);
+    let count = 0;
+    for (const i of p.parts) {
+      const q = this.parts[i] as Part;
+      if (q.state !== PartState.Intact) continue;
+      const h = Math.max(0, q.y - p.base);
+      const d = this.release(q);
+      this.events.push({ t: 'release', part: q.id });
+      // From where the lean had got to.
+      d.x += nx * LEAN_RAD * h;
+      d.z += nz * LEAN_RAD * h;
+      const v = TOPPLE_SPIN * h + 0.25;
+      d.vx += nx * v + (this.rng.next() - 0.5) * 0.25;
+      d.vz += nz * v + (this.rng.next() - 0.5) * 0.25;
+      d.wx += nz * TOPPLE_SPIN;
+      d.wz -= nx * TOPPLE_SPIN;
+      count++;
+    }
+    if (count) this.events.push({ t: 'topple', side: p.side, count, ...c });
   }
 
   /**
@@ -2289,12 +2449,14 @@ export class World {
     const key = resumable ? this.structureRevision() : -1;
     const touched: number[] = [];
     const taken = new Set<number>();
-    const take = (i: number): void => {
+    const take = (i: number, broke = false): void => {
       const p = P[i] as Part;
       if (p.state !== PartState.Intact) return;
       touched.push(i);
       taken.add(i);
       p.state = PartState.Gone;
+      // Break a brick on a crack line and the rest of the line follows.
+      if (broke && p.fault !== undefined) for (const q of this.onFault(p.fault)) take(q, true);
     };
     // Between steps the house is left exactly as it was, so the rest of the frame (and drawing it) sees the real one.
     const pause = function* (this: World): Generator<void, boolean, void> {
@@ -2304,8 +2466,8 @@ export class World {
       for (const i of touched) (P[i] as Part).state = PartState.Gone;
       return true;
     }.bind(this);
-    for (const id of ids) take(id);
-    const removed = new Set(touched);
+    const removed = new Set(ids.filter((i) => P[i]?.state === PartState.Intact));
+    for (const id of ids) take(id, true);
     const load = new Float64Array(P.length);
     const blown = new Set<number>();
     const bottles = gas ? P.filter((p) => p.volatile) : [];
@@ -2322,9 +2484,14 @@ export class World {
         for (let i = 0; i < P.length; i++) {
           const p = P[i] as Part;
           if (p.state === PartState.Intact && (load[i] as number) > p.capacity) {
-            take(i);
+            take(i, true);
             over = true;
           }
+        }
+        // And the walls that go over once too little is left holding them (the same rule as the real thing).
+        if (gas && this.panels.length) for (const w of unbraced(this.panels, P, this.info.brace)) {
+          for (const i of w.parts) take(i);
+          over = true;
         }
         if (resumable && !(yield* pause())) return yield* this.projectSteps(ids, rounds, gas, resumable, masonry);
         if (!over) break;
@@ -2369,7 +2536,7 @@ export class World {
             const dist = Math.hypot(Math.max(bx.minX - b.x, 0, b.x - bx.maxX), Math.max(bx.minY - b.y, 0, b.y - bx.maxY), Math.max(bx.minZ - b.z, 0, b.z - bx.maxZ));
             if (dist > R) continue;
             const f = 1 - dist / R;
-            if ((5.5 * f * f + 0.4 * f) * TANK_POWER >= q.hp) take(q.id);
+            if ((5.5 * f * f + 0.4 * f) * TANK_POWER >= q.hp) take(q.id, true);
           }
         }
       }
@@ -2500,6 +2667,14 @@ export class World {
         if (k++ % 7 === 0) add(p);
       }
     }
+    // Where walls hold each other up (golf holes), what sets one going counts too: the bottles, and a few places along each crack.
+    if (this.panels.length) {
+      for (const p of P) if (p.volatile && p.state === PartState.Intact) add(p);
+      this.info.faults.forEach((_, f) => {
+        const line = this.onFault(f).map((id) => P[id] as Part).filter((p) => p.state === PartState.Intact).sort((a, b) => a.y - b.y);
+        for (const k of [0.15, 0.5, 0.85]) if (line.length) add(line[Math.floor((line.length - 1) * k)] as Part);
+      });
+    }
     const around = (p: Part): number[] => this.punchPatch(p.id);
     const out: Array<WeakPoint & { weight: number; roofSupport: number }> = [];
     for (const p of cands) {
@@ -2510,7 +2685,9 @@ export class World {
       yield;
     }
     // Roof sections first, then how much of what holds the roof goes, then sheer weight.
-    out.sort((a, b) => b.roof - a.roof || b.roofSupport - a.roofSupport || b.weight - a.weight || a.part - b.part);
+    // On a golf hole the whole house is the job: weight alone.
+    if (this.panels.length) out.sort((a, b) => b.weight - a.weight || a.part - b.part);
+    else out.sort((a, b) => b.roof - a.roof || b.roofSupport - a.roofSupport || b.weight - a.weight || a.part - b.part);
     return out.slice(0, max).map(({ part, count, roof }) => ({ part, count, roof }));
   }
 
@@ -2529,6 +2706,23 @@ export class World {
     let lost = 0;
     for (const p of this.parts) if (p.house && p.state !== PartState.Intact) lost += scoreWeight(p);
     return this.houseWeight > 0 ? lost / this.houseWeight : 0;
+  }
+
+  /**
+   * Share of the structure (walls, floors, partitions, roof, chimney; by weight) still standing,
+   * 1..0. The footing the house stands on, the furniture and the window fittings are not structure.
+   * This is what a golf hole is played on.
+   */
+  standing(): number {
+    let up = 0;
+    let all = 0;
+    for (const p of this.parts) {
+      if (!isStructure(p)) continue;
+      const w = scoreWeight(p);
+      all += w;
+      if (p.state === PartState.Intact) up += w;
+    }
+    return all > 0 ? up / all : 0;
   }
 
   /**
@@ -2638,6 +2832,17 @@ export function drain<T>(job: Generator<void, T, void>): T {
 }
 /** A ball's punch reaches this far (m) per unit of the house's punch. */
 const PUNCH_REACH = 0.46;
+/** Seconds a wall leans before it goes over. */
+const LEAN_S = 0.55;
+/** How long the front door stands there on its own after the house has gone (s), and how fast it goes over (rad/s). */
+const DOOR_WAITS = 1.1;
+const DOOR_SPIN = 1.5;
+/** How far over it leans by then (rad). */
+const LEAN_RAD = 0.075;
+/** How fast it is turning when it goes (rad/s). */
+const TOPPLE_SPIN = 1.1;
+/** How fast a crack runs up a wall once it has started (m/s). */
+const FAULT_SPEED = 14;
 /** Seconds between a gas bottle breaking and going off. */
 const TANK_FUSE = 0.16;
 /** Gas bottle blast strength against the Charge ball's (1). */
@@ -2659,6 +2864,9 @@ const SHOCK_SHARE = 0.2;
 const PANEL_BREAK = 3;
 /** A section of the main roof: one of the decks the tiles sit on (not the porch roof). */
 export const isRoofSection = (p: Part): boolean => p.kind === 'deck' && p.tags.includes('roof');
+const STRUCTURE = new Set<Part['kind']>(['brick', 'lintel', 'partition', 'floor', 'stair', 'column', 'beam', 'ridge', 'deck', 'tile']);
+/** A piece of the building itself: what has to come down for the house to be down. */
+export const isStructure = (p: Part): boolean => p.house && STRUCTURE.has(p.kind);
 /** Big flat pieces: roof sections, the porch roof and floors. */
 const isPanel = (p: Part): boolean => p.kind === 'deck' || p.kind === 'floor';
 

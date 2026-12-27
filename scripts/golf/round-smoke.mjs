@@ -28,13 +28,9 @@ const run = (swing) => page.evaluate((swing) => {
 }, swing);
 
 await page.goto(BASE, { waitUntil: 'networkidle' });
-// The front door is Demolition Golf now: this run is about Dynamite Golf, one link away.
-const lobby = async () => {
-  await page.waitForSelector('.dd-play');
-  await page.getByRole('button', { name: 'Dynamite Golf' }).tap();
-  await page.waitForSelector('.dd-play');
-};
-await lobby();
+// The front door is golf now: this run is about Dynamite Golf, on the practice ground.
+await page.evaluate(() => window.__demoDay.go('dynamite-golf'));
+await page.waitForSelector('.dd-play');
 await snap('title');
 await page.locator('.dd-play').tap();
 await page.waitForSelector('.dy-tee');
@@ -49,7 +45,7 @@ if (carried.combo !== one.combo || carried.combo < 1) fail(`the combo did not ca
 await page.getByRole('button', { name: 'Pause' }).tap();
 await page.getByRole('button', { name: 'Home' }).tap();
 await page.reload({ waitUntil: 'networkidle' });
-await lobby();
+await page.evaluate(() => window.__demoDay.go('dynamite-golf'));
 if (!/Resume/.test((await page.locator('.dd-play').textContent()) ?? '')) fail('the round did not resume after a reload');
 await snap('resume');
 await page.locator('.dd-play').tap();

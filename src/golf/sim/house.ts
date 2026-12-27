@@ -35,6 +35,17 @@ export interface Zone {
   mat: MaterialId;
 }
 
+/**
+ * A crack in the brickwork: a line through one outside wall, corner to corner of whatever it cuts.
+ * The bricks on it are already half gone (FAULT_HP), and when one of them breaks the rest of the
+ * line goes after it, one brick at a time. A weak point you can see, and nothing marks it but the crack.
+ */
+export interface Fault {
+  wall: Wall;
+  /** The line, as points on the wall: along it (world x for front/back, z for left/right), and up. */
+  path: Array<[number, number]>;
+}
+
 export interface Palette {
   brick: number;
   roof: number;
@@ -67,6 +78,14 @@ export interface HouseSpec {
   punch?: number;
   /** Multiplies what the brick walls can carry. Below 1 the house is closer to its limit, so a loss spreads. */
   strength?: number;
+  /**
+   * Walls hold each other up (golf holes): a wall that has lost its neighbours, or what sat on it,
+   * goes over once it is damaged enough (sim/panels.ts). Higher tips sooner. Left out, walls only
+   * fall when what is under them goes.
+   */
+  brace?: number;
+  /** Cracks in the brickwork (golf holes): the weak points a shot looks for. */
+  faults?: Fault[];
   /** Gas bottles: go off when hit or hit, and set each other off. y is the floor they stand on (default the ground). */
   tanks?: Array<{ x: number; z: number; y?: number }>;
 }
@@ -108,6 +127,10 @@ export interface HouseInfo {
   punch: number;
   /** Structural strength (see HouseSpec.strength). */
   strength: number;
+  /** Walls that hold each other up (see HouseSpec.brace); 0 = off. */
+  brace: number;
+  /** Cracks in the brickwork (see HouseSpec.faults). */
+  faults: Fault[];
   trees: Array<{ x: number; z: number; s: number }>;
 }
 
@@ -146,6 +169,24 @@ export function tankSpots(W: number, storeys: Storeys, n: number): Array<{ x: nu
   ];
   return spots.filter((s): s is { x: number; z: number; y?: number } => !!s).slice(0, n);
 }
+/** How close to a crack line a brick's middle has to be to lie on it (m). */
+const FAULT_REACH = 0.34;
+/** Share of its strength a cracked brick has left. */
+export const FAULT_HP = 0.45;
+
+/** How far a point is from a polyline. */
+function toPath(a: number, y: number, path: ReadonlyArray<[number, number]>): number {
+  let best = Infinity;
+  for (let i = 0; i < path.length; i++) {
+    const [a0, y0] = path[Math.max(0, i - 1)] as [number, number];
+    const [a1, y1] = path[i] as [number, number];
+    const dd = (a1 - a0) ** 2 + (y1 - y0) ** 2;
+    const t = dd > 0 ? Math.max(0, Math.min(1, ((a - a0) * (a1 - a0) + (y - y0) * (y1 - y0)) / dd)) : 0;
+    best = Math.min(best, Math.hypot(a - a0 - t * (a1 - a0), y - y0 - t * (y1 - y0)));
+  }
+  return best;
+}
+
 const PITCH = 38 * (Math.PI / 180);
 const EPS = 0.004;
 
@@ -882,6 +923,16 @@ export function buildLevel(spec: HouseSpec, yard: YardSpec): { parts: Part[]; in
     );
   }
 
+  // Cracks: the bricks along each line lose most of their strength and are tied into one line.
+  (spec.faults ?? []).forEach((f, i) => {
+    const along = f.wall === 'front' || f.wall === 'back' ? 'x' : 'z';
+    for (const p of wallParts[f.wall]) {
+      if (p.kind !== 'brick' || p.mat === 'foundation' || p.fault !== undefined || toPath(p[along], p.y, f.path) > FAULT_REACH) continue;
+      p.fault = i;
+      p.hp = p.hp0 * FAULT_HP;
+    }
+  });
+
   b.link();
   void glassParts;
   void lintels;
@@ -907,6 +958,8 @@ export function buildLevel(spec: HouseSpec, yard: YardSpec): { parts: Part[]; in
     cascade: spec.cascade ?? 1,
     punch: spec.punch ?? 1,
     strength: spec.strength ?? 1,
+    brace: spec.brace ?? 0,
+    faults: spec.faults ?? [],
   };
   return { parts: b.parts, info };
 }

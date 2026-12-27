@@ -2850,7 +2850,423 @@ html:has(.dd-title) body {
   background: var(--dd-paper);
 }
 
-/* ------------------------------------------------- Demolition Golf (the placed game) */
+/* ------------------------------------------------------- a hole of golf */
+
+/* Two rows under the hole's name: the stroke being played and the round so far, then the line to the cup. */
+.gh-stroke {
+  font-family: var(--head);
+  font-weight: 800;
+  font-size: 17px;
+  text-transform: uppercase;
+}
+
+.gh-stroke.last {
+  color: var(--dd-brick);
+}
+
+.gh-thru {
+  margin-left: 8px;
+  padding: 0 7px;
+  border: 1.5px solid var(--dd-ink);
+  border-radius: 4px;
+  font-family: var(--head);
+  font-weight: 800;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* One line at every width: the stroke, the round so far, and what is standing. */
+.dd-card:has(.gh-putt) :is(.dd-obj, .dd-obj-count) {
+  white-space: nowrap;
+}
+
+/* The putting line. --roll runs 0 to 1, tee to cup. */
+.gh-putt {
+  --roll: 0;
+  --run: calc(100% - 38px);
+  position: relative;
+  height: 34px;
+  margin-top: 2px;
+}
+
+.gh-green {
+  position: absolute;
+  inset: 23px 0 0;
+  border: 1.5px solid var(--dd-ink);
+  border-radius: 5px;
+  background: linear-gradient(90deg, #7d8f3e calc(var(--roll) * 100% - 10px), #a3b25c calc(var(--roll) * 100% - 10px));
+}
+
+.gh-marks i {
+  position: absolute;
+  top: 23px;
+  left: calc(9px + var(--at) * var(--run));
+  width: 1.5px;
+  height: 11px;
+  background: var(--dd-ink);
+}
+
+.gh-cup {
+  position: absolute;
+  right: 12px;
+  top: 22px;
+  width: 20px;
+  height: 7px;
+  border-radius: 50%;
+  background: #1b140d;
+}
+
+.gh-pin {
+  position: absolute;
+  right: 2px;
+  top: 1px;
+  width: 20px;
+  height: 25px;
+  color: var(--dd-ink);
+}
+
+.gh-pin svg {
+  display: block;
+  width: 20px;
+  height: 25px;
+}
+
+.gh-ball {
+  position: absolute;
+  top: 12px;
+  left: calc(3px + var(--roll) * var(--run));
+  width: 13px;
+  height: 13px;
+  border: 1.5px solid var(--dd-ink);
+  border-radius: 50%;
+  background: #fffdf6;
+  transition: left 0.7s cubic-bezier(0.15, 0.7, 0.25, 1);
+}
+
+.gh-putt.sunk .gh-ball {
+  opacity: 0;
+  transform: translateY(9px) scale(0.6);
+  transition: left 0.5s ease-in, transform 0.16s ease-in 0.5s, opacity 0.05s linear 0.64s;
+}
+
+.reduced-motion .gh-ball,
+.reduced-motion .gh-putt.sunk .gh-ball {
+  transition: none;
+}
+
+@media (max-width: 374px) {
+  .gh-putt,
+  .golf-play .gh-putt ~ .dd-hint {
+    grid-column: 1 / -1;
+  }
+
+  .dd-card:has(.gh-putt) .dd-obj-count {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: end;
+    margin-top: 0;
+  }
+
+  /* The words before it need the room, and the line below says what the number counts. */
+  .dd-card:has(.gh-thru, .gh-stroke.last) .gh-standing {
+    display: none;
+  }
+
+  .dd-card:has(.gh-putt) .dd-hud-title b {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .dd-card:has(.gh-putt) .dd-down {
+    grid-row: 1;
+  }
+}
+
+/* The putt that goes with the house: a green across the foot of the screen. */
+.gh-holeout {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 26;
+  pointer-events: none;
+  transform: translateY(100%);
+  transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.gh-holeout.in {
+  transform: none;
+}
+
+.gh-holeout svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.gh-lip {
+  visibility: hidden;
+}
+
+.gh-holeout.dropped .gh-shade {
+  visibility: hidden;
+}
+
+.gh-holeout.dropped .gh-lip {
+  visibility: visible;
+}
+
+.gh-holeout.dropped .gh-roller {
+  translate: 0 22px;
+  opacity: 0;
+  transition: translate 0.16s ease-in, opacity 0s linear 0.16s;
+}
+
+.gh-holeout.dropped .gh-flag {
+  animation: gh-flag 0.7s ease-out;
+}
+
+@keyframes gh-flag {
+  20% { transform: rotate(5deg); }
+  45% { transform: rotate(-3.5deg); }
+  70% { transform: rotate(1.8deg); }
+  100% { transform: none; }
+}
+
+.gh-holeout.calm,
+.gh-holeout.calm * {
+  transition: none;
+  animation: none;
+}
+
+/* With the ball in, the green and the buttons under it make way for the score. */
+.golf-play:has(.gh-holeout) .dd-bottom {
+  opacity: 0;
+}
+
+/* The hole is over: the numbers get out of the way of the house going. */
+.golf-play:has(.gh-holeout) .dd-chain {
+  display: none;
+}
+
+.gh-stamp b {
+  font-size: var(--fs, 64px);
+}
+
+.dd-stamp.gh-stamp.gold b {
+  color: var(--dd-ink);
+  background: var(--dd-yellow);
+  text-shadow: none;
+}
+
+.dd-stamp.gh-stamp.even b {
+  color: var(--dd-ink);
+  background: var(--dd-paper);
+}
+
+/* The sheet after a hole. */
+.gh-done .dy-score h2 {
+  font-size: 46px;
+  line-height: 0.92;
+  text-transform: uppercase;
+}
+
+.gh-log-head {
+  margin-top: 4px;
+}
+
+.gh-round {
+  display: grid;
+  justify-items: end;
+  font-family: var(--head);
+}
+
+.gh-round b {
+  font-weight: 800;
+  font-size: 44px;
+  line-height: 0.9;
+  font-variant-numeric: tabular-nums;
+}
+
+.gh-round .under,
+.gc-head .under,
+.gc-standing .under {
+  color: var(--dd-brick);
+}
+
+.gh-round small {
+  font-weight: 700;
+  font-size: 14px;
+  text-transform: uppercase;
+  color: var(--dd-ink-2);
+}
+
+/* What each stroke took: a wall coming down, one course of brick a stroke. */
+.gh-log {
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+  height: 78px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  border-bottom: 1.5px solid var(--dd-ink);
+}
+
+.gh-log li {
+  flex: 1 1 0;
+  max-width: 64px;
+  height: 100%;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 2px;
+}
+
+.gh-log i {
+  width: 100%;
+  height: calc(var(--h) * 54px);
+  background: var(--dd-brick);
+}
+
+.gh-log .down i {
+  background: var(--dd-yellow);
+  box-shadow: inset 0 0 0 1.5px var(--dd-ink);
+}
+
+.gh-log span {
+  font-family: var(--head);
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.dy-scorecard .now > * {
+  background: var(--dd-paper-2);
+}
+
+.dd-sheet > .dy-scorecard + .setting-row {
+  margin-top: 6px;
+}
+
+/* ---------------------------------------------------------- the courses */
+
+.gc-courses {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 12px;
+}
+
+.gc-course {
+  display: block;
+  width: 100%;
+  padding: 11px 14px 9px;
+  text-align: left;
+  color: var(--dd-ink);
+  border: 1.5px solid var(--dd-ink);
+  border-radius: 10px;
+  background: #fffaf0;
+  box-shadow: 0 2px 0 rgba(34, 27, 20, 0.28);
+}
+
+.gc-course:active {
+  background: var(--dd-paper-2);
+}
+
+.gc-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-family: var(--head);
+  text-transform: uppercase;
+}
+
+.gc-head b {
+  font-weight: 800;
+  font-size: 27px;
+  line-height: 1;
+}
+
+.gc-line {
+  display: block;
+  margin-top: 3px;
+  font-size: 15px;
+  line-height: 1.35;
+  color: var(--dd-ink-2);
+}
+
+.gc-skyline {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 8px;
+}
+
+.gc-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+  font-family: var(--head);
+  font-weight: 700;
+  font-size: 16px;
+}
+
+.gc-lede {
+  margin: 10px auto 14px;
+}
+
+.gc-tee {
+  display: grid;
+  gap: 10px;
+}
+
+.gc-standing {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.gc-standing > b {
+  font-family: var(--head);
+  font-weight: 800;
+  font-size: 52px;
+  line-height: 0.85;
+  font-variant-numeric: tabular-nums;
+}
+
+.gc-standing p b {
+  display: block;
+  font-family: var(--head);
+  font-weight: 800;
+  font-size: 21px;
+  text-transform: uppercase;
+}
+
+.gc-standing small {
+  font-size: 15px;
+  color: var(--dd-ink-2);
+}
+
+.gc-tee .dd-link {
+  justify-self: center;
+}
+
+.gc-mark {
+  width: 27px;
+  height: 27px;
+  margin-right: 4px;
+  font-family: var(--head);
+  font-weight: 800;
+  font-size: 20px;
+}
+
+/* ------------------------------------------------- House in One (the placed game) */
 
 /* The house as a gauge: a bar a storey, stacked as the storeys are. The bottom one, the thick one, is the job. */
 .dm-floors {
