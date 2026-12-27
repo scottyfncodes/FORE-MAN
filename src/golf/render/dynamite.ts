@@ -588,7 +588,8 @@ export class DynamiteView {
 
   reducedMotion = false;
 
-  constructor(r: GolfRenderer, world: World, range: Range) {
+  /** `bare`: only the blasts and the tracer, for placed shots (no launcher, no traps). */
+  constructor(r: GolfRenderer, world: World, range: Range, private readonly bare = false) {
     this.r = r;
     this.world = world;
     this.range = range;
@@ -711,6 +712,7 @@ export class DynamiteView {
     this.arcEnd.visible = false;
     this.group.add(this.arcEnd);
 
+    if (bare) for (const g of [this.launcher.group, ...this.traps.map((t) => t.group)]) g.visible = false;
     r.reflectSky(this.group);
     r.scene.add(this.group);
     this.load(world, range);
@@ -737,7 +739,7 @@ export class DynamiteView {
     // The golfer's bag (the range is rebuilt with each house) stands where the launcher goes: here
     // it waits on the golfer's other side.
     const bag = this.r.scene.getObjectByName('range-bag');
-    if (bag) {
+    if (bag && !this.bare) {
       bag.position.set(range.tee.x - 2.3, 0, range.tee.z + 0.9);
       bag.rotation.z = 0.22;
     }
@@ -962,7 +964,14 @@ export class DynamiteView {
         fx.burst('brick', e.x, e.y, e.z, 30, 9, 0.14);
         fx.shake = Math.min(1, fx.shake + 0.6);
       } else if (e.t === 'pass') this.mark(e.x, e.y, e.z);
-      else if (e.t === 'blast' && e.stick !== undefined) this.blast(e.x, e.y, e.z, e.r, e.grade ?? 'good', !!e.weak, !!e.inside);
+      else if (e.t === 'blast' && (e.stick !== undefined || e.placed)) this.blast(e.x, e.y, e.z, e.r, e.grade ?? 'good', !!e.weak, !!e.inside);
+      else if (e.t === 'bored') {
+        const p = this.world.parts[e.part];
+        fx.burst(e.glass ? 'glass' : p?.mat === 'plaster' ? 'dust' : p?.mat === 'brick' || p?.mat === 'oldBrick' ? 'brick' : 'wood', e.x, e.y, e.z, 14, 5, e.glass ? 0.07 : 0.1, { x: 0, y: 0.3, z: 1 });
+      } else if (e.t === 'cut') {
+        if (Math.random() < 0.5) this.spark(e.x, e.y, e.z + 0.2, e.dir * -3, 2 + Math.random() * 3, 3, 0.25, 0.07, 0xffd98a, 9);
+        if (Math.random() < 0.12) fx.puff(e.x, e.y, e.z + 0.3, 1, 0.6, 0.3);
+      }
     }
   }
 
@@ -1294,26 +1303,8 @@ export class DynamiteView {
     }
 
     // The tracer: a bright segment for every stretch the drive covered this frame.
-    for (const b of this.world.balls) {
-      if (!b.def.plow) continue;
-      const was = this.last.get(b.id);
-      if (!b.alive) {
-        if (was) this.last.delete(b.id);
-        continue;
-      }
-      if (b.age <= 0) continue;
-      const from = was ?? { x: b.launchX, y: b.launchY, z: b.launchZ };
-      if (Math.hypot(b.x - from.x, b.y - from.y, b.z - from.z) > 0.05) {
-        const k = this.sn < STREAK_MAX ? this.sn++ : 0;
-        this.sa.set([from.x, from.y, from.z, b.x, b.y, b.z], k * 6);
-        this.sl[k] = 1;
-      }
-      if (was) {
-        was.x = b.x;
-        was.y = b.y;
-        was.z = b.z;
-      } else this.last.set(b.id, { x: b.x, y: b.y, z: b.z });
-    }
+    for (const b of this.world.balls) if (b.def.plow) this.trace(b.id, b, b.alive, b.age > 0 ? { x: b.launchX, y: b.launchY, z: b.launchZ } : null);
+    for (const s of this.world.slugs) this.trace(-s.id, s, s.alive && !s.ends.length, s);
     let alive = 0;
     for (let i = 0; i < this.sn; i++) {
       const l = (this.sl[i] as number) - dt / 0.32;
@@ -1442,6 +1433,27 @@ export class DynamiteView {
       m.g.quaternion.copy(cam.quaternion);
       if (m.t <= 0) m.g.visible = false;
     }
+  }
+
+  /** Adds the stretch a ball covered since the last frame to the tracer. `start` is where it was struck from, or null before it is. */
+  private trace(id: number, at: { x: number; y: number; z: number }, alive: boolean, start: { x: number; y: number; z: number } | null): void {
+    const was = this.last.get(id);
+    if (!alive) {
+      if (was) this.last.delete(id);
+      return;
+    }
+    if (!start) return;
+    const from = was ?? start;
+    if (Math.hypot(at.x - from.x, at.y - from.y, at.z - from.z) > 0.05) {
+      const k = this.sn < STREAK_MAX ? this.sn++ : 0;
+      this.sa.set([from.x, from.y, from.z, at.x, at.y, at.z], k * 6);
+      this.sl[k] = 1;
+    }
+    if (was) {
+      was.x = at.x;
+      was.y = at.y;
+      was.z = at.z;
+    } else this.last.set(id, { x: at.x, y: at.y, z: at.z });
   }
 
   private big(): number {

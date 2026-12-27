@@ -341,6 +341,8 @@ export async function runFacilitatorSession(driver, { base, sheetMarkdown, log =
     // ---- 9: the plain address in a fresh tab
     await driver.open(url(''), { fresh: true });
     await wait(() => !!document.querySelector('.dd-title'), [], 'the title screen');
+    // The plain address opens on Demolition Golf: Classic, and its street, is one link from there.
+    await tap('^Classic$');
     const open9 = await housesOpen();
     check(9, 'without ?playtest, a fresh tab opens only house 1', open9 === '01', open9);
     await driver.screenshot('houses-normal');

@@ -4,6 +4,7 @@ import { MATERIALS } from '../sim/materials';
 import { DEG } from '../sim/math';
 import { PartState, type Part } from '../sim/parts';
 import type { Prediction } from '../sim/aim';
+import type { ClubId } from '../sim/shot';
 import { golferSpots, type SimEvent, type World } from '../sim/world';
 import { MOODS, type Mood, type MoodId } from '../../foreman/render/mood';
 import { noise2 } from '../../foreman/render/noise';
@@ -84,7 +85,12 @@ export interface Inspection {
   chained: number[];
   /** Where the ball first meets something (marked), or null. */
   at: { x: number; y: number; z: number } | null;
+  /** Placed shots: what each leg is worth to the house (sim/stability.ts), instead of the solver's loads. */
+  press?: Float32Array;
 }
+
+/** The ball each club is played with. */
+export const CLUB_BALL: Record<ClubId, BallId> = { blast: 'blast', drill: 'heavy', sweep: 'power' };
 
 /**
  * Inspection colours. The house goes a plain concrete grey so the load reads as a drawing, not
@@ -715,8 +721,8 @@ export class GolfRenderer {
           this.env.shakeTree(e.x, e.z, 0.6);
           break;
         case 'blast':
-          // A stick of dynamite has its own blast (render/dynamite.ts).
-          if (e.stick !== undefined) break;
+          // A stick of dynamite, or a placed blast, has its own (render/dynamite.ts).
+          if (e.stick !== undefined || e.placed) break;
           this.fx.puff(e.x, e.y, e.z, 9, 1.8, 1.4);
           this.fx.burst('dust', e.x, e.y, e.z, 30, 7, 0.1);
           this.fx.ring(e.x, e.y, e.z, 0, 0, 1, e.r * 1.2, 0xff8a50, 0.5);
@@ -765,7 +771,8 @@ export class GolfRenderer {
       for (const p of P) {
         if (p.state !== PartState.Intact || !p.house) continue;
         let heat = -1;
-        if (p.capacity < 1e8) heat = (w.load[p.id] as number) / p.capacity;
+        if (ins.press) heat = (ins.press[p.id] as number) || -1;
+        else if (p.capacity < 1e8) heat = (w.load[p.id] as number) / p.capacity;
         else if (roofHeat.has(p.id)) heat = roofHeat.get(p.id) as number;
         else if (p.kind === 'tile') heat = roofHeat.get(p.groups[0]?.[0] ?? -1) ?? -1;
         hex[p.id] = heat >= 0 ? loadColor(heat, tmpC).getHex() : INSPECT_PLAIN;
@@ -899,6 +906,24 @@ export class GolfRenderer {
       const wgt = b.room ? 3 : 1;
       focus.addScaledVector(tmpV.set(b.x, b.y, b.z), wgt);
       fw += wgt;
+    }
+    // Placed shots: the ball in the air, or the two ends of a cut running apart along the wall.
+    for (const g of w.slugs) {
+      if (!g.alive) continue;
+      const along = (d: number): [number, number, number] => (g.axis === 'x' ? [g.x + d, g.y, g.z - g.inward * 0.25] : [g.x - g.inward * 0.25, g.y, g.z + d]);
+      const spin = g.age * 22;
+      const at: Array<[number, number, number]> = g.ends.length ? g.ends.filter((e) => e.alive).map((e) => along(e.dir * e.at)) : g.club === 'sweep' ? [-1, 1].map((k) => [g.x + Math.cos(spin) * 0.42 * k, g.y + Math.sin(spin) * 0.42 * k, g.z]) : [[g.x, g.y, g.z]];
+      for (const [x, y, z] of at) {
+        const m = this.ballMeshes[bi++];
+        if (!m) break;
+        m.visible = true;
+        m.material = this.ballMats.get(CLUB_BALL[g.club]) as THREE.Material;
+        m.position.set(x, y, z);
+        m.scale.setScalar(g.club === 'sweep' ? 0.17 : 0.2);
+        m.rotation.x += dt * 30;
+      }
+      focus.addScaledVector(tmpV.set(g.x, g.y, g.z), 1);
+      fw += 1;
     }
     for (; bi < this.ballMeshes.length; bi++) (this.ballMeshes[bi] as THREE.Mesh).visible = false;
     this.recordPath(dt, view);

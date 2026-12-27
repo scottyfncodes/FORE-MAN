@@ -2,8 +2,10 @@ import { pickStorage, type StorageLike } from '../game/save';
 import { HOUSES, type HouseDef } from './game/houses';
 import { beats, newDailyRound, newStreetRound, normalizeBest, normalizeRound, over, resultOf, type RoundBest, type RoundKind, type StreetRound } from './game/round';
 import { REWARD, SPECIALS, emptyEconomy, type Economy } from './game/rewards';
+import { OPENERS, addOpener, type Opener } from './game/demolition';
 import type { BallId } from './sim/balls';
 import { CAMPAIGN, type LevelDef } from './sim/levels';
+import { CLUBS, type ClubId } from './sim/shot';
 
 /**
  * Golf progress, stored under its own key so the crew-contracts save is
@@ -18,6 +20,9 @@ import { CAMPAIGN, type LevelDef } from './sim/levels';
  * Version 3 adds Dynamite Golf: its own run down the same street, with its own stars, records and
  * open houses. Nothing of the Classic campaign is read or changed by it; a v2 save loads with
  * everything it had and a fresh dynamite section.
+ *
+ * The placed game (demolition) keeps its own section the same way, added in place: a save without
+ * one starts it fresh, and nothing else is read or changed by it.
  */
 
 export const GOLF_SAVE_KEY = 'demo-day:golf';
@@ -76,6 +81,27 @@ export interface DynamiteSave {
   dailyBest?: RoundBest & { day: string };
 }
 
+export interface DemolitionRecord {
+  /** Fewest shots it has come down in (0 = still up). */
+  best: number;
+  /** Clubs it has come down in one with. */
+  aces: ClubId[];
+  /** Attempts that got at least one shot away. */
+  tries: number;
+  /** The best first shots tried on it, best first: chalked on the wall at the tee. */
+  openers: Opener[];
+}
+
+export interface DemolitionSave {
+  /** House the player is on. */
+  current: string;
+  /** Index of the furthest open house. */
+  reached: number;
+  houses: Record<string, DemolitionRecord>;
+  /** Shots taken, ever, counted to the end of the coaching. */
+  coached: number;
+}
+
 export interface LevelRecord {
   attempts: number;
   completions: number;
@@ -95,10 +121,11 @@ export interface GolfSave {
   campaign: CampaignSave;
   economy: Economy;
   dynamite: DynamiteSave;
+  demolition: DemolitionSave;
 }
 
 export function defaultGolfSave(): GolfSave {
-  return { version: GOLF_SAVE_VERSION, levels: {}, daily: {}, coached: false, campaign: { current: (HOUSES[0] as HouseDef).id, reached: 0, houses: {} }, economy: emptyEconomy(), dynamite: { current: (HOUSES[0] as HouseDef).id, reached: 0, houses: {}, rounds: 0, taught: 0 } };
+  return { version: GOLF_SAVE_VERSION, levels: {}, daily: {}, coached: false, campaign: { current: (HOUSES[0] as HouseDef).id, reached: 0, houses: {} }, economy: emptyEconomy(), dynamite: { current: (HOUSES[0] as HouseDef).id, reached: 0, houses: {}, rounds: 0, taught: 0 }, demolition: { current: (HOUSES[0] as HouseDef).id, reached: 0, houses: {}, coached: 0 } };
 }
 
 export function emptyHouseRecord(): HouseRecord {
@@ -108,6 +135,13 @@ export function emptyHouseRecord(): HouseRecord {
 export function emptyDynamiteRecord(): DynamiteRecord {
   return { done: false, stars: 0, bestIn: 0, bestStreak: 0, bestChain: 0 };
 }
+
+export function emptyDemolitionRecord(): DemolitionRecord {
+  return { best: 0, aces: [], tries: 0, openers: [] };
+}
+
+/** Shots the coaching lasts. */
+export const COACHED_SHOTS = 3;
 
 /** The most first-house hits the save counts. */
 export const TAUGHT_HITS = 6;
@@ -190,7 +224,41 @@ export function normalizeGolfSave(raw: unknown): GolfSave | null {
     const day = (dyn.dailyBest as { day?: unknown } | undefined)?.day;
     if (today && typeof day === 'string') out.dynamite.dailyBest = { ...today, day };
   }
+  const dem = o.demolition && typeof o.demolition === 'object' ? (o.demolition as Record<string, unknown>) : null;
+  if (dem) {
+    const d = out.demolition;
+    d.reached = Math.min(HOUSES.length - 1, Math.floor(num(dem.reached)));
+    d.coached = Math.min(COACHED_SHOTS, Math.floor(num(dem.coached)));
+    const houses = dem.houses && typeof dem.houses === 'object' ? (dem.houses as Record<string, unknown>) : {};
+    for (const h of HOUSES) {
+      const r = houses[h.id];
+      if (!r || typeof r !== 'object') continue;
+      const q = r as Record<string, unknown>;
+      const rec = emptyDemolitionRecord();
+      rec.best = Math.min(99, Math.floor(num(q.best)));
+      rec.tries = Math.floor(num(q.tries));
+      rec.aces = Array.isArray(q.aces) ? CLUBS.filter((c) => (q.aces as unknown[]).includes(c)) : [];
+      for (const v of Array.isArray(q.openers) ? q.openers.slice(0, OPENERS) : []) {
+        const shot = opener(v);
+        if (shot) rec.openers = addOpener(rec.openers, shot);
+      }
+      d.houses[h.id] = rec;
+    }
+    d.current = typeof dem.current === 'string' && HOUSES.some((h, i) => h.id === dem.current && i <= d.reached) ? dem.current : (HOUSES[d.reached] as HouseDef).id;
+  }
   return out;
+}
+
+/** A first shot read from a save, or null if it is not one. */
+function opener(v: unknown): Opener | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  const m = (o.mark && typeof o.mark === 'object' ? o.mark : {}) as Record<string, unknown>;
+  const fin = [m.x, m.y, m.z, o.power, o.bend, o.strain];
+  if (!CLUBS.includes(o.club as ClubId) || !fin.every((n) => typeof n === 'number' && Number.isFinite(n))) return null;
+  const [x, y, z, power, bend, strain] = fin as [number, number, number, number, number, number];
+  const lim = (n: number, a: number, b: number): number => Math.max(a, Math.min(b, n));
+  return { club: o.club as ClubId, mark: { x: lim(x, -20, 20), y: lim(y, 0, 20), z: lim(z, -20, 20) }, power: lim(power, 0, 1), bend: lim(bend, -1, 1), strain: lim(strain, 0, 1) };
 }
 
 export class GolfStore {
@@ -285,6 +353,61 @@ export class GolfStore {
   /** The first house that still has a star in it, if any. */
   get nextForStars(): HouseDef | undefined {
     return HOUSES.find((h) => (this.data.campaign.houses[h.id]?.stars ?? 0) < 3);
+  }
+
+  // ---------------------------------------------------------- demolition
+
+  demRec(id: string): DemolitionRecord {
+    let r = this.data.demolition.houses[id];
+    if (!r) this.data.demolition.houses[id] = r = emptyDemolitionRecord();
+    return r;
+  }
+
+  demOpen(id: string): boolean {
+    const i = this.houseIndex(id);
+    return i >= 0 && i <= this.data.demolition.reached;
+  }
+
+  get demHouse(): HouseDef {
+    return HOUSES.find((h) => h.id === this.data.demolition.current) ?? (HOUSES[0] as HouseDef);
+  }
+
+  /** Houses brought down in one, a club at a time: three on every house. */
+  get aces(): number {
+    return HOUSES.reduce((n, h) => n + (this.data.demolition.houses[h.id]?.aces.length ?? 0), 0);
+  }
+
+  /** Arriving at a house: it becomes the one the title goes back to. */
+  demEnter(h: HouseDef): void {
+    this.data.demolition.current = h.id;
+    this.save();
+  }
+
+  /** A first shot has landed and the house has gone quiet: how far it got goes in the book. */
+  demOpened(h: HouseDef, shot: Opener): void {
+    const rec = this.demRec(h.id);
+    rec.tries++;
+    rec.openers = addOpener(rec.openers, shot);
+    this.save();
+  }
+
+  demCoached(): void {
+    if (this.data.demolition.coached >= COACHED_SHOTS) return;
+    this.data.demolition.coached++;
+    this.save();
+  }
+
+  /** The house is down: records it, and opens the next. Returns what was new about it. */
+  demDown(h: HouseDef, shots: number, club: ClubId): { best: boolean; ace: boolean; next: HouseDef | undefined } {
+    const rec = this.demRec(h.id);
+    const best = !rec.best || shots < rec.best;
+    if (best) rec.best = shots;
+    const ace = shots === 1 && !rec.aces.includes(club);
+    if (ace) rec.aces = CLUBS.filter((c) => c === club || rec.aces.includes(c));
+    const i = this.houseIndex(h.id);
+    this.data.demolition.reached = Math.max(this.data.demolition.reached, Math.min(HOUSES.length - 1, i + 1));
+    this.save();
+    return { best, ace, next: HOUSES[i + 1] };
   }
 
   // ------------------------------------------------------------ dynamite

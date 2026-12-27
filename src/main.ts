@@ -8,16 +8,20 @@ import './styles.css';
 import './golf/ui/golf.css';
 import { App } from './app';
 import { golfPlayScreen } from './golf/ui/play';
+import { demolitionPlayScreen } from './golf/ui/demolition-play';
 import { dynamitePlayScreen } from './golf/ui/dynamite-play';
 import { playtestFlags } from './golf/ui/playtest';
-import { dynamiteStreetScreen, dynamiteTitleScreen, golfChallengesScreen, golfHousesScreen, golfSettingsScreen, golfTitleScreen } from './golf/ui/screens';
+import { demolitionHousesScreen, demolitionTitleScreen, dynamiteStreetScreen, dynamiteTitleScreen, golfChallengesScreen, golfHousesScreen, golfSettingsScreen, golfTitleScreen } from './golf/ui/screens';
 
 const root = document.getElementById('app');
 if (!root) throw new Error('Missing #app root');
 
 const app = new App(root);
-// The front door is Dynamite Golf; Classic is the puzzle street, with a title of its own.
-app.register('title', dynamiteTitleScreen);
+// The front door is the placed game; Dynamite Golf and Classic have titles of their own, one link away.
+app.register('title', demolitionTitleScreen);
+app.register('demolition', demolitionPlayScreen);
+app.register('demolition-houses', demolitionHousesScreen);
+app.register('dynamite-golf', dynamiteTitleScreen);
 app.register('dynamite', dynamitePlayScreen);
 app.register('dynamite-street', dynamiteStreetScreen);
 app.register('classic-golf', golfTitleScreen);
