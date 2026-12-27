@@ -75,9 +75,10 @@ else {
 }
 await page.evaluate((s) => { window.__demolition.aim(s); window.__demolition.hit(); }, ONE);
 await page.waitForFunction(() => window.__demolition.attempt.down, null, { timeout: 60_000 });
-await page.waitForSelector('.dd-stamp', { timeout: 60_000 });
+// The stamp is up for a couple of seconds: read it as it appears, not after a screenshot.
+const stamp = await (await page.waitForFunction(() => document.querySelector('.dd-stamp')?.textContent, null, { timeout: 60_000 })).jsonValue();
 await snap('stamp');
-if (!/HOUSE IN ONE/.test((await page.locator('.dd-stamp').textContent()) ?? '')) fail('a one-shot was not called one');
+if (!/HOUSE IN ONE/.test(stamp)) fail(`a one-shot was not called one: ${stamp}`);
 await page.waitForSelector('.dm-aces');
 await page.waitForTimeout(400);
 await snap('result');
