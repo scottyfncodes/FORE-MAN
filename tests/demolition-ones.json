@@ -1,0 +1,46 @@
+{
+  "h1": [
+    {"club": "blast", "mark": {"x": 3.98, "y": 1.53, "z": 0}, "power": 0.77, "bend": -0.39},
+    {"club": "drill", "mark": {"x": -3.67, "y": 1.81, "z": 0}, "power": 0.96, "bend": 0.04},
+    {"club": "sweep", "mark": {"x": -2.82, "y": 1.37, "z": 0}, "power": 1, "bend": 0.54}
+  ],
+  "h2": [
+    {"club": "blast", "mark": {"x": 3.63, "y": 1.69, "z": 0}, "power": 0.97, "bend": 0},
+    {"club": "drill", "mark": {"x": 4.16, "y": 1.79, "z": 0}, "power": 0.81, "bend": -0.21}
+  ],
+  "h3": [
+    {"club": "blast", "mark": {"x": 1.51, "y": 1.55, "z": 0}, "power": 0.83, "bend": -0.05}
+  ],
+  "h4": [
+    {"club": "blast", "mark": {"x": 3.62, "y": 1.26, "z": 0}, "power": 0.97, "bend": 0},
+    {"club": "drill", "mark": {"x": 4.17, "y": 1.4, "z": 0}, "power": 0.79, "bend": -0.14}
+  ],
+  "h5": [
+    {"club": "blast", "mark": {"x": 2.78, "y": 1.57, "z": 0}, "power": 0.49, "bend": 0.09},
+    {"club": "drill", "mark": {"x": -5.14, "y": 1.26, "z": 0}, "power": 0.93, "bend": 0.31}
+  ],
+  "h6": [
+    {"club": "blast", "mark": {"x": -2.24, "y": 1.31, "z": 0}, "power": 0.94, "bend": -0.15},
+    {"club": "drill", "mark": {"x": -3.47, "y": 1.58, "z": 0}, "power": 0.85, "bend": -0.09}
+  ],
+  "h7": [
+    {"club": "blast", "mark": {"x": -2.33, "y": 1.91, "z": 0}, "power": 0.73, "bend": -0.2},
+    {"club": "drill", "mark": {"x": -3.26, "y": 1.73, "z": 0}, "power": 0.95, "bend": -0.18},
+    {"club": "sweep", "mark": {"x": -3.16, "y": 1.79, "z": 0}, "power": 0.8, "bend": 0.31}
+  ],
+  "h8": [
+    {"club": "blast", "mark": {"x": -2.73, "y": 1.91, "z": 0}, "power": 0.73, "bend": -0.2},
+    {"club": "drill", "mark": {"x": -5.36, "y": 1.9, "z": 0}, "power": 0.97, "bend": 0.05},
+    {"club": "sweep", "mark": {"x": -3.9, "y": 4.5, "z": 0}, "power": 0.8, "bend": 0.5}
+  ],
+  "h9": [
+    {"club": "blast", "mark": {"x": -2.73, "y": 1.91, "z": 0}, "power": 0.73, "bend": -0.2},
+    {"club": "drill", "mark": {"x": 5.42, "y": 2.16, "z": 0}, "power": 0.86, "bend": -0.07},
+    {"club": "sweep", "mark": {"x": -0.82, "y": 4.4, "z": 0}, "power": 0.97, "bend": 0}
+  ],
+  "h10": [
+    {"club": "blast", "mark": {"x": -3.13, "y": 1.91, "z": 0}, "power": 0.73, "bend": -0.2},
+    {"club": "drill", "mark": {"x": -7.2, "y": 1.94, "z": 0}, "power": 0.92, "bend": 0.5},
+    {"club": "sweep", "mark": {"x": -3.54, "y": 1.86, "z": 0}, "power": 0.95, "bend": 0}
+  ]
+}

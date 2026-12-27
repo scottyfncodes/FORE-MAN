@@ -8,20 +8,24 @@ import './styles.css';
 import './golf/ui/golf.css';
 import { App } from './app';
 import { golfPlayScreen } from './golf/ui/play';
+import { demolitionPlayScreen } from './golf/ui/demolition-play';
 import { dynamitePlayScreen } from './golf/ui/dynamite-play';
 import { playtestFlags } from './golf/ui/playtest';
 import { courseScreen, coursesScreen, frontDoorScreen, practiceScreen } from './golf/ui/clubhouse';
-import { dynamiteStreetScreen, dynamiteTitleScreen, golfChallengesScreen, golfHousesScreen, golfSettingsScreen, golfTitleScreen } from './golf/ui/screens';
+import { demolitionHousesScreen, demolitionTitleScreen, dynamiteStreetScreen, dynamiteTitleScreen, golfChallengesScreen, golfHousesScreen, golfSettingsScreen, golfTitleScreen } from './golf/ui/screens';
 
 const root = document.getElementById('app');
 if (!root) throw new Error('Missing #app root');
 
 const app = new App(root);
-// The front door is golf. The older games are on the practice ground, each with a title of its own.
+// The front door is golf. The other games are on the practice ground, each with a title of its own.
 app.register('title', frontDoorScreen);
 app.register('courses', coursesScreen);
 app.register('course', courseScreen);
 app.register('practice', practiceScreen);
+app.register('house-in-one', demolitionTitleScreen);
+app.register('demolition', demolitionPlayScreen);
+app.register('demolition-houses', demolitionHousesScreen);
 app.register('dynamite-golf', dynamiteTitleScreen);
 app.register('dynamite', dynamitePlayScreen);
 app.register('dynamite-street', dynamiteStreetScreen);

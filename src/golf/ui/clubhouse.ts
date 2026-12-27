@@ -181,8 +181,8 @@ export function practiceScreen(app: App): ScreenInstance {
     pageHead(app, 'Practice', () => app.go('title')),
     h('p', { class: 'dd-page-lede', text: 'Nothing here goes on a card.' }),
     h('ul', { class: 'dd-rows' }, row('Free range', 'One house, every ball in the bag, no strokes counted.', () => app.go('golf', { id: 'sandbox' })), row('Trick shots', 'Set puzzles with a shot limit.', () => app.go('challenges'))),
-    h('h3', { class: 'dd-section', text: 'Older games' }),
-    h('ul', { class: 'dd-rows' }, row('Dynamite Golf', 'Sticks fly over the house. Drive one into it.', () => app.go('dynamite-golf')), row('Classic', 'Ten houses. Only the roof has to come down.', () => app.go('classic-golf'))),
+    h('h3', { class: 'dd-section', text: 'Other games' }),
+    h('ul', { class: 'dd-rows' }, row('House in One', 'Ten houses. Each has a single shot that takes the lot.', () => app.go('house-in-one')), row('Dynamite Golf', 'Sticks fly over the house. Drive one into it.', () => app.go('dynamite-golf')), row('Classic', 'Ten houses. Only the roof has to come down.', () => app.go('classic-golf'))),
   );
   return { el };
 }

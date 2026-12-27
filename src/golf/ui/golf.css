@@ -3265,3 +3265,292 @@ html:has(.dd-title) body {
   font-weight: 800;
   font-size: 20px;
 }
+
+/* ------------------------------------------------- House in One (the placed game) */
+
+/* The house as a gauge: a bar a storey, stacked as the storeys are. The bottom one, the thick one, is the job. */
+.dm-floors {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 5px;
+}
+
+.dm-floors span {
+  position: relative;
+  height: 4px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--dd-paper-2);
+  box-shadow: inset 0 0 0 1px var(--dd-line);
+}
+
+.dm-floors span.ground {
+  height: 9px;
+  border-radius: 3px;
+}
+
+.dm-floors i {
+  position: absolute;
+  inset: 0;
+  background: var(--dd-brick);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.dm-floors i.hot {
+  background: #9e1b14;
+}
+
+.dm-floors span.gone i {
+  background: var(--dd-ink);
+}
+
+.dm .dd-obj-count {
+  white-space: nowrap;
+}
+
+/* The count is only news once it is over par. */
+.dm .dd-down:not(.last) {
+  color: var(--dd-ink);
+}
+
+.dm.pulling .dd-top {
+  opacity: 1;
+}
+
+.dm.pulling .dd-tools,
+.dm.aiming .dd-tools {
+  opacity: 0.25;
+}
+
+/* The clubs: one bar along the bottom, each drawn as the hole it leaves. */
+.dm-clubs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  width: min(100%, 390px);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--dd-paper);
+  border: 1.5px solid var(--dd-ink);
+  box-shadow: var(--dd-card-shadow);
+}
+
+.dm-club {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 52px;
+  color: var(--dd-ink);
+  font-family: var(--head);
+  font-weight: 800;
+  font-size: 21px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.dm-club + .dm-club {
+  border-left: 1.5px solid var(--dd-ink);
+}
+
+.dm-club .icon {
+  display: inline-flex;
+}
+
+.dm .dm-club .icon svg {
+  width: 28px;
+  height: 28px;
+}
+
+.dm-club.on {
+  background: var(--dd-yellow);
+}
+
+.dm-club:active {
+  background: var(--dd-paper-2);
+}
+
+.dm-club.on:active {
+  background: var(--dd-yellow);
+}
+
+.dm-club:focus-visible {
+  outline: 3px solid var(--dd-ink);
+  outline-offset: -5px;
+}
+
+.dm.pulling .dd-bottom,
+.dm.flying .dd-bottom {
+  opacity: 0.3;
+}
+
+.dm-coach {
+  bottom: calc(var(--sb) + var(--lift, 0px) + 122px);
+}
+
+.dm-coach li::before {
+  display: none;
+}
+
+.dm-coach li.now {
+  padding: 8px 14px 7px;
+}
+
+/* The pull. The ghost is where the last one was let go. */
+.dm-ghost {
+  fill: rgba(251, 244, 230, 0.28);
+  stroke: #221b14;
+  stroke-width: 2;
+  stroke-dasharray: 4 4;
+}
+
+.dm-pull .dd-pull-label {
+  font-size: 24px;
+  stroke-width: 5px;
+}
+
+/* First shots, chalked where they went in, with how far each got. */
+.dm-chalk {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.dm-chip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px 0 4px;
+  border-radius: 5px;
+  font-family: var(--head);
+  font-weight: 800;
+  font-size: 16px;
+  line-height: 1.25;
+  color: var(--dd-paper);
+  background: rgba(34, 27, 20, 0.86);
+  will-change: transform;
+}
+
+.dm .dm-chip .icon svg {
+  display: block;
+  width: 15px;
+  height: 15px;
+}
+
+.dm-chip.one {
+  color: var(--dd-ink);
+  background: var(--dd-yellow);
+}
+
+.dm-chip.gas {
+  padding: 1px 6px 0;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: var(--dd-brick);
+}
+
+.dm.aiming .dm-chip:not(.gas),
+.dm.pulling .dm-chip {
+  opacity: 0.35;
+}
+
+.dm-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(100%, 390px);
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--dd-paper);
+  border: 1.5px solid var(--dd-ink);
+  font-family: var(--head);
+  font-weight: 800;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.dm-legend.hidden {
+  display: none;
+}
+
+/* What the shot did to the house, over the lawn. */
+.dm-readout {
+  left: 50%;
+  top: 76%;
+}
+
+/* The clubs a house goes in one with: filled in as each is found. */
+.dm-aces {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 14px;
+  font-family: var(--head);
+  font-weight: 800;
+  font-size: 16px;
+  text-transform: uppercase;
+}
+
+.dm-aces i {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
+  color: var(--dd-ink-2);
+  border: 1.5px dashed var(--dd-line);
+}
+
+.dm-aces i svg {
+  width: 23px;
+  height: 23px;
+}
+
+.dm-aces i.on {
+  color: var(--dd-ink);
+  background: var(--dd-yellow);
+  border: 1.5px solid var(--dd-ink);
+}
+
+.dd-row-side .dm-aces {
+  margin: 0;
+  gap: 3px;
+}
+
+.dd-row-side .dm-aces span {
+  display: none;
+}
+
+.dd-row-side .dm-aces i {
+  width: 25px;
+  height: 25px;
+  border-radius: 5px;
+}
+
+.dd-row-side .dm-aces i svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* On its side: the clubs go bottom left, and the right half of the lawn is all pull. */
+@media (orientation: landscape) and (max-height: 540px) {
+  .dm-club {
+    min-height: 44px;
+    font-size: 17px;
+    gap: 5px;
+  }
+
+  .dm-coach {
+    bottom: calc(var(--sb) + 14px);
+    left: 72%;
+  }
+}

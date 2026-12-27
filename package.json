@@ -13,7 +13,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "icons": "node scripts/generate-icons.mjs",
-    "smoke": "node scripts/golf/course-smoke.mjs && node scripts/golf-smoke.mjs && node scripts/golf/house-smoke.mjs && node scripts/golf/round-smoke.mjs && node scripts/golf/caddie-touch-smoke.mjs && node scripts/golf/playtest-smoke.mjs",
+    "smoke": "node scripts/golf/course-smoke.mjs && node scripts/golf/demolition-smoke.mjs && node scripts/golf-smoke.mjs && node scripts/golf/house-smoke.mjs && node scripts/golf/round-smoke.mjs && node scripts/golf/caddie-touch-smoke.mjs && node scripts/golf/playtest-smoke.mjs",
     "course": "vitest run --config scripts/golf/vitest.config.ts --disableConsoleIntercept scripts/golf/course",
     "round": "vitest run --config scripts/golf/vitest.config.ts round.tune --disable-console-intercept",
     "dynamite": "vitest run --config scripts/golf/vitest.config.ts dynamite --disable-console-intercept",
