@@ -1,8 +1,22 @@
 import { BALLS, type BallId } from '../sim/balls';
+import type { ClubId } from '../sim/shot';
 
 /** Icons for the golf screens: drawn for this game, bold enough for thumbs. */
 const svg = (body: string, fill = false): string =>
   `<svg viewBox="0 0 32 32" aria-hidden="true" fill="${fill ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+
+/** The placed game's clubs, each drawn as the hole it leaves in a wall: a burst, a line bored through, a course cut out. */
+const wall = '<path d="M4 7h24v18H4z"/>';
+export const CLUB_ICON: Record<ClubId, string> = {
+  blast: svg(`${wall}<path d="M16 9l1.9 3.6 3.9-1.3-1.3 3.9L24 17l-3.5 1.9 1.3 3.8-3.9-1.2L16 25l-1.9-3.5-3.9 1.2 1.3-3.8L8 17l3.5-1.8-1.3-3.9 3.9 1.3z" fill="currentColor" stroke="none"/>`),
+  drill: svg('<path d="M13 5v22M19 5v22"/><path d="M2 16h25"/><path d="M23.5 12l4.5 4-4.5 4"/>'),
+  sweep: svg(`${wall}<path d="M7 16h18" stroke-width="5.5" stroke-linecap="butt"/>`),
+};
+
+export const DM_ICON = {
+  // The load coming down on two legs, one of them working harder.
+  read: svg('<path d="M4 13h24"/><path d="M9 13v15"/><path d="M23 13v15" stroke-width="5" stroke-linecap="butt"/><path d="M16 2.5v6M12.8 6l3.2 3 3.2-3"/>'),
+};
 
 export const GICON = {
   // A beam on two posts with the load coming down onto it: the inspection view.

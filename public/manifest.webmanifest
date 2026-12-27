@@ -1,7 +1,7 @@
 {
   "name": "FORE MAN",
   "short_name": "FORE MAN",
-  "description": "Dynamite Golf: drive golf balls into flying dynamite and bring each house down inside the throw budget.",
+  "description": "Demolition Golf: pick the spot, pull back, and bring the whole house down in as few shots as you can.",
   "id": "demo-day",
   "start_url": "./",
   "scope": "./",

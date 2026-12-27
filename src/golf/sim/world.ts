@@ -1,9 +1,10 @@
 import { BALLS, type BallDef, type BallId } from './balls';
 import { CHAIN_FUSE, CRATE_CHARGE, CRATE_REACH, DRIVEN_R, DYNAMITE_TUNING, MISS_SPEED, STICK_REACH, chargeFor, depthMult, depthOf, stickAt, type Charge, type Grade, type Shot as StickShot, type StickPose, type Throw } from './dynamite';
-import { FOUNDATION_TOP, buildLevel, type HouseInfo, type HouseSpec, type YardSpec } from './house';
+import { FOUNDATION_TOP, STOREY_H, buildLevel, type HouseInfo, type HouseSpec, type YardSpec } from './house';
 import { MATERIALS } from './materials';
 import { DEG, Rng, clamp } from './math';
 import { PartState, partBox, type Box, type Part } from './parts';
+import { SHOT_TUNING, cutCost, flightTo, isNew, punchCost, reachOf, type ClubId, type Swing } from './shot';
 import { strikeEffect } from './strike';
 
 /**
@@ -45,11 +46,16 @@ export type SimEvent =
   | { t: 'creak'; part: number }
   | { t: 'land'; part: number; speed: number; x: number; y: number; z: number }
   | { t: 'collapse'; count: number; x: number; y: number; z: number; roof: number; floor: number }
-  | { t: 'blast'; ball: number; x: number; y: number; z: number; r: number; stick?: number; grade?: Grade | 'lit' | 'crate'; depth?: number; inside?: boolean; weak?: WeakKind }
+  | { t: 'blast'; ball: number; x: number; y: number; z: number; r: number; stick?: number; grade?: Grade | 'lit' | 'crate'; depth?: number; inside?: boolean; weak?: WeakKind; placed?: boolean }
   | { t: 'toss'; stick: number; side: -1 | 0 | 1; crate: boolean; launcher: boolean }
   | { t: 'dud'; stick: number; x: number; z: number; crate: boolean; inert: boolean }
   /** A stick left on the lawn is spent: a live one's fuse burns out, a dud is just a dud. */
   | { t: 'out'; stick: number; x: number; z: number; dud: boolean }
+  | { t: 'fired'; slug: number; club: ClubId }
+  | { t: 'struck'; slug: number; club: ClubId; part: number; x: number; y: number; z: number; speed: number }
+  | { t: 'bored'; slug: number; club: ClubId; part: number; x: number; y: number; z: number; glass: boolean }
+  | { t: 'cut'; slug: number; x: number; y: number; z: number; dir: number }
+  | { t: 'spent'; slug: number; club: ClubId; x: number; y: number; z: number; hit: boolean }
   | { t: 'fizzle'; stick: number; x: number; y: number; z: number }
   | { t: 'punch'; stick: number; part: number; x: number; y: number; z: number; glass: boolean }
   | { t: 'weak'; kind: WeakKind; part: number; x: number; y: number; z: number }
@@ -211,6 +217,52 @@ export interface Stick {
   by: number;
 }
 
+/**
+ * A placed shot in the air or in the house (sim/shot.ts). It flies to its mark, then does what its
+ * club does: a blast digs in and goes off, a drill goes straight through, a sweep opens along the wall.
+ */
+export interface Slug {
+  id: number;
+  club: ClubId;
+  alive: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  ax: number;
+  az: number;
+  age: number;
+  /** It has met the house: from here it goes straight, and pays for what it breaks. */
+  hit: boolean;
+  /** Metres of reach (or of cut) left. */
+  left: number;
+  /** Heading once it has hit (unit). */
+  dx: number;
+  dy: number;
+  dz: number;
+  bend: number;
+  /** A sweep's two ends, running apart along the wall. */
+  ends: Array<{ dir: -1 | 1; at: number; left: number; alive: boolean }>;
+  /** The wall a sweep cuts: the axis it runs along, and the plane of its face. */
+  axis: 'x' | 'z';
+  inward: number;
+  /** What a drill has cracked on its way. */
+  cracked: Set<number>;
+}
+
+/** Where a shot would go, without firing it. */
+export interface SlugPath {
+  /** The flight to the first thing it touches: x, y, z in turn. */
+  flight: number[];
+  /** Where it first touches something, or null if it never does. */
+  at: { x: number; y: number; z: number } | null;
+  /** In the house: the line of a blast or a drill, or the two ends of a cut. */
+  inside: number[];
+  axis: 'x' | 'z';
+}
+
 export interface Debris {
   part: number;
   x: number;
@@ -342,6 +394,13 @@ export class World {
   /** Dynamite in the air (Dynamite Golf). Always empty in Classic. */
   sticks: Stick[] = [];
   private nextStick = 1;
+  /** Placed shots (sim/shot.ts). Empty in every other mode. */
+  slugs: Slug[] = [];
+  private nextSlug = 1;
+  /** How much sooner a part near its limit gives (SHOT_TUNING.bite); 0 outside placed shots. */
+  bite = 0;
+  /** How hard each part's leg is pressed, 0..1 (sim/stability.ts), when the house has legs to read. */
+  press: Float32Array | null = null;
   /** The combo multiplier for the hit the ball in the air will make: the round sets it at the swing. */
   comboMult = 1;
   /** Weak points of the house (Dynamite Golf). */
@@ -541,7 +600,7 @@ export class World {
 
   /** Nothing is moving and nothing is about to give way. */
   get settled(): boolean {
-    return this.activeBalls === 0 && this.activeDebris === 0 && this.pending.size === 0 && this.fuses.size === 0 && this.condemned.size === 0 && !this.dirty && (this.sticks.length === 0 || this.activeSticks === 0);
+    return this.activeBalls === 0 && this.activeDebris === 0 && this.pending.size === 0 && this.fuses.size === 0 && this.condemned.size === 0 && !this.dirty && (this.sticks.length === 0 || this.activeSticks === 0) && !this.slugs.some((s) => s.alive);
   }
 
   // -------------------------------------------------------------- stepping
@@ -552,6 +611,7 @@ export class World {
       this.stepSticks(dt);
       for (const b of this.balls) if (b.alive) this.stepDrive(b, dt);
     } else for (const b of this.balls) if (b.alive) this.stepBall(b, dt);
+    if (this.slugs.length) this.stepSlugs(dt);
     this.stepDebris(dt);
     for (const [id, at] of this.pending) {
       if (this.time >= at) {
@@ -589,6 +649,18 @@ export class World {
     cut.sort((a, b) => b.z - a.z || Math.abs(a.x) - Math.abs(b.x) || a.id - b.id);
     cut.forEach((p, i) => this.condemned.set(p.id, this.time + 0.05 + (i / Math.max(1, cut.length)) * seconds));
     return cut.length;
+  }
+
+  /**
+   * A storey gives way: everything that stands on its floor is cut at the ankles in a quick ripple,
+   * from the leg that went first outward, and what is above has nothing left to stand on.
+   */
+  buckle(storey: number, x: number, z: number, seconds = 0.7): void {
+    const base = FOUNDATION_TOP + storey * STOREY_H;
+    const cut = this.parts.filter((p) => p.house && p.state === PartState.Intact && p.mat !== 'slab' && p.kind !== 'foundation' && Number.isFinite(p.hp) && (p.kind === 'brick' || p.kind === 'partition' || p.kind === 'column' || p.kind === 'lintel' || p.kind === 'stair') && p.y - p.hy < base + 0.35 && p.y + p.hy > base + 0.02);
+    const d = (p: Part): number => Math.hypot(p.x - x, p.z - z);
+    const far = Math.max(1, ...cut.map(d));
+    for (const p of cut) this.condemned.set(p.id, this.time + 0.02 + (d(p) / far) * seconds);
   }
 
   /** Runs until everything is still (or the time cap). Used by tests and the level checker. */
@@ -918,7 +990,7 @@ export class World {
    */
   private blast(x: number, y: number, z: number, R: number, core: number, scale: number, src: Ball | undefined, skip: number, stick?: Stick, meta?: { depth: number; inside: boolean; weak?: WeakKind }): void {
     const ball = src ? src.id : 0;
-    this.events.push(stick ? { t: 'blast', ball, x, y, z, r: R, stick: stick.id, grade: stick.grade, depth: meta?.depth ?? 0, inside: meta?.inside ?? false, weak: meta?.weak } : { t: 'blast', ball, x, y, z, r: R });
+    this.events.push(stick ? { t: 'blast', ball, x, y, z, r: R, stick: stick.id, grade: stick.grade, depth: meta?.depth ?? 0, inside: meta?.inside ?? false, weak: meta?.weak } : meta ? { t: 'blast', ball, x, y, z, r: R, inside: meta.inside, placed: true } : { t: 'blast', ball, x, y, z, r: R });
     this.lastBlast = { x, y, z, t: this.time, r: R };
     // Outside, the house is mostly behind the blast and depth counts for less; inside, it is all around.
     const deep = stick && !meta?.inside ? DYNAMITE_TUNING.blast.outsideCarry : 1;
@@ -931,7 +1003,7 @@ export class World {
       if (src) src.touched.add(p.id);
       // Dynamite sets a gas bottle off outright, wherever in its reach the bottle stands.
       if (stick && p.volatile && p.state === PartState.Intact) this.breakPart(p, 'blast', ball);
-      else this.damagePart(p, (5.5 * f * f * core + 0.4 * f) * scale, 'blast', ball, p.x, p.y, p.z, src);
+      else this.damagePart(p, (5.5 * f * f * core + 0.4 * f) * scale * (this.bite ? 1 + this.bite * this.strain(p) : 1), 'blast', ball, p.x, p.y, p.z, src);
     }
     for (const s of this.sticks) {
       if (s === stick || s.dud || !(s.alive || s.grounded) || Math.hypot(s.x - x, s.y - y, s.z - z) > R) continue;
@@ -1168,6 +1240,212 @@ export class World {
       if (!q.house || q.soft || q.volatile || !Number.isFinite(q.hp0) || q.kind === 'foundation' || q.kind === 'tile' || q.kind === 'deck' || q.kind === 'ridge') continue;
       if (Math.hypot(q.x - w.x, q.z - w.z) <= R) this.breakPart(q, 'blast', 0);
     }
+  }
+
+  // ---------------------------------------------------------- placed shots
+
+  /** How close to its limit a part is, 0..1. */
+  strain(p: Part): number {
+    if (this.press) return this.press[p.id] as number;
+    return p.capacity < 1e8 ? clamp((this.load[p.id] as number) / p.capacity, 0, 1) : 0;
+  }
+
+  /** Sends a placed shot on its way from the tee. */
+  fire(swing: Swing): Slug {
+    const s = this.slugFor(swing);
+    s.id = this.nextSlug++;
+    this.slugs.push(s);
+    this.events.push({ t: 'fired', slug: s.id, club: s.club });
+    return s;
+  }
+
+  private slugFor(swing: Swing): Slug {
+    const f = flightTo(this.info.tee, swing);
+    return { id: 0, club: swing.club, alive: true, x: f.x0, y: f.y0, z: f.z0, vx: f.vx, vy: f.vy, vz: f.vz, ax: f.ax, az: f.az, age: 0, hit: false, left: reachOf(swing.club, swing.power), dx: 0, dy: 0, dz: 0, bend: swing.bend, ends: [], axis: 'x', inward: -1, cracked: new Set() };
+  }
+
+  private stepSlugs(dt: number): void {
+    for (const s of this.slugs) if (s.alive) this.stepSlug(s, dt, null);
+  }
+
+  /** One step of a shot, for real, or (with `gone` holding what it has been through) as a dry run that changes nothing. */
+  private stepSlug(s: Slug, dt: number, gone: Set<number> | null): void {
+    s.age += dt;
+    if (s.ends.length) {
+      this.stepCut(s, dt, gone);
+      return;
+    }
+    const n = Math.max(1, Math.ceil((Math.hypot(s.vx, s.vy, s.vz) * dt) / 0.08));
+    const h = dt / n;
+    const r = SHOT_TUNING.radius;
+    for (let i = 0; i < n && s.alive; i++) {
+      if (!s.hit) {
+        s.vx += s.ax * h;
+        s.vz += s.az * h;
+        s.vy -= GRAVITY * h;
+      }
+      s.x += s.vx * h;
+      s.y += s.vy * h;
+      s.z += s.vz * h;
+      if (s.y < r) {
+        s.y = r;
+        return this.spend(s, gone);
+      }
+      const b = this.info.bounds;
+      if (s.x < b.minX || s.x > b.maxX || s.z < b.minZ || s.z > b.maxZ + 1 || s.y > b.maxY) return this.spend(s, gone);
+      if (s.hit) {
+        s.left -= Math.hypot(s.vx, s.vy, s.vz) * h;
+        if (s.left <= 0) return this.spend(s, gone);
+      }
+      let best: Contact | null = null;
+      for (const p of this.query(s.x - r, s.y - r, s.z - r, s.x + r, s.y + r, s.z + r, this.tmp)) {
+        // Decks are not solid to a ball, but a shot has to come through them.
+        if (p.soft || gone?.has(p.id) || (!p.solid && p.kind !== 'deck')) continue;
+        const c = sphereBox(p, s.x, s.y, s.z, r);
+        if (c && (!best || c.depth > best.depth)) best = c;
+      }
+      if (!best) continue;
+      const p = best.part;
+      // The garden is only in the way of itself.
+      if (!s.hit && p.knock && !p.house) {
+        if (gone) gone.add(p.id);
+        else this.knockLoose(p, 0, best.px, best.py, best.pz, undefined, false);
+        continue;
+      }
+      if (!s.hit) {
+        s.hit = true;
+        const v = Math.max(1e-6, Math.hypot(s.vx, s.vy, s.vz));
+        s.dx = s.vx / v;
+        s.dy = s.vy / v;
+        s.dz = s.vz / v;
+        if (!gone) this.events.push({ t: 'struck', slug: s.id, club: s.club, part: p.id, x: best.px, y: best.py, z: best.pz, speed: v });
+        if (s.club === 'sweep') {
+          this.openCut(s, best);
+          return;
+        }
+      }
+      if (!Number.isFinite(p.hp0) || p.kind === 'foundation') return this.spend(s, gone);
+      const cost = punchCost(p);
+      // What it cannot get through, it stops against.
+      if (s.left < cost) return this.spend(s, gone);
+      s.left -= cost;
+      this.bore(s, best, gone);
+    }
+  }
+
+  /** A shot goes through a part: that part and what is close round the line give way. */
+  private bore(s: Slug, c: Contact, gone: Set<number> | null): void {
+    const T = SHOT_TUNING;
+    const p = c.part;
+    const glass = p.kind === 'glass';
+    const R = s.club === 'drill' ? T.drill.hole * (1 + T.drill.stress * this.strain(p)) : T.blast.hole;
+    const take = (q: Part): void => {
+      if (gone) gone.add(q.id);
+      else if (q.knock) this.damagePart(q, 99, 'blast', 0, q.x, q.y, q.z);
+      else this.breakPart(q, 'blast', 0, c.px, c.py, c.pz);
+    };
+    if (!gone) this.events.push({ t: 'bored', slug: s.id, club: s.club, part: p.id, x: c.px, y: c.py, z: c.pz, glass });
+    take(p);
+    if (glass) return;
+    for (const q of this.query(c.px - R, c.py - R, c.pz - R, c.px + R, c.py + R, c.pz + R, [])) {
+      if (q === p || !q.solid || q.soft || isNew(q) || gone?.has(q.id) || !Number.isFinite(q.hp0) || q.kind === 'foundation' || q.kind === 'floor') continue;
+      const b = partBox(q);
+      if (Math.hypot(Math.max(b.minX - c.px, 0, c.px - b.maxX), Math.max(b.minY - c.py, 0, c.py - b.maxY), Math.max(b.minZ - c.pz, 0, c.pz - b.maxZ)) < R * 0.8 && Math.hypot(q.x - c.px, q.y - c.py, q.z - c.pz) < R + 0.12) take(q);
+    }
+    if (s.club !== 'drill' || gone) return;
+    const C = T.drill.crack;
+    for (const q of this.query(c.px - C, c.py - C, c.pz - C, c.px + C, c.py + C, c.pz + C, [])) {
+      if (q.state !== PartState.Intact || !q.house || !q.solid || q.soft || q.volatile || q.knock || isNew(q) || !Number.isFinite(q.hp0) || s.cracked.has(q.id) || Math.hypot(q.x - c.px, q.y - c.py, q.z - c.pz) > C) continue;
+      s.cracked.add(q.id);
+      q.hp *= T.drill.keep;
+    }
+  }
+
+  /** The chain meets the wall: its ends open along it, more of the cut going the way the shot was bent. */
+  private openCut(s: Slug, c: Contact): void {
+    s.axis = Math.abs(c.nx) > Math.abs(c.nz) ? 'z' : 'x';
+    const n = s.axis === 'x' ? c.nz : c.nx;
+    s.inward = n >= 0 ? -1 : 1;
+    s.x = c.px;
+    s.y = c.py;
+    s.z = c.pz;
+    s.vx = s.vy = s.vz = 0;
+    const k = 0.5 + 0.5 * clamp(s.axis === 'x' ? s.bend : 0, -1, 1);
+    s.ends = [
+      { dir: 1, at: 0, left: s.left * k, alive: true },
+      { dir: -1, at: 0, left: s.left * (1 - k), alive: true },
+    ];
+  }
+
+  private stepCut(s: Slug, dt: number, gone: Set<number> | null): void {
+    const T = SHOT_TUNING.sweep;
+    const run = T.speed * dt;
+    const n = Math.max(1, Math.ceil(run / 0.1));
+    for (const e of s.ends) {
+      for (let i = 0; i < n && e.alive; i++) {
+        e.at += run / n;
+        const a = (s.axis === 'x' ? s.x : s.z) + e.dir * e.at;
+        const face = s.axis === 'x' ? s.z : s.x;
+        const f0 = Math.min(face - s.inward * 0.15, face + s.inward * T.depth);
+        const f1 = Math.max(face - s.inward * 0.15, face + s.inward * T.depth);
+        const box: [number, number, number, number, number, number] = s.axis === 'x' ? [a - 0.05, s.y - T.halfH, f0, a + 0.05, s.y + T.halfH, f1] : [f0, s.y - T.halfH, a - 0.05, f1, s.y + T.halfH, a + 0.05];
+        for (const q of this.query(...box, [])) {
+          if (q.soft || gone?.has(q.id) || (!q.solid && q.kind !== 'deck')) continue;
+          const b = partBox(q);
+          if (b.maxX <= box[0] || b.minX >= box[3] || b.maxZ <= box[2] || b.minZ >= box[5]) continue;
+          // Two courses, not every course it brushes.
+          if (Math.min(b.maxY, box[4]) - Math.max(b.minY, box[1]) < Math.min(0.12, q.hy)) continue;
+          const cost = cutCost(q);
+          if (!Number.isFinite(q.hp0) || q.kind === 'foundation' || q.kind === 'slab' || e.left < cost) {
+            if (q.kind === 'floor') continue;
+            e.alive = false;
+            break;
+          }
+          if (q.kind === 'floor') continue;
+          e.left -= cost;
+          if (gone) gone.add(q.id);
+          else if (q.knock) this.damagePart(q, 99, 'blast', 0, q.x, q.y, q.z);
+          else this.breakPart(q, 'blast', 0);
+        }
+        if (e.at >= T.run) e.alive = false;
+      }
+      if (!gone && e.alive) this.events.push({ t: 'cut', slug: s.id, x: s.axis === 'x' ? s.x + e.dir * e.at : s.x, y: s.y, z: s.axis === 'x' ? s.z : s.z + e.dir * e.at, dir: e.dir });
+    }
+    if (!s.ends.some((e) => e.alive)) {
+      s.alive = false;
+      if (!gone) this.events.push({ t: 'spent', slug: s.id, club: s.club, x: s.x, y: s.y, z: s.z, hit: true });
+    }
+  }
+
+  /** The shot is over where it is: a blast goes off, anything else is just a ball in a wall. */
+  private spend(s: Slug, gone: Set<number> | null): void {
+    s.alive = false;
+    if (gone) return;
+    this.events.push({ t: 'spent', slug: s.id, club: s.club, x: s.x, y: s.y, z: s.z, hit: s.hit });
+    if (s.club !== 'blast') return;
+    const B = SHOT_TUNING.blast;
+    const I = this.info.interior;
+    this.blast(s.x, s.y, s.z, B.radius, B.core, 1, undefined, -1, undefined, { depth: 0, inside: s.hit && s.z < I.maxZ && s.z > I.minZ && s.x > I.minX && s.x < I.maxX && s.y < this.info.ridgeY });
+    this.dirty = true;
+  }
+
+  /** Where a shot would go: the same stepper as the real thing, on a house nothing happens to. */
+  predictSlug(swing: Swing): SlugPath {
+    const s = this.slugFor(swing);
+    const gone = new Set<number>();
+    const flight = [s.x, s.y, s.z];
+    const inside: number[] = [];
+    let at: SlugPath['at'] = null;
+    for (let i = 0; i < 900 && s.alive; i++) {
+      this.stepSlug(s, 2 * DT, gone);
+      if (!s.hit) flight.push(s.x, s.y, s.z);
+      else {
+        if (!at) flight.push((at = { x: s.x, y: s.y, z: s.z }).x, at.y, at.z);
+        if (!s.ends.length) inside.push(s.x, s.y, s.z);
+      }
+    }
+    if (s.ends.length) for (const e of s.ends) inside.push(s.axis === 'x' ? s.x + e.dir * e.at : s.x, s.y, s.axis === 'x' ? s.z : s.z + e.dir * e.at);
+    return { flight, at, inside, axis: s.axis };
   }
 
   /**

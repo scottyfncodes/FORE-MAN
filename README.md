@@ -1,16 +1,30 @@
 <img src="public/favicon.svg" width="96" height="96" alt="FORE MAN app icon: a golf pin flying a yellow house as its flag">
 
-# FORE MAN: Dynamite Golf
+# FORE MAN: Demolition Golf
 
-A launcher beside the tee lobs sticks of dynamite toward a brick house like clay pigeons, and you drive a golf ball into them in the air to send them through the windows. A worn-out driving range in West Texas, a pro in a straw hat, a caddie who has seen it all, a home-made launcher bolted to a pallet, and a street's worth of brick houses standing where the 150 marker should be.
+A brick house stands where the 150 marker should be, and the job is all of it. Pick the spot, pull back, let go. Par is three or four. Somewhere in the wall is the shot that does it in one.
 
 **Play it:** https://scottyfncodes.github.io/FORE-MAN/
 
 Add it to your iPhone Home Screen (Share → Add to Home Screen) for full-screen play. Progress is saved on the device.
 
+## Demolition Golf
+
+The front door. Nothing is timed and nothing is random: the same shot on the same house always does the same thing, so a shot found once can be played again and one that nearly worked can be made to.
+
+- **Aim.** Drag on the house and the mark moves with the thumb, not under it: slowly for fine work, quickly to cross the wall. A tap puts it straight there.
+- **Pull.** Pull back on the lawn. How far is the power (soft drops in steep and stops early, hard flies flat and goes deep) and which side is the bend, up to 48 degrees off straight. Push back up to call it off. The last pull stays as a ghost to match or better.
+- **Three clubs, three shapes of damage.** *Blast* punches in and goes off as deep as it was hit. *Drill* goes through everything it is lined up with, wider where a wall is loaded, and leaves the brick round its line cracked. *Sweep* opens a chain along the wall and cuts a course out of it: openings are free, new brick stops it.
+- **A house stands on its legs.** Each storey is carried by the walls and piers under it. Take some and the rest work harder, more so on the side the weight tips to. When the worst of them is past what it can hold, the storey groans and goes, and lands on the one below. The bar on the card is how far along that is.
+- **Read** colours each leg by how much the house would miss it and marks the gas.
+- **House in one.** Every house comes down in one shot, most of them with more than one club (`ones` in `game/demolition.ts`; each has a shot on file in `tests/demolition-ones.json` that the tests play). The best first shots on a house are chalked on its wall with how far they got. Tap one to take it up again.
+- **Each house has its own brickwork**: new grey brick at one corner, across the middle, along the bottom. The answer to one is not the answer to the next.
+
+What each club does is in `SHOT_TUNING` (`src/golf/sim/shot.ts`); par, brickwork and how hard each house holds on are in `src/golf/game/demolition.ts`.
+
 ## Dynamite Golf
 
-The front door. TEE OFF plays **a round**: the ten houses are the holes, the sticks are the strokes.
+One link from the title. A launcher beside the tee lobs sticks of dynamite toward the house like clay pigeons, and you drive a golf ball into them in the air to send them through the windows. TEE OFF plays **a round**: the ten houses are the holes, the sticks are the strokes.
 
 - **One bag for the street.** You start with 8 sticks. Every house that comes down pays its par back, so the bag is always 8 less your score to par: a birdie is a stick up, a bogey a stick down. An empty bag with the house still standing ends the round there.
 - **It carries.** The combo goes with you from house to house. When a job is done the whole crate comes out, and a PERFECT hit takes a stroke off.
@@ -54,12 +68,13 @@ The shot-budget puzzle street, as it was: one link from the title, next to Daily
 
 ## How it is built
 
+- **Demolition Golf**: `sim/shot.ts` is the clubs and the flight that meets the mark, `sim/world.ts` flies it and breaks things, `sim/stability.ts` works out what each leg is carrying, and `sim/attempt.ts` keeps the rules. `render/shot-guide.ts` draws where the shot goes and `ui/demolition-play.ts` is the screen.
 - **Dynamite Golf**: the throws, grades and charges are pure functions in `sim/dynamite.ts`; `sim/dynamite-round.ts` runs a round (calls, the one swing and its steering, aim at weak points, combo, budget, the crate); `game/round.ts` is the round (bag, card, daily) as plain data; `ui/scorecard.ts` draws the card; `game/dynamite.ts` holds each house's budget, par and mix and `game/dynamite-bots.ts` the bots; `render/dynamite.ts` draws the launcher, traps, sticks and their shadows, the contact ring, the predicted arc, the weak points and the blasts; `ui/dynamite-play.ts` is the screen. The Charge ball, the gas bottles and the sticks share one blast function in `world.ts`.
 - **Game layer** (`src/golf/game/`): pull-back controls, the strike's tempo (`tempo.ts`), shot quality, the reward economy and the campaign houses with their goals, budgets, par and wind.
 - **Simulation** (`src/golf/sim/`): deterministic and fixed-step (120 Hz). `house.ts` lays out the house brick by brick with openings, lintels, floors, partitions, stairs, roof decks and tiles, chimney, porch, furniture and garden, and links what rests on what. `world.ts` flies the balls (wind, and a mishit's hook or slice from `strike.ts`), resolves damage (including the campaign's ball punch), solves support and load, drops loose parts as tumbling debris, and lets the house go for the finale.
 - **Rendering** (`src/golf/render/`): three.js, instanced parts, pooled effects. The setting comes from `src/foreman/render/range.ts`: `nature.ts` grows the ground and plants, `sky.ts` paints the sky and what metal and glass reflect, and `mood.ts` holds the five lights, from clear afternoon on the first house to dusk on the last. `fracture.ts` keeps track of which faces a break has laid bare and gives them a broken look: ragged corners and a small texture of torn brick, concrete, plaster and wood, baked offline by `scripts/fracture`. `weld.ts` joins still props into single draws, and `governor.ts` lowers the resolution on phones that cannot hold the frame rate.
 - **Type**: Barlow Condensed for headings and Barlow for text, the wordmark's own family; Saira Stencil One on the painted signs. All self-hosted (SIL Open Font License).
-- **Save**: `demo-day:golf` (version 3): Classic's stars, best shots, finds and the bag, and a separate `dynamite` section (stars, best throws, best streak and chain per house). Version 2 saves migrate with their progress untouched. Every attempt starts on a standing house, so house damage is not saved; old per-house damage keys are cleared on load.
+- **Save**: `demo-day:golf` (version 3): Classic's stars, best shots, finds and the bag, a separate `dynamite` section (stars, best throws, best streak and chain per house) and a `demolition` section (fewest shots, clubs it has gone in one with, best first shots). Version 2 saves migrate with their progress untouched. Every attempt starts on a standing house, so house damage is not saved; old per-house damage keys are cleared on load.
 - Procedural Web Audio sound. PWA manifest and service worker.
 
 ## Brand

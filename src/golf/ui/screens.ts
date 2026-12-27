@@ -3,6 +3,7 @@ import { h } from '../../ui/dom';
 import { ICON } from '../../ui/icons';
 import WORDMARK from '../../brand/wordmark.svg?raw';
 import { sheet } from '../../ui/screens/common';
+import { demolitionDef, demolitionSetup } from '../game/demolition';
 import { dynamiteDef, dynamiteJob, dynamiteYard } from '../game/dynamite';
 import { HOUSES, houseLevel, type HouseDef, roofJob } from '../game/houses';
 import { BAG, DAILY_HOUSES, bagOf, fmtPar, houseInPlay, sayPar, toPar } from '../game/round';
@@ -13,6 +14,7 @@ import { BALLS, type BallId } from '../sim/balls';
 import { CAMPAIGN, PRECISION, SCORE_ATTACK, objectiveText, type LevelDef } from '../sim/levels';
 import { World } from '../sim/world';
 import { MODE_UNLOCK, modeOpen, todayKey } from '../save';
+import { acesRow } from './demolition-play';
 import { elevation } from './elevation';
 import { ballSwatch } from './icons';
 
@@ -34,32 +36,40 @@ function starLabel(stars: number, par: number): string {
 
 // ------------------------------------------------------------------- title
 
+const found = (n: number): string => `${n} one-shot${n === 1 ? '' : 's'} found`;
+
+type TitleKind = 'demolition' | 'dynamite' | 'classic';
+
 /**
  * Title: the house the player is on fills the screen, standing as every
- * attempt starts. The front door is Dynamite Golf: one big button tees off a
- * round of the whole street (or picks up the one under way), with the day's
- * round and single houses under it. Classic (the puzzle street) has the same
- * page of its own, one link away, and its modes live there.
+ * attempt starts. The front door is the placed game: one big button goes to
+ * the tee of that house, with the rest of the street under it. Dynamite Golf
+ * (the launcher, a round of the street at a time) and Classic (the puzzle
+ * street) each have the same page of their own, one link away, and their
+ * modes live there.
  */
-function titleScreen(app: App, classic: boolean): ScreenInstance {
+function titleScreen(app: App, kind: TitleKind): ScreenInstance {
   const store = app.golf;
+  const classic = kind === 'classic';
+  const placed = kind === 'demolition';
   // Once the whole street is down, Classic's title points at the next house with a star still in it.
   const done = classic && store.streetDone;
-  const round = classic ? undefined : store.roundUnderWay('street');
-  const hd = classic ? (done && store.nextForStars) || store.currentHouse : ((round && houseInPlay(round)) ?? store.dynHouse);
+  const round = kind === 'dynamite' ? store.roundUnderWay('street') : undefined;
+  const hd = placed ? store.demHouse : classic ? (done && store.nextForStars) || store.currentHouse : ((round && houseInPlay(round)) ?? store.dynHouse);
   const stars = classic ? store.houseRec(hd.id).stars : 0;
   const level = houseLevel(hd);
   const canvas = h('canvas', { class: 'title-canvas', 'aria-hidden': 'true' });
   const lowPower = (navigator.hardwareConcurrency ?? 8) <= 4;
-  const renderer = new GolfRenderer(canvas, new World(level.house, classic ? level.yard : dynamiteYard(hd), 7), { lowPower, reducedMotion: app.reducedMotion, mood: moodFor(hd.id) });
+  const world = placed ? new World(demolitionSetup(hd).spec, dynamiteYard(hd), 1) : new World(level.house, classic ? level.yard : dynamiteYard(hd), 7);
+  const renderer = new GolfRenderer(canvas, world, { lowPower, reducedMotion: app.reducedMotion, mood: moodFor(hd.id) });
   const started = classic && (store.houseRec(hd.id).shots > 0 || store.data.campaign.reached > 0);
 
   const inv = classic ? SPECIALS.filter((b) => (store.data.economy.inventory[b] ?? 0) > 0) : [];
   const play = h(
     'button',
-    { class: 'dd-play', onClick: () => (app.play('select'), classic ? app.go('golf', { id: hd.id }) : app.go('dynamite', { round: 'street' })) },
-    h('span', { class: 'dd-play-label', text: classic ? (started ? 'Play' : 'Start') : round ? 'Resume' : 'Tee off' }),
-    h('span', { class: 'dd-play-sub', text: classic ? `${hd.shots} shots · par ${hd.par}` : round ? `House ${round.card.length + 1} · ${bagOf(round) - round.spent}\u00a0sticks` : `${HOUSES.length}\u00a0houses, ${BAG.street}\u00a0sticks` }),
+    { class: 'dd-play', onClick: () => (app.play('select'), placed ? app.go('demolition', { id: hd.id }) : classic ? app.go('golf', { id: hd.id }) : app.go('dynamite', { round: 'street' })) },
+    h('span', { class: 'dd-play-label', text: placed ? 'Play' : classic ? (started ? 'Play' : 'Start') : round ? 'Resume' : 'Tee off' }),
+    h('span', { class: 'dd-play-sub', text: placed ? `House ${hd.number} · par ${demolitionDef(hd).par}` : classic ? `${hd.shots} shots · par ${hd.par}` : round ? `House ${round.card.length + 1} · ${bagOf(round) - round.spent}\u00a0sticks` : `${HOUSES.length}\u00a0houses, ${BAG.street}\u00a0sticks` }),
   );
   const link = (label: string, go: () => void): HTMLElement => h('button', { class: 'dd-link', onClick: () => (app.play('tap'), go()) }, h('span', { text: label }));
   const best = store.data.dynamite.best;
@@ -75,10 +85,16 @@ function titleScreen(app: App, classic: boolean): ScreenInstance {
         h('b', { text: best?.houses === HOUSES.length ? `${fmtPar(best.toPar)} for the street` : 'Drop the street' }),
         h('span', { class: 'dd-house-obj' }, h('span', { text: 'Every house you flatten pays its par in sticks.' })),
       );
+  const placedLine = (): HTMLElement => {
+    const rec = store.data.demolition.houses[hd.id];
+    const close = rec?.openers[0];
+    const news = rec?.aces.length ? 'Down in one. There may be another way.' : rec?.best ? `Down in ${rec.best}. It goes in one.` : close ? `Your best first shot got ${Math.floor(close.strain * 100)}% of the way.` : 'Find the shot that takes the lot.';
+    return h('button', { class: 'dd-house-line', 'aria-label': 'All houses', onClick: () => (app.play('tap'), app.go('demolition-houses')) }, h('span', { class: 'dd-kicker', text: store.aces ? found(store.aces) : 'One perfect shot' }), h('b', { text: hd.name }), h('span', { class: 'dd-house-obj' }, h('span', { text: news })));
+  };
   const panel = h(
     'section',
     { class: 'dd-title-panel' },
-    !classic ? standing : h(
+    placed ? placedLine() : !classic ? standing : h(
       'button',
       { class: 'dd-house-line', 'aria-label': 'The Street', onClick: () => (app.play('tap'), app.go('houses')) },
       h('span', { class: 'dd-kicker', text: done ? `The Street · ${store.streetStars} of ${HOUSES.length * 3} stars` : `House ${hd.number} of ${HOUSES.length}` }),
@@ -92,7 +108,9 @@ function titleScreen(app: App, classic: boolean): ScreenInstance {
       { class: 'dd-modes' },
       ...(classic
         ? [link('Daily Demo', () => app.go('golf', { id: `daily-${todayKey()}` })), link('Sandbox', () => app.go('golf', { id: 'sandbox' })), link('Challenges', () => app.go('challenges'))]
-        : [link(daily ? 'Daily · resume' : dailyBest ? `Daily · ${dailyBest.houses === DAILY_HOUSES ? fmtPar(dailyBest.toPar) : `${dailyBest.houses} of ${DAILY_HOUSES}`}` : 'Daily round', () => app.go('dynamite', { round: 'daily' })), link('The Street', () => app.go('dynamite-street')), link('Classic', () => app.go('classic-golf'))]),
+        : placed
+          ? [link('Houses', () => app.go('demolition-houses')), link('Dynamite Golf', () => app.go('dynamite-golf')), link('Classic', () => app.go('classic-golf'))]
+          : [link(daily ? 'Daily · resume' : dailyBest ? `Daily · ${dailyBest.houses === DAILY_HOUSES ? fmtPar(dailyBest.toPar) : `${dailyBest.houses} of ${DAILY_HOUSES}`}` : 'Daily round', () => app.go('dynamite', { round: 'daily' })), link('The Street', () => app.go('dynamite-street'))]),
     ),
   );
   const el = h(
@@ -102,12 +120,12 @@ function titleScreen(app: App, classic: boolean): ScreenInstance {
     h(
       'header',
       { class: 'dd-title-head' },
-      h('div', { class: 'dd-brand' }, h('h1', { class: 'dd-wordmark', html: WORDMARK }), h('p', { class: 'dd-tagline', text: classic ? 'Classic' : 'Dynamite Golf' })),
+      h('div', { class: 'dd-brand' }, h('h1', { class: 'dd-wordmark', html: WORDMARK }), h('p', { class: 'dd-tagline', text: placed ? 'Demolition Golf' : classic ? 'Classic' : 'Dynamite Golf' })),
       h(
         'div',
         { class: 'dd-title-tools' },
-        classic ? h('button', { class: 'dd-icon', 'aria-label': 'Back to Dynamite Golf', html: ICON.back, onClick: () => (app.play('tap'), app.go('title')) }) : null,
-        h('button', { class: 'dd-icon', 'aria-label': 'Settings', html: ICON.settings, onClick: () => (app.play('tap'), app.go('golf-settings', { from: classic ? 'classic-golf' : 'title' })) }),
+        !placed ? h('button', { class: 'dd-icon', 'aria-label': 'Back to Demolition Golf', html: ICON.back, onClick: () => (app.play('tap'), app.go('title')) }) : null,
+        h('button', { class: 'dd-icon', 'aria-label': 'Settings', html: ICON.settings, onClick: () => (app.play('tap'), app.go('golf-settings', { from: placed ? 'title' : classic ? 'classic-golf' : 'dynamite-golf' })) }),
       ),
     ),
     panel,
@@ -141,12 +159,47 @@ function titleScreen(app: App, classic: boolean): ScreenInstance {
   return { el, destroy: () => (cancelAnimationFrame(raf), renderer.dispose()) };
 }
 
-/** The front door: Dynamite Golf. */
-export const dynamiteTitleScreen = (app: App): ScreenInstance => titleScreen(app, false);
+/** The front door: the placed game. */
+export const demolitionTitleScreen = (app: App): ScreenInstance => titleScreen(app, 'demolition');
+/** Dynamite Golf: the launcher and its rounds. */
+export const dynamiteTitleScreen = (app: App): ScreenInstance => titleScreen(app, 'dynamite');
 /** Classic: the puzzle street, as it always was. */
-export const golfTitleScreen = (app: App): ScreenInstance => titleScreen(app, true);
+export const golfTitleScreen = (app: App): ScreenInstance => titleScreen(app, 'classic');
 
 // ------------------------------------------------------------------ houses
+
+/** The placed game's houses: the score to beat on each, and the clubs it has come down in one with. */
+export function demolitionHousesScreen(app: App): ScreenInstance {
+  const store = app.golf;
+  const row = (hd: HouseDef, i: number): HTMLElement => {
+    const open = store.demOpen(hd.id);
+    const rec = store.data.demolition.houses[hd.id];
+    const d = demolitionDef(hd);
+    const close = rec?.openers[0];
+    const record = !open ? `Bring down ${(HOUSES[i - 1] as HouseDef).name} to open` : rec?.best ? `Best ${rec.best}, par ${d.par}` : close ? `Par ${d.par} · best first shot ${Math.floor(close.strain * 100)}%` : `Par ${d.par}`;
+    return h(
+      'li',
+      {},
+      h(
+        'button',
+        { class: `dd-row${open ? '' : ' locked'}${store.data.demolition.current === hd.id ? ' current' : ''}${rec?.best ? ' done' : ''}`, disabled: !open, 'aria-label': `House ${hd.number}, ${hd.name}. ${record}`, onClick: () => (app.play('select'), app.go('demolition', { id: hd.id })) },
+        h('span', { class: 'dd-row-no', text: hd.number }),
+        elevation(hd, open),
+        h('span', { class: 'dd-row-main' }, h('b', { text: hd.name }), h('small', { class: 'dd-row-record', text: record })),
+        h('span', { class: 'dd-row-side' }, open ? acesRow(hd, rec?.aces ?? []) : h('span', { class: 'icon', html: ICON.lock })),
+      ),
+    );
+  };
+  const el = h(
+    'main',
+    { class: 'screen dd dd-page' },
+    pageHead(app, 'Houses', () => app.go('title')),
+    h('p', { class: 'dd-page-lede', text: 'Every one of these comes down in one shot. Most of them more than one way.' }),
+    store.aces ? h('p', { class: 'dd-page-tally', text: found(store.aces) }) : null,
+    h('ol', { class: 'dd-rows' }, ...HOUSES.map(row)),
+  );
+  return { el };
+}
 
 /** Dynamite Golf's street: the same ten houses, with their own stars and records. */
 export function dynamiteStreetScreen(app: App): ScreenInstance {
@@ -173,7 +226,7 @@ export function dynamiteStreetScreen(app: App): ScreenInstance {
   const el = h(
     'main',
     { class: 'screen dd dd-page' },
-    pageHead(app, 'The Street', () => app.go('title')),
+    pageHead(app, 'The Street', () => app.go('dynamite-golf')),
     h('p', { class: 'dd-page-lede', text: 'One house at a time, on its own budget of throws. Fewer throws earn more stars. Clearing a house here or in a round opens the next.' }),
     store.dynStars ? h('p', { class: 'dd-page-tally', text: `${store.dynStars} of ${HOUSES.length * 3} stars${store.dynDone ? ' · every house down' : ''}` }) : null,
     h('ol', { class: 'dd-rows' }, ...HOUSES.map(row)),
@@ -267,7 +320,7 @@ export const golfLevelsScreen = golfChallengesScreen;
 
 export function golfSettingsScreen(app: App, params: Record<string, string> = {}): ScreenInstance {
   const save = app.save;
-  const home = params.from === 'classic-golf' ? 'classic-golf' : 'title';
+  const home = params.from === 'classic-golf' || params.from === 'dynamite-golf' ? params.from : 'title';
   const toggle = (label: string, note: string, key: 'sound' | 'haptics' | 'reducedMotion'): HTMLElement => {
     const btn = h('button', {
       class: `toggle${save.settings[key] ? ' on' : ''}`,
@@ -299,6 +352,16 @@ export function golfSettingsScreen(app: App, params: Record<string, string> = {}
     h(
       'section',
       { class: 'dd-panel' },
+      h('h3', { text: 'Demolition Golf: how to play' }),
+      h('p', { text: 'Drag anywhere on the house to move the mark. It moves with your thumb rather than under it, and slowly when you move slowly. A tap puts it straight there. Then pull back on the lawn: the further, the harder. Pull to one side and the ball swings out and comes in at an angle. Let go to hit it, or push back up to call it off.' }),
+      h('p', { text: 'Blast punches in and goes off: the harder it is hit, the deeper it gets, and windows cost it less than walls. Drill goes straight through everything it is lined up with and leaves the brick round the hole cracked. Sweep cuts along the wall and pays only for brick, so openings carry it further. New brick, the grey kind, stops a sweep and slows the rest.' }),
+      h('p', { text: 'A house stands on its legs: the walls and piers of the ground floor. The bar fills as they are taken, and when what is left cannot carry the weight, all of it goes. Legs taken from one side count for more than the same taken evenly, because the weight tips onto what remains. A floor that gives way drops everything above it on the floor below.' }),
+      h('p', { text: 'Read colours each leg by how much the house would miss it, and shows where the gas is. The numbers chalked on the wall are your best first shots: tap one to play it again. The same shot always does the same thing.' }),
+      h('p', { text: 'Keyboard: arrows move the mark (Shift for fine), W and S set power, A and D the bend, 1 to 3 pick a club, Space hits it, X reads, R starts again, Escape pauses.' }),
+    ),
+    h(
+      'section',
+      { class: 'dd-panel' },
       h('h3', { text: 'Dynamite Golf' }),
       h('p', { text: 'The launcher lobs a stick of dynamite toward the house. Its shadow runs to a ring on the lawn: swing as the two meet and the ball drives the stick into the house. One swing a throw. A tap is timing alone, and a clean one goes at the nearest weak point. A flick picks the target: its direction is the line, its speed the power, and a hard clean one goes off deepest.' }),
       h('p', { text: 'The badges are weak points. A direct hit on one brings down everything around it. Hits in a row build the combo, and each one makes the next blast bigger. A miss, or a slice, puts it out.' }),
@@ -320,7 +383,7 @@ export function golfSettingsScreen(app: App, params: Record<string, string> = {}
       h(
         'div',
         { class: 'setting-row' },
-        h('div', {}, h('b', { text: 'Reset progress' }), h('small', { text: 'Clears both streets, specials, challenges and daily scores on this device.' })),
+        h('div', {}, h('b', { text: 'Reset progress' }), h('small', { text: 'Clears every house, specials, challenges and daily scores on this device.' })),
         h('button', {
           class: 'btn danger sm',
           text: 'Reset',

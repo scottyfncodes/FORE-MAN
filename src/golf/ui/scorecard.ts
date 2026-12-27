@@ -67,7 +67,7 @@ export function scorecardSheet(app: App, r: StreetRound, opts: { best: boolean; 
       'div',
       { class: 'sheet-actions' },
       h('button', { class: 'btn primary lg', text: daily ? 'Play it again' : 'New round', onClick: () => leave(() => (app.golf.startRound(r.kind), app.go('dynamite', { round: r.kind }))) }),
-      h('button', { class: 'btn ghost', text: 'Home', onClick: () => leave(() => app.go('title')) }),
+      h('button', { class: 'btn ghost', text: 'Home', onClick: () => leave(() => app.go('dynamite-golf')) }),
     ),
   );
   const s = sheet(body, opts.onClose, false);
