@@ -11,6 +11,8 @@ import { buildRange, type Range } from '../../foreman/render/range';
 import { reflect, skyReflections } from '../../foreman/render/sky';
 import { SHADOW } from '../../foreman/render/shadow';
 import { chamferBox, wallBox } from './chamfer';
+import { Cracks } from './cracks';
+import { Signs } from './signs';
 import { buildEnv, type Env } from './env';
 import { Breaks, loadFracture } from './fracture';
 import { Fx } from './fx';
@@ -252,6 +254,10 @@ export class GolfRenderer {
   private golfers: Array<{ body: THREE.Group; swing: THREE.Group; t: number; firing: boolean; delay: number }> = [];
   private birds: Array<{ g: THREE.Group; fled: boolean; vx: number; vy: number; vz: number; t: number }> = [];
   private squirrel: { g: THREE.Group; fled: boolean; t: number; home: THREE.Vector3; tree: THREE.Vector3 } | null = null;
+  /** The cracks a golf hole is played on, and the bricks of each wall that was leaning when last drawn. */
+  private cracks: Cracks | null = null;
+  private signs: Signs | null = null;
+  private leant = new Set<number>();
   private cat: { g: THREE.Group; fled: boolean; t: number } | null = null;
   private pins: THREE.Mesh[] = [];
   private weak: number[] = [];
@@ -446,6 +452,12 @@ export class GolfRenderer {
     this.lastPath.count = 0;
     this.camInit = false;
     this.buildHouse();
+    this.cracks = world.info.faults.length ? new Cracks(world) : null;
+    if (this.cracks) this.houseGroup.add(this.cracks.mesh);
+    // Walls that hold each other up are what makes a house a golf hole (sim/panels.ts).
+    this.signs = world.panels.length ? new Signs(world) : null;
+    if (this.signs) this.houseGroup.add(this.signs.group);
+    this.leant.clear();
     this.buildCritters();
     // A restored house: hide what is gone, darken and loosen what is damaged. Rubble is placed by update().
     for (const p of world.parts) {
@@ -478,6 +490,31 @@ export class GolfRenderer {
     tmpM.compose(tmpV.set(p.x + nx * dmg * 0.025, p.y - dmg * 0.012, p.z + nz * dmg * 0.025), tmpQ, tmpS.set(1, 1, 1));
     i.mesh.setMatrixAt(i.index, tmpM);
     i.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** A wall that has lost its hold leans out, further and further, until the sim lets it go. */
+  private leanWalls(): void {
+    const w = this.world;
+    if (!w.leaning.size && !this.leant.size) return;
+    for (const id of w.leaning.keys()) {
+      const panel = w.panels[id];
+      if (!panel) continue;
+      this.leant.add(id);
+      const a = w.leanOf(id);
+      const [nx, nz] = w.fallsToward(panel);
+      // Out about the foot of the wall: around x for the front and back, around z for the sides.
+      tmpQ.setFromAxisAngle(tmpV.set(nz, 0, -nx), a);
+      for (const pid of panel.parts) {
+        const p = w.parts[pid] as Part;
+        const i = this.inst[pid];
+        if (!i || p.state !== PartState.Intact) continue;
+        const h = Math.max(0, p.y - panel.base);
+        tmpM.compose(tmpV.set(p.x + nx * a * h, p.y, p.z + nz * a * h), tmpQ, tmpS.set(1, 1, 1));
+        i.mesh.setMatrixAt(i.index, tmpM);
+        i.mesh.instanceMatrix.needsUpdate = true;
+      }
+    }
+    for (const id of this.leant) if (!w.leaning.has(id)) this.leant.delete(id);
   }
 
   private buildHouse(): void {
@@ -729,6 +766,17 @@ export class GolfRenderer {
         case 'ground':
           if (e.speed > 6) this.fx.puff(e.x, 0.05, e.z, 1, 0.25, 0.3);
           break;
+        case 'fault':
+          this.fx.puff(e.x, e.y, e.z, 3, 0.7, 0.6);
+          this.fx.shake = Math.max(this.fx.shake, 0.3);
+          break;
+        case 'lean':
+          this.fx.puff(e.x, Math.max(0.3, e.y - 1), e.z, 2, 0.9, 0.5);
+          break;
+        case 'topple':
+          this.fx.shake = Math.min(1, this.fx.shake + 0.3 + Math.min(0.4, e.count / 200));
+          if (e.count > 40) this.wideT = Math.max(this.wideT, 1.4);
+          break;
         case 'creak':
           this.flashes.set(e.part, 0.25);
           break;
@@ -846,6 +894,10 @@ export class GolfRenderer {
       if (d.asleep) this.finalDone.add(d.part);
       else this.finalDone.delete(d.part);
     }
+
+    this.leanWalls();
+    this.cracks?.update();
+    this.signs?.update();
 
     for (const [id, t] of this.flashes) {
       const nt = t - dt;

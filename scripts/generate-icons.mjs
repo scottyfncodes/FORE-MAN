@@ -31,7 +31,7 @@ const og = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" vi
   <rect width="1200" height="630" fill="#131416"/>
   <g transform="translate(68 70) scale(0.95)">${art}</g>
   ${lockup}
-  <text x="518" y="500" font-family="'Liberation Sans', Arial, sans-serif" font-size="34" fill="#a39d92">A demolition puzzle for your phone.</text>
+  <text x="518" y="500" font-family="'Liberation Sans', Arial, sans-serif" font-size="34" fill="#a39d92">Demolition golf for your phone.</text>
 </svg>`;
 
 const targets = [

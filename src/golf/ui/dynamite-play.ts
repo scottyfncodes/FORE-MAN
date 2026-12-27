@@ -844,14 +844,14 @@ export function dynamitePlayScreen(app: App, params: Record<string, string>): Sc
       { class: 'sheet-actions stack' },
       h('button', { class: 'btn primary', text: 'Resume', onClick: () => s.close() }),
       over(run) || round.over ? null : end,
-      h('button', { class: 'btn ghost', text: 'Home', onClick: () => leave(() => app.go('title')) }),
+      h('button', { class: 'btn ghost', text: 'Home', onClick: () => leave(() => app.go('dynamite-golf')) }),
     ) : h(
       'div',
       { class: 'sheet-actions stack' },
       h('button', { class: 'btn primary', text: 'Resume', onClick: () => s.close() }),
       h('button', { class: 'btn ghost', text: 'Start this house again', onClick: () => leave(restart) }),
       h('button', { class: 'btn ghost', text: 'The Street', onClick: () => leave(() => app.go('dynamite-street')) }),
-      h('button', { class: 'btn ghost', text: 'Home', onClick: () => leave(() => app.go('title')) }),
+      h('button', { class: 'btn ghost', text: 'Home', onClick: () => leave(() => app.go('dynamite-golf')) }),
     );
     const body = h('div', { class: 'sheet-body dd dd-sheet' }, h('h2', { text: 'Paused' }), h('p', { class: 'dd-lede', text: run ? `House ${Math.min(run.houses.length, run.card.length + 1)} of ${run.houses.length} · ${sayPar(toPar(run))}. Going home keeps your place.` : `${house.number} · ${house.name}` }), toggle('Sound', 'sound'), toggle('Vibration', 'haptics'), toggle('Reduce motion', 'reducedMotion'), actions);
     const s = sheet(body, () => {

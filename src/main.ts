@@ -10,14 +10,19 @@ import { App } from './app';
 import { golfPlayScreen } from './golf/ui/play';
 import { dynamitePlayScreen } from './golf/ui/dynamite-play';
 import { playtestFlags } from './golf/ui/playtest';
+import { courseScreen, coursesScreen, frontDoorScreen, practiceScreen } from './golf/ui/clubhouse';
 import { dynamiteStreetScreen, dynamiteTitleScreen, golfChallengesScreen, golfHousesScreen, golfSettingsScreen, golfTitleScreen } from './golf/ui/screens';
 
 const root = document.getElementById('app');
 if (!root) throw new Error('Missing #app root');
 
 const app = new App(root);
-// The front door is Dynamite Golf; Classic is the puzzle street, with a title of its own.
-app.register('title', dynamiteTitleScreen);
+// The front door is golf. The older games are on the practice ground, each with a title of its own.
+app.register('title', frontDoorScreen);
+app.register('courses', coursesScreen);
+app.register('course', courseScreen);
+app.register('practice', practiceScreen);
+app.register('dynamite-golf', dynamiteTitleScreen);
 app.register('dynamite', dynamitePlayScreen);
 app.register('dynamite-street', dynamiteStreetScreen);
 app.register('classic-golf', golfTitleScreen);

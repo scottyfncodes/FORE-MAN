@@ -136,12 +136,22 @@ export class Session {
     this.ammo = opts.ammo ?? { ...level.balls };
     this.powerups = { ...level.powerups };
     this.fastResolve = !!opts.fastResolve;
-    if (level.mode === 'house') this.completed = this.objectivesMet();
+    if (this.untilDown) this.completed = this.objectivesMet();
   }
 
   /** Every shot on this attempt so far was struck pure. */
   get allPure(): boolean {
     return this.pureShots === this.shotsUsed;
+  }
+
+  /** Houses and golf holes are over when the house is, not when a result is worked out. */
+  private get untilDown(): boolean {
+    return this.level.mode === 'house' || this.level.mode === 'hole';
+  }
+
+  /** The last stroke a hole allows is watched to the end: what is still falling can still win it. */
+  private get lastChance(): boolean {
+    return this.level.mode === 'hole' && !this.completed && this.shotsLeft <= 0;
   }
 
   get shotsLeft(): number {
@@ -185,7 +195,7 @@ export class Session {
   /** Takes a shot. Returns false (and spends nothing) if it is not allowed. */
   fire(shot: Shot): boolean {
     if (this.phase !== 'aim' || this.shotsLeft <= 0 || !this.canUse(shot.ball)) return false;
-    if (this.level.mode === 'house' && (this.completed || this.failed)) return false;
+    if (this.untilDown && (this.completed || this.failed)) return false;
     const mods = this.mods();
     for (const p of this.armed) this.powerups[p] = (this.powerups[p] ?? 0) - 1;
     // Precision Mode covers this shot and the next two.
@@ -219,6 +229,11 @@ export class Session {
     w.step(DT);
     const ev = w.drainEvents();
     this.events.push(...ev);
+    // A hole is won the moment the house tips, whether the ball is still running or the next shot is being lined up.
+    if (this.level.mode === 'hole' && !this.completed && !this.failed && ev.some((e) => e.t === 'break' || e.t === 'release') && this.objectivesMet()) {
+      this.completed = true;
+      this.onComplete?.();
+    }
     if (this.phase === 'aim') {
       // Debris still settling after a fast hand-back: its damage still scores.
       for (const e of ev) if (e.t === 'break' || e.t === 'release') this.score += this.award(this.world.parts[e.part] as Part);
@@ -228,7 +243,7 @@ export class Session {
       this.shotEvents.push(...ev);
       this.flightTime += DT;
       if (w.activeBalls === 0) this.quietTime += DT;
-      const quick = this.fastResolve && w.activeBalls === 0 && w.pending.size === 0 && this.quietTime > SCORING.quickQuiet;
+      const quick = this.fastResolve && w.activeBalls === 0 && w.pending.size === 0 && w.condemned.size === 0 && w.leaning.size === 0 && this.quietTime > SCORING.quickQuiet && !this.lastChance;
       // A shot ends when everything is still; stragglers are put to rest so nobody waits.
       if (quick) this.endShot();
       else if (w.settled || this.quietTime > 3.5 || this.flightTime > 16) {
@@ -334,7 +349,7 @@ export class Session {
     this.reports.push(report);
     this.phase = 'aim';
     const done = this.objectivesMet();
-    if (this.level.mode === 'house') {
+    if (this.untilDown) {
       // A house is over when its goal is reached, or when the shots run out first.
       this.onShot?.(report);
       if (done && !this.completed) {
@@ -393,6 +408,8 @@ export class Session {
       }
       case 'decor':
         return [n((p) => p.kind === 'decor'), o.n];
+      case 'raze':
+        return [this.world.standing() * 100 <= o.pct ? 1 : 0, 1];
       case 'score':
         return [this.score, o.n];
     }

@@ -10,7 +10,7 @@ import { Rng, hashString } from './math';
  */
 
 export type PowerUpId = 'drive' | 'ricochet' | 'precision' | 'golfers';
-export type Mode = 'campaign' | 'score' | 'precision' | 'sandbox' | 'daily' | 'house';
+export type Mode = 'campaign' | 'score' | 'precision' | 'sandbox' | 'daily' | 'house' | 'hole';
 
 export type Objective =
   | { kind: 'bricks'; n: number }
@@ -24,6 +24,8 @@ export type Objective =
   | { kind: 'destruction'; pct: number }
   | { kind: 'wall'; wall: 'front' | 'back' | 'left' | 'right'; pct: number }
   | { kind: 'decor'; n: number }
+  /** The whole house down: over once no more than `pct` percent of the structure still stands (World.standing). */
+  | { kind: 'raze'; pct: number }
   | { kind: 'score'; n: number };
 
 export interface LevelDef {
@@ -404,5 +406,7 @@ export function objectiveText(o: Objective): string {
       return `Clear ${o.n} garden pieces`;
     case 'score':
       return `Score ${o.n.toLocaleString('en-US')}`;
+    case 'raze':
+      return 'Bring the whole house down';
   }
 }

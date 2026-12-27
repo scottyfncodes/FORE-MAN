@@ -181,7 +181,9 @@ export function* reachableWeakPointsSteps(world: World, max = 3, mods: ShotMods 
   // Same order as the house's own ranking, on what the real shot does: roof first. Between spots
   // with the same roof, the one that needs no bottle set off by falling masonry (the guess in the
   // chain that is right about half the time) comes first.
-  out.sort((a, b) => b.roof - a.roof || b.roofSure - a.roofSure || b.roofSupport - a.roofSupport || b.weight - a.weight);
+  // On a golf hole the whole house has to come down: weight alone.
+  if (world.panels.length) out.sort((a, b) => b.weight - a.weight);
+  else out.sort((a, b) => b.roof - a.roof || b.roofSure - a.roofSure || b.roofSupport - a.roofSupport || b.weight - a.weight);
   return out.slice(0, max).map(({ weight: _, ...spot }) => spot);
 }
 
