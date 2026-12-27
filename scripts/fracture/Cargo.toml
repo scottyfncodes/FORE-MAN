@@ -1,0 +1,13 @@
+# Offline only: nothing here is part of the game's build. Remakes src/golf/render/textures/fracture.webp:
+#   cargo run --release --manifest-path scripts/fracture/Cargo.toml -- /tmp/fracture.png
+#   then save it as WebP (quality 82), e.g. python3 -c "from PIL import Image; Image.open('/tmp/fracture.png').save('src/golf/render/textures/fracture.webp', quality=82, method=6)"
+[package]
+name = "fracture-bake"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+# MPL-2.0. Used as a tool, not shipped: the game carries only the picture it makes.
+mapsynth = { git = "https://github.com/xirtus/Mapsynth", rev = "8b407c5f54c63415d3c180255ff3d35b8b10f9b9" }

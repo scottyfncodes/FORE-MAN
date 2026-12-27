@@ -10,13 +10,14 @@ import { noise2 } from '../../foreman/render/noise';
 import { buildRange, type Range } from '../../foreman/render/range';
 import { reflect, skyReflections } from '../../foreman/render/sky';
 import { SHADOW } from '../../foreman/render/shadow';
-import { chamferBox } from './chamfer';
+import { chamferBox, wallBox } from './chamfer';
 import { buildEnv, type Env } from './env';
+import { Breaks, loadFracture } from './fracture';
 import { Fx } from './fx';
 import { buildBird, buildCat, buildGolfer, buildModel, buildSquirrel } from './models';
 import { Governor, heldRatio, holdRatio } from './governor';
 import { aimPose, dynamitePose, titlePose, type TitleInset } from './pose';
-import { TILE_BARRELS, interiorShade, patchInterior, patchSurface, surfaceAttribute, type InteriorShade } from './surface';
+import { TILE_BARRELS, interiorShade, patchInterior, patchSurface, surfaceAttribute, surfaceShadow, type InteriorShade } from './surface';
 
 /**
  * Renders a golf demolition world with three.js. Reads the simulation, never
@@ -113,6 +114,8 @@ interface Inst {
 }
 
 const SHELL_KINDS = new Set(['brick', 'foundation', 'partition', 'lintel']);
+/** The axis a piece of wall is laid through: the way you would look to see the other side of it. */
+const through = (p: Part): number => (p.wall === 'left' || p.wall === 'right' || p.kind === 'partition' ? 0 : 2);
 const tmpM = new THREE.Matrix4();
 const tmpQ = new THREE.Quaternion();
 const tmpV = new THREE.Vector3();
@@ -226,6 +229,7 @@ export class GolfRenderer {
   private houseGroup = new THREE.Group();
   private inst: Array<Inst | null> = [];
   private models: Array<THREE.Mesh | null> = [];
+  private breaks!: Breaks;
   private baseColor: number[] = [];
   private flashes = new Map<number, number>();
   private finalDone = new Set<number>();
@@ -258,6 +262,8 @@ export class GolfRenderer {
   /** Inspection colour per part (-1: its own colour). */
   private inspectHex: Int32Array = new Int32Array(0);
   private inspectKey = -1;
+  /** 1 while the inspection colours are on the house (surface.ts). */
+  private readonly drawing = { value: 0 };
   private sun: THREE.DirectionalLight;
   private range: Range | null = null;
   /** What the range on screen was laid out for: a retry keeps it. */
@@ -435,6 +441,7 @@ export class GolfRenderer {
     this.buildFlag();
     this.inspectHex = new Int32Array(world.parts.length).fill(-1);
     this.inspectKey = -1;
+    this.drawing.value = 0;
     this.pathPts = [];
     this.lastPath.count = 0;
     this.camInit = false;
@@ -482,7 +489,10 @@ export class GolfRenderer {
     const solid = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0 });
     // Brick, tile, timber and plaster detail is worked out in the shader from each instance's own box,
     // and everything inside the rooms is shaded darker than the facade.
-    patchSurface(solid, this.shade);
+    patchSurface(solid, this.drawing, this.shade);
+    loadFracture();
+    this.breaks = new Breaks(parts);
+    const shadow = surfaceShadow();
     const glass = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.06, metalness: 0.35, transparent: true, opacity: 0.4 });
     const modelMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 });
     patchInterior(modelMat, this.shade);
@@ -502,7 +512,7 @@ export class GolfRenderer {
         }
       }
       const cls = p.kind === 'glass' ? 'g' : 's';
-      const k = `${cls}|${p.hx.toFixed(3)}|${p.hy.toFixed(3)}|${p.hz.toFixed(3)}|${SHELL_KINDS.has(p.kind) ? 1 : 0}`;
+      const k = `${cls}|${p.hx.toFixed(3)}|${p.hy.toFixed(3)}|${p.hz.toFixed(3)}|${SHELL_KINDS.has(p.kind) ? through(p) : ''}`;
       let list = groups.get(k);
       if (!list) groups.set(k, (list = []));
       list.push(p);
@@ -510,19 +520,25 @@ export class GolfRenderer {
     for (const [k, list] of groups) {
       const [cls] = k.split('|');
       const p0 = list[0] as Part;
-      const gap = SHELL_KINDS.has(p0.kind) ? 0.012 : p0.kind === 'tile' ? 0.004 : 0;
-      const w = Math.max(0.01, p0.hx * 2 - gap);
+      const shell = SHELL_KINDS.has(p0.kind);
+      const gap = shell ? 0.012 : p0.kind === 'tile' ? 0.004 : 0;
+      // Roof sections stand 2 cm apart, so that each can fall on its own: drawn up to one another.
+      const w = Math.max(0.01, p0.hx * 2 - gap + (p0.kind === 'deck' && p0.rot !== 0 ? 0.022 : 0));
       const h = Math.max(0.01, p0.hy * 2 - gap);
       const d = Math.max(0.01, p0.hz * 2 - gap);
-      const minDim = Math.min(w, h, d);
+      const bevel = Math.min(0.035, Math.min(w, h, d) * 0.22);
       const geo =
-        p0.kind === 'tile' ? tileGeometry(w, h, d) : p0.kind === 'hedge' ? hedgeGeometry(w, h, d) : SHELL_KINDS.has(p0.kind) || p0.kind === 'column' ? chamferBox(w, h, d, Math.min(0.035, minDim * 0.22)) : new THREE.BoxGeometry(w, h, d);
+        p0.kind === 'tile' ? tileGeometry(w, h, d) : p0.kind === 'hedge' ? hedgeGeometry(w, h, d) : shell ? wallBox(w, h, d, bevel, through(p0), gap / 2 + 0.008) : p0.kind === 'column' ? chamferBox(w, h, d, bevel) : new THREE.BoxGeometry(w, h, d);
       const mat = cls === 's' ? solid : glass;
       const mesh = new THREE.InstancedMesh(geo, mat, list.length);
       mesh.castShadow = cls === 's';
       mesh.receiveShadow = cls === 's';
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      if (cls === 's') geo.setAttribute('aSurf', surfaceAttribute(list));
+      if (cls === 's') {
+        geo.setAttribute('aSurf', surfaceAttribute(list));
+        geo.setAttribute('aBreak', new THREE.InstancedBufferAttribute(new Float32Array(list.length), 1).setUsage(THREE.DynamicDrawUsage));
+        mesh.customDepthMaterial = shadow;
+      }
       list.forEach((p, i) => {
         tmpQ.setFromAxisAngle(X_AXIS, p.rot);
         tmpM.compose(tmpV.set(p.x, p.y, p.z), tmpQ, tmpS.set(1, 1, 1));
@@ -741,6 +757,7 @@ export class GolfRenderer {
     const P = this.world.parts;
     const hex = this.inspectHex;
     hex.fill(-1);
+    this.drawing.value = ins ? 1 : 0;
     if (ins) {
       const w = this.world;
       const roofHeat = new Map<number, number>();
@@ -771,6 +788,15 @@ export class GolfRenderer {
     if (m) m.visible = false;
   }
 
+  /** A piece has lost a neighbour, or come away from the rest: the faces it was held by are torn. */
+  private readonly showBreak = (id: number): void => {
+    const i = this.inst[id];
+    const a = i?.mesh.geometry.getAttribute('aBreak') as THREE.InstancedBufferAttribute | undefined;
+    if (!i || !a) return;
+    a.setX(i.index, this.breaks.faces[id] as number);
+    a.needsUpdate = true;
+  };
+
   private fleeAll(): void {
     for (const b of this.birds) {
       if (b.fled) continue;
@@ -794,6 +820,8 @@ export class GolfRenderer {
     const P = w.parts;
     this.env.update(dt, this.time);
     this.range?.update(dt, this.time);
+
+    this.breaks.update(this.showBreak);
 
     // Falling and settling pieces follow their debris bodies.
     for (const d of w.debris) {

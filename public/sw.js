@@ -42,7 +42,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  const hashed = /\/assets\/.*-[A-Za-z0-9_-]{6,}\.(js|css|woff2?|png|svg)$/.test(url.pathname);
+  const hashed = /\/assets\/.*-[A-Za-z0-9_-]{6,}\.(js|css|woff2?|png|webp|svg)$/.test(url.pathname);
   event.respondWith(
     caches.match(req).then((cached) => {
       if (cached && hashed) return cached;

@@ -1,0 +1,5 @@
+{
+  "license": "LicenseRef-ForeMan-Original",
+  "attribution": "Original FORE MAN texture, computed with MapSynth (https://github.com/xirtus/Mapsynth, MPL-2.0). MapSynth's licence covers its source code; none of that code is in this repository or in the game, and the solid materials used are formulas, with no photo scans behind them.",
+  "source": "scripts/fracture (MapSynth 8b407c5: broken faces of brick, concrete, drywall and pine)"
+}

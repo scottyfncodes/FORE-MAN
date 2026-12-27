@@ -3,39 +3,70 @@ import { describe, expect, it } from 'vitest';
 import { MOODS } from '../src/foreman/render/mood';
 import { cactusGeometry } from '../src/foreman/render/nature';
 import { SHADOW, shadowReach } from '../src/foreman/render/shadow';
-import { chamferBox } from '../src/golf/render/chamfer';
+import { chamferBox, wallBox } from '../src/golf/render/chamfer';
 
-describe('the brick', () => {
-  const g = chamferBox(0.6, 0.3, 0.2, 0.03);
+/** Closed, no slivers, every triangle facing out and lit from the side it faces. */
+function sound(g: THREE.BufferGeometry): void {
   const p = g.getAttribute('position');
   const n = g.getAttribute('normal');
   const idx = g.index as THREE.BufferAttribute;
   const v = (i: number, a = p): THREE.Vector3 => new THREE.Vector3().fromBufferAttribute(a as THREE.BufferAttribute, i);
+  const edges = new Map<string, number>();
+  const key = (i: number): string => v(i).toArray().map((x) => (x + 0).toFixed(4)).join();
+  for (let t = 0; t < idx.count; t += 3) {
+    const [a, b, c] = [idx.getX(t), idx.getX(t + 1), idx.getX(t + 2)];
+    const face = v(b).sub(v(a)).cross(v(c).sub(v(a)));
+    expect(face.length()).toBeGreaterThan(0);
+    expect(face.dot(v(a))).toBeGreaterThan(0);
+    for (const i of [a, b, c]) expect(v(i, n).dot(face)).toBeGreaterThan(0);
+    for (const [i, j] of [[a, b], [b, c], [c, a]] as const) edges.set(`${key(i)}|${key(j)}`, (edges.get(`${key(i)}|${key(j)}`) ?? 0) + 1);
+  }
+  for (const [e, count] of edges) {
+    expect(count).toBe(1);
+    expect(edges.get(e.split('|').reverse().join('|'))).toBe(1);
+  }
+}
+
+const size = (g: THREE.BufferGeometry): number[] => {
+  g.computeBoundingBox();
+  return (g.boundingBox as THREE.Box3).getSize(new THREE.Vector3()).toArray().map((x) => +x.toFixed(4));
+};
+
+describe('the bevelled box', () => {
+  const g = chamferBox(0.6, 0.3, 0.2, 0.03);
 
   it('fills its box exactly, in 44 triangles', () => {
-    g.computeBoundingBox();
-    const size = (g.boundingBox as THREE.Box3).getSize(new THREE.Vector3());
-    expect(size.x).toBeCloseTo(0.6);
-    expect(size.y).toBeCloseTo(0.3);
-    expect(size.z).toBeCloseTo(0.2);
-    expect(idx.count / 3).toBe(44);
+    expect(size(g)).toEqual([0.6, 0.3, 0.2]);
+    expect((g.index as THREE.BufferAttribute).count / 3).toBe(44);
   });
 
-  it('is closed, faces outward everywhere, and is lit from the side it faces', () => {
-    const edges = new Map<string, number>();
-    const key = (i: number): string => v(i).toArray().map((x) => x.toFixed(4)).join();
-    for (let t = 0; t < idx.count; t += 3) {
-      const [a, b, c] = [idx.getX(t), idx.getX(t + 1), idx.getX(t + 2)];
-      const face = v(b).sub(v(a)).cross(v(c).sub(v(a)));
-      expect(face.length()).toBeGreaterThan(0);
-      expect(face.dot(v(a))).toBeGreaterThan(0);
-      for (const i of [a, b, c]) expect(v(i, n).dot(face)).toBeGreaterThan(0);
-      for (const [i, j] of [[a, b], [b, c], [c, a]] as const) edges.set(`${key(i)}|${key(j)}`, (edges.get(`${key(i)}|${key(j)}`) ?? 0) + 1);
+  it('is closed, faces outward everywhere, and is lit from the side it faces', () => sound(g));
+});
+
+describe('the brick in a wall', () => {
+  it('is sound whichever way the wall runs, in 52 triangles', () => {
+    for (const through of [0, 1, 2]) {
+      const g = wallBox(0.588, 0.288, 0.288, 0.035, through, 0.014);
+      sound(g);
+      expect((g.index as THREE.BufferAttribute).count / 3).toBe(52);
+      // It reaches past its share of the wall on every side but the two you see.
+      expect(size(g)).toEqual([0.588, 0.288, 0.288].map((x, k) => +(k === through ? x : x + 0.028).toFixed(4)));
     }
-    for (const [e, count] of edges) {
-      expect(count).toBe(1);
-      expect(edges.get(e.split('|').reverse().join('|'))).toBe(1);
-    }
+  });
+
+  it('leaves no way through where three bricks meet', () => {
+    const meshes = [[-0.3, 0.15], [0.3, 0.15], [0, 0.45]].map(([x, y]) => {
+      const m = new THREE.Mesh(wallBox(0.588, 0.288, 0.288, 0.035, 2, 0.014), new THREE.MeshBasicMaterial());
+      m.position.set(x as number, y as number, 0);
+      m.updateMatrixWorld();
+      return m;
+    });
+    const ray = new THREE.Raycaster();
+    for (let x = -0.05; x <= 0.05; x += 0.0023)
+      for (let y = 0.25; y <= 0.35; y += 0.0023) {
+        ray.set(new THREE.Vector3(x, y, 5), new THREE.Vector3(0, 0, -1));
+        expect(ray.intersectObjects(meshes).length).toBeGreaterThan(0);
+      }
   });
 });
 
